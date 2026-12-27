@@ -1,0 +1,104 @@
+"""Disposable localhost fixtures for the independent and Telegram-bridge browser checks."""
+
+import argparse
+import asyncio
+import json
+import os
+import secrets
+import ssl
+import subprocess
+import tempfile
+import time
+from contextlib import AsyncExitStack
+from pathlib import Path
+from types import SimpleNamespace
+
+from aiohttp.test_utils import TestServer
+
+from app import auth
+from app.common import ROOT
+from app.http import STORE, create_app
+from app.telegram import Gateway, activate, admit
+
+
+def ephemeral_tls(directory: Path):
+    # Only for a loopback test server. No import to the system keychain.
+    key, cert = directory / "key.pem", directory / "cert.pem"
+    subprocess.run(
+        [
+            "/usr/bin/openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    return ctx
+
+
+async def run(name):
+    os.umask(0o077)
+    async with AsyncExitStack() as stack:
+        directory = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT / "tmp")))
+        db = directory / "ui.sqlite"
+
+        async def start(app, **kwargs):
+            s = TestServer(app, host="127.0.0.1")
+            await s.start_server(**kwargs)
+            stack.push_async_callback(s.close)
+            return str(s.make_url("/"))
+
+        env = os.environ.copy()
+        if name == "guide":
+            env["BASE_URL"] = await start(create_app(db, demo=True))
+        elif name == "independent-ui":
+            env["BASE_URL"] = await start(create_app(db, demo=True))
+            env["UI_SITES"] = json.dumps(
+                [
+                    await start(create_app(directory / f"case{i}.sqlite", demo=True, background=False))
+                    for i in range(12)
+                ]
+            )
+        else:
+            g = Gateway(
+                bot=SimpleNamespace(token=secrets.token_urlsafe(34), id=930000000099),
+                bot_name="test_placeholder_bot",
+                live=True,
+            )
+            test_app = create_app(db, gateway=g)
+            store = test_app[STORE]
+            await store.call(activate, g.bot.id)
+            g.origin = (await start(test_app, ssl=ephemeral_tls(directory))).rstrip("/")
+            assert g.origin.startswith("https://127.0.0.1:")
+            accounts = {}
+            for i, scenario in enumerate(["match", "nick", "manual", "outside"]):
+                u = {"id": 930000000001 + i, "username": "demo_guest_" + str(i), "first_name": "Гость"}
+                if scenario != "outside":
+                    await store.call(admit, u, scenario)
+                accounts[scenario] = auth.sign_fixture(g.bot.token, u, int(time.time()))
+            env.update(
+                TEST_ORIGIN=g.origin,
+                FIXTURE_INIT=json.dumps(accounts),
+                BASE_URL=await start(create_app(db, demo=True, reviewer=True, background=False)),
+            )
+        command = await asyncio.create_subprocess_exec("node", f"tests/{name}.mjs", env=env)
+        return await command.wait()
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("name", choices=["independent-ui", "telegram-ui", "guide"])
+    raise SystemExit(asyncio.run(run(p.parse_args().name)))

@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import suppress
+from pathlib import Path
+
+from aiohttp import web
+
+from . import auth, jobs, service
+from .access import expire
+from .common import ROOT, Problem, bad, hidden, packed
+from .store import Store
+from .telegram import Gateway
+
+STORE = web.AppKey("store", Store)
+SECRET = web.AppKey("test_signature_key", str)
+GATEWAY = web.AppKey("telegram", Gateway)
+REVIEWER = web.AppKey("reviewer", bool)
+PREFIX = "/api/v3/"
+LOG = logging.getLogger("foundation")
+
+
+def error_body(exc, request_id):
+    return {
+        "code": exc.code,
+        "message": exc.message,
+        "request_id": request_id,
+        **({"fields": exc.fields} if exc.fields else {}),
+    }
+
+
+def check_origin(req):
+    sock = req.transport.get_extra_info("sockname")
+    host = req.headers.get("Host", "")
+    gateway = req.app.get(GATEWAY)
+    if gateway:
+        if not gateway.origin or gateway.origin != f"https://{host}":
+            raise Problem(403, "HOST", "Недоступный адрес.")
+    elif not sock or host not in {f"127.0.0.1:{sock[1]}", f"localhost:{sock[1]}"}:
+        raise Problem(403, "HOST", "Недоступный адрес.")
+    origins = req.headers.getall("Origin", [])
+    if (origins or req.method not in ("GET", "HEAD")) and origins != [
+        gateway.origin if gateway else f"{req.scheme}://{host}"
+    ]:
+        raise Problem(403, "ORIGIN", "Открой Оборудыш из своего приложения.")
+
+
+@web.middleware
+async def boundary(req, handler):
+    rid = secrets.token_hex(5)
+    try:
+        try:
+            check_origin(req)
+            gateway = req.app.get(GATEWAY)
+            if gateway and req.path == "/health" and req.method == "GET":
+                response = web.json_response({"ready": bool(gateway.live), "test": True})
+            elif gateway and (not gateway.live or not gateway.bot):
+                raise Problem(503, "CLOSED", "Вход в тестовую версию пока закрыт.")
+            else:
+                response = await handler(req)
+        except web.HTTPException as e:
+            if e.status == 413:
+                raise Problem(413, "SIZE", "Запрос слишком большой.") from e
+            hidden()
+        except sqlite3.IntegrityError as e:
+            raise Problem(409, "CONFLICT", "Запись уже изменилась. Обнови данные.") from e
+    except Problem as e:
+        response = web.json_response(error_body(e, rid), status=e.status)
+    except Exception as e:
+        LOG.error("Ошибка %s, код %s", type(e).__name__, rid)
+        response = web.json_response(
+            {"code": "INTERNAL", "message": "Не удалось выполнить действие.", "request_id": rid},
+            status=500,
+        )
+    response.headers.update(
+        {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "X-Frame-Options": "DENY",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "X-Request-ID": rid,
+        }
+    )
+    if req.app.get(GATEWAY):
+        response.headers.pop("X-Frame-Options", None)
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; connect-src 'self'; script-src 'self' https://telegram.org/js/; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: https://t.me https://cdn4.telegram-cdn.org; "
+            "object-src 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org; "
+            "base-uri 'none'; form-action 'self'"
+        )
+    return response
+
+
+def no_duplicates(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError
+    return obj
+
+
+async def parse_body(req):
+    if req.content_type != "application/json":
+        bad("Ожидается JSON.")
+    try:
+        body = json.loads((await req.read()).decode("utf-8"), object_pairs_hook=no_duplicates)
+        packed(body).encode("utf-8")  # reject non-finite numbers and unmatched surrogate escapes
+        if not isinstance(body, dict):
+            raise ValueError
+    except (ValueError, TypeError, RecursionError) as err:
+        raise Problem(422, "JSON", "Не удалось прочитать данные.") from err
+    return body
+
+
+async def api(req):
+    store = req.app[STORE]
+    if req.query_string:
+        bad("Передай параметры в теле запроса.")
+    path = req.path.removeprefix(PREFIX)
+    method = req.method
+    if method == "POST" and re.fullmatch(r"work/[1-9][0-9]{0,15}/photos", path):
+        req = req.clone(client_max_size=2 * 1024 * 1024)
+    body = await parse_body(req) if method in ("POST", "PUT") else {}
+    if method == "POST" and req.path == "/local/launch" and store.demo:
+        if req.app[REVIEWER] and body.get("actor") != "senior":
+            hidden()
+        return web.json_response(auth.issue_fixture(req.app[SECRET], body, int(store.clock())))
+    if method == "POST" and path == "session":
+        gateway = req.app.get(GATEWAY)
+        secret = gateway.bot.token if gateway else req.app[SECRET]
+        username = None
+        if gateway:
+            # A user can add a username while the Mini App is still open. Only
+            # ask Telegram about the ID after signature, freshness and invitation checks.
+            user = auth.verify(body.get("initData"), secret, int(store.clock()))
+            if not user.get("username") and await store.call(
+                lambda c: bool(c.one("SELECT 1 FROM test_guests WHERE telegram_id=?", user["id"]))
+            ):
+                try:
+                    async with asyncio.timeout(4):
+                        chat = await gateway.bot.get_chat(user["id"])
+                        if chat.id == user["id"] and chat.type == "private":
+                            username = chat.username
+                except Exception:
+                    # No fallback to a name from the browser.
+                    username = None
+        data, token = await store.call(auth.login, body, secret, bool(gateway), username)
+        result = web.json_response(data)
+        if "token" not in data:
+            result.set_cookie(
+                auth.COOKIE,
+                token,
+                max_age=auth.SESSION_TTL,
+                secure=True,
+                httponly=True,
+                samesite="None",
+                path="/",
+            )
+        return result
+    for h in ("Authorization", "X-CSRF-Token", "Idempotency-Key"):
+        if len(req.headers.getall(h, [])) > 1:
+            bad()
+    auth_header = req.headers.get("Authorization", "")
+    token = req.cookies.get(auth.COOKIE, "")
+    transport = "cookie"
+    if auth_header:
+        token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
+        transport = "memory"
+    if not token:
+        raise Problem(401, "SESSION", "Нужен вход через Telegram.")
+    if req.app[REVIEWER] and path == "test-table":
+        hidden()
+    if method not in ("GET", "POST", "PUT"):
+        hidden()
+    # Expiry must persist even when the subsequent command is rejected.
+    await store.call(expire)
+    if path.startswith(("rental", "planning", "work", "tasks")):
+        await store.call(jobs.rental.tick)
+    data = await store.call(
+        service.execute,
+        token,
+        transport,
+        req.headers.get("X-CSRF-Token", ""),
+        method,
+        path,
+        body,
+        req.headers.get("Idempotency-Key", ""),
+    )
+    if method != "GET" and store.demo and not req.app[REVIEWER]:
+        await store.call(jobs.deliver)
+    return web.json_response(data, dumps=packed)
+
+
+async def index(req):
+    page = ROOT / "dist-pilot" / "index.html"
+    if not page.is_file():
+        raise Problem(503, "BUILD", "Сначала собери клиент.")
+    if req.app.get(GATEWAY):
+        html = page.read_text(encoding="utf-8").replace('data-mode="local"', 'data-mode="telegram"')
+        html = "\n".join(line for line in html.splitlines() if "ALS-Sector-Preview" not in line)
+        from html import escape
+
+        html = html.replace(
+            'data-mode="telegram"',
+            'data-mode="telegram" data-bot="' + escape(req.app[GATEWAY].bot_name, quote=True) + '"',
+        )
+        html = html.replace(
+            "<head>", '<head><script src="https://telegram.org/js/telegram-web-app.js?65"></script>', 1
+        )
+        return web.Response(text=html, content_type="text/html")
+    if req.app[REVIEWER]:
+        return web.Response(
+            text=page.read_text(encoding="utf-8").replace('data-mode="local"', 'data-mode="reviewer"'),
+            content_type="text/html",
+        )
+    return web.FileResponse(page)
+
+
+async def assets(req):
+    folder = req.match_info["group"]
+    root = (ROOT / "dist-pilot" / folder).resolve()
+    file = (root / req.match_info["name"]).resolve()
+    if req.app.get(GATEWAY) and file.name.lower() == "als-sector-preview.woff2":
+        hidden()
+    if not file.is_relative_to(root) or not file.is_file():
+        hidden()
+    return web.FileResponse(file)
+
+
+async def local_guide(req):
+    # The guide is a local QA artifact. Only its fixed public files are readable.
+    name = req.match_info.get("asset", "index.html")
+    if name not in {
+        "index.html",
+        "guide.css",
+        "guide.js",
+        "iris.svg",
+        "montserrat-cyrillic.woff2",
+        "montserrat-latin.woff2",
+    } and not re.fullmatch(r"(?:phone|desktop)-(?:0[1-9]|1[0-2])\.png", name):
+        hidden()
+    folder = ROOT / "docs" / "guide"
+    target = folder / name
+    if not target.is_file() or target.is_symlink() or not target.resolve().is_relative_to(folder):
+        hidden()
+    return web.FileResponse(target)
+
+
+async def worker(store):
+    while True:
+        try:
+            await store.call(jobs.tick)
+        except Exception as e:
+            LOG.error("Фоновая обработка · %s", type(e).__name__)
+        await asyncio.sleep(5)
+
+
+def create_app(
+    path: Path,
+    *,
+    demo=False,
+    background=True,
+    clock=time.time,
+    gateway: Gateway | None = None,
+    reviewer=False,
+):
+    app = web.Application(middlewares=[boundary], client_max_size=128 * 1024)
+    if gateway and (demo or reviewer):
+        raise ValueError("Демонстрационные аккаунты доступны только локально.")
+    app[REVIEWER] = reviewer
+    if gateway:
+        app[GATEWAY] = gateway
+    app[STORE] = Store(Path(path), demo=demo, clock=clock)
+    app[SECRET] = secrets.token_urlsafe(48)
+    if demo:
+        app.router.add_post("/local/launch", api)
+        if not reviewer:
+            app.router.add_get("/guide/", local_guide)
+            app.router.add_get("/guide/{asset}", local_guide)
+    app.router.add_route("*", PREFIX + "{path:.*}", api)
+    app.router.add_get("/", index)
+    app.router.add_get(r"/{group:assets|art}/{name:[^/]+}", assets)
+
+    async def life(a):
+        task = asyncio.create_task(worker(a[STORE])) if background else None
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+            a[STORE].close()
+
+    app.cleanup_ctx.append(life)
+    return app
