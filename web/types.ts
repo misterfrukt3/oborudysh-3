@@ -17,6 +17,8 @@ export type PersonData = {
   first: string
   middle?: string
   org: string[]
+  faculty?: string
+  squad?: string
   other?: string
   unit?: string[]
   level?: string
@@ -47,6 +49,8 @@ export type PublicConfig = {
   contacts: Contact[]
   fallback: Contact
   organizations: string[]
+  faculties: string[]
+  squads: string[]
   disabledOrgs: string[]
   levels: string[]
   departments: string[]

@@ -3,12 +3,15 @@
 import json
 
 from .access import allow
+from .affiliations import current_units
 from .common import (
+    AFFILIATIONS,
     FORM,
     LEVELS,
     MB,
     NICK_PATTERN,
     Problem,
+    affiliation_errors,
     clean,
     conflict,
     differences,
@@ -19,6 +22,9 @@ from .common import (
     validate,
 )
 from .store import Context
+
+REQUIRED_COLUMNS = ("id", "telegram", "username", "last", "first", "middle", "org", "unit", "level")
+SOURCE_COLUMNS = (*REQUIRED_COLUMNS, *AFFILIATIONS)
 
 
 class SheetUnavailable(Exception):
@@ -36,16 +42,33 @@ def read_sheet(c: Context):
     cfg = c.cfg["sync"]
     header = raw.get("header", [])
     rows = {}
+    canonical = []
     try:
-        if len(set(header)) != len(header):
+        if not isinstance(header, list) or len(set(header)) != len(header):
             raise ValueError
-        indices = {k: header.index(name) for k, name in cfg["columns"].items()}
+        columns = cfg["columns"]
+        indices = {k: header.index(columns[k]) for k in REQUIRED_COLUMNS}
+        indices.update({k: header.index(columns[k]) for k in AFFILIATIONS if columns.get(k) in header})
         if len(set(indices.values())) != len(indices):
             raise ValueError
+        # A legacy row may omit just the trailing optional cells. Never shift
+        # a required value into another column when the header was reordered.
+        legacy = len(REQUIRED_COLUMNS)
+        tail_only = set(indices[k] for k in REQUIRED_COLUMNS) == set(range(legacy)) and len(
+            header
+        ) == len(indices)
         for line in raw["rows"]:
-            if not isinstance(line, list) or len(line) != len(header):
+            if not isinstance(line, list):
                 raise ValueError
-            row = {k: line[i] for k, i in indices.items()}
+            if len(line) == legacy and tail_only:
+                line = [*line, *([""] * (len(header) - legacy))]
+            if len(line) != len(header):
+                raise ValueError
+            row = current_units({k: line[i] for k, i in indices.items()})
+            for k in AFFILIATIONS:
+                if row.get(k) in (None, ""):
+                    row.pop(k, None)
+            canonical.append([row.get(k, "") for k in SOURCE_COLUMNS])
             key, tid, username = row.pop("id"), row.pop("telegram"), row.pop("username")
             if (
                 not clean(key)
@@ -60,7 +83,7 @@ def read_sheet(c: Context):
                 if not clean(row.get("level")):
                     raise ValueError
                 row["level"] = c.cfg["levels"][0]
-            info = validate(row, c.cfg, source=True)
+            info = validate(row, c.cfg, source=True, allow_incomplete=True)
             rows[key] = {
                 "key": key,
                 "telegram": tid,
@@ -82,8 +105,6 @@ def read_sheet(c: Context):
                 f"Исчезло слишком много строк ({missing} из {len(prior)}). Сверка остановлена."
             )
     # Persist source columns in a stable logical order, regardless of sheet layout.
-    columns = ("id", "telegram", "username", "last", "first", "middle", "org", "unit", "level")
-    canonical = [[line[indices[k]] for k in columns] for line in raw["rows"]]
     return rows, canonical
 
 
@@ -114,6 +135,8 @@ def lookup(c: Context):
         return None, "manual"
     if c.one("SELECT 1 FROM users WHERE sheet_key=? AND id!=?", row["key"], u["id"]):
         return None, "ambiguous"
+    if affiliation_errors(row["data"], c.cfg):
+        return None, "incomplete"
     return row, "reliable"
 
 
@@ -143,7 +166,9 @@ def review_matches(c, u, data):
                 else "Только ник"
                 if nick
                 else "Только ФИО",
-                "eligible": bool(strong and not row["disabled"]),
+                "eligible": bool(
+                    strong and not row["disabled"] and not affiliation_errors(row["data"], c.cfg)
+                ),
                 "token": row_token(row),
                 "disabled": row["disabled"],
                 "diff": differences(
@@ -160,6 +185,24 @@ def selection_signature(options, selection):
     # A decision applies only to the same set of candidates. A bound row can
     # keep receiving normal sheet changes. A manually ignored row may change.
     return digest(packed(sorted(r["key"] if selection else row_token(r) for r in options)))
+
+
+def same_choice(options, choice):
+    selected, signature = choice["selection"], choice["signature"]
+    if selection_signature(options, selected) == signature:
+        return True
+    # A previous manual decision was signed over complete source rows, including
+    # the old department name. Compare the old spelling without rewriting history.
+    if selected is not None:
+        return False
+    legacy = []
+    for row in options:
+        data = row["data"]
+        if "Прод" in data.get("unit", []):
+            units = ["Дизайн" if x == "Прод" else x for x in data["unit"]]
+            row = {**row, "data": {**data, "unit": units}}
+        legacy.append(row)
+    return selection_signature(legacy, None) == signature
 
 
 def remember_choice(c, u, selection, rows):
@@ -222,7 +265,7 @@ def unlinked_changes(c, previous, current):
         r[0]
         for r in c.all("SELECT sheet_key FROM users WHERE sheet_key IS NOT NULL AND archived IS NULL")
     }
-    fields = ("username", "last", "first", "middle", "org", "unit", "level")
+    fields = SOURCE_COLUMNS[2:]
     prior = {line[0]: line for line in previous}
     changes = []
     for line in current:
@@ -230,7 +273,8 @@ def unlinked_changes(c, previous, current):
         if key in bound or key not in prior:
             continue
         old = prior[key]
-        before = dict(zip(fields, old[2:], strict=True))
+        # The stored snapshot may still have the original nine columns.
+        before = current_units(dict(zip(fields, old[2:], strict=False)))
         after = dict(zip(fields, line[2:], strict=True))
         diff = differences(before, after, fields)
         if old[1] != line[1]:
@@ -284,10 +328,7 @@ def sync(c: Context, scope=None, *, scheduled=False):
             choice = c.one("SELECT * FROM dispute_resolutions WHERE user_id=?", u["id"])
             if choice:
                 selected = choice["selection"]
-                if (
-                    selected == u["sheet_key"]
-                    and selection_signature(options, selected) == choice["signature"]
-                ):
+                if selected == u["sheet_key"] and same_choice(options, choice):
                     options = [r for r in options if r["key"] == selected]
                 else:
                     c.sql("DELETE FROM dispute_resolutions WHERE user_id=?", u["id"])
@@ -307,6 +348,8 @@ def sync(c: Context, scope=None, *, scheduled=False):
                 reason = "Неоднозначная связь с таблицей."
             elif options[0]["disabled"]:
                 reason = "В таблице указан неактивный уровень."
+            elif affiliation_errors(options[0]["data"], c.cfg):
+                reason = "В таблице не указан факультет ССФ или отряд ССО. Уточни данные."
             if reason:
                 fresh = discrepancy(c, u, reason)
                 issues.append(
@@ -319,7 +362,7 @@ def sync(c: Context, scope=None, *, scheduled=False):
                 )
                 continue
             row = options[0]
-            previous = json.loads(u["sheet_snapshot"])
+            previous = current_units(json.loads(u["sheet_snapshot"]))
             new = {**row["data"], "username": row["username"]}
             delta = differences(previous, new, (*FORM, "username"))
             if not delta:
@@ -340,6 +383,9 @@ def sync(c: Context, scope=None, *, scheduled=False):
                         proposed.pop(k, None)
             if MB not in proposed["org"]:
                 proposed.pop("unit", None)
+            for k, (parent, _, _) in AFFILIATIONS.items():
+                if parent not in proposed["org"]:
+                    proposed.pop(k, None)
             try:
                 proposed = validate(proposed, c.cfg, source=True)
             except Problem:
@@ -462,7 +508,11 @@ def bind(c, u, token):
     except SheetUnavailable as exc:
         conflict(str(exc))
     row = next((r for r in candidates(rows, u) if row_token(r) == token and not r["disabled"]), None)
-    if not row or c.one("SELECT 1 FROM users WHERE sheet_key=? AND id!=?", row["key"], u["id"]):
+    if (
+        not row
+        or affiliation_errors(row["data"], c.cfg)
+        or c.one("SELECT 1 FROM users WHERE sheet_key=? AND id!=?", row["key"], u["id"])
+    ):
         conflict("Связь с аккаунтом не подтверждена.")
     save_profile(c, u, row["data"], row=row)
     remember_choice(c, u, row["key"], rows)

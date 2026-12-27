@@ -75,7 +75,14 @@ def change(c, **kwargs):
 def here(c, show=False, free=False, until="17:00", busy=None):
     version = tasks.read(c, ["desk"])["version"]
     return change(
-        c, action="presence", version=version, visible=show, free=free, until=until, busy=busy or []
+        c,
+        action="presence",
+        version=version,
+        visible=show,
+        free=free,
+        until=until,
+        busy=busy or [],
+        **({"audience": "members"} if show else {}),
     )
 
 
@@ -104,9 +111,8 @@ def test_board_private_default_and_admin_level_independent(run):
     def scenario(c):
         sign(c, "admin")
         here(c, True)
-        assert not tasks.can_board(c) and tasks.board_count(c) == 0
-        with pytest.raises(Problem):
-            tasks.read(c, ["board"])
+        assert tasks.can_board(c) and tasks.board_count(c) == 0
+        assert len(tasks.read(c, ["board"])["people"]) == 1
         sign(c, "second")
         here(c, free=True)
         assert len(tasks.read(c, ["desk"])["people"]) == 2
@@ -161,7 +167,7 @@ def test_t21_watch_survives_busy_and_retry_only_once(run):
     run(scenario)
 
 
-@pytest.mark.parametrize("stop", ["cancel", "level", "account", "admin_lost"])
+@pytest.mark.parametrize("stop", ["cancel", "unverified", "account", "admin_lost"])
 def test_t21_pending_alert_preflight(run, stop):
     def scenario(c):
         sign(c, "member")
@@ -173,9 +179,10 @@ def test_t21_pending_alert_preflight(run, stop):
         if stop == "admin_lost":
             c.sql("UPDATE grants SET staff='none' WHERE user_id=?", c.uid)
             assert not c.one("SELECT 1 FROM desk_presence")
-        elif stop == "level":
-            c.sql("UPDATE users SET profile=json_set(profile,'$.level','Стажёр') WHERE id=?", uid)
-            c.sql("UPDATE users SET profile=json_set(profile,'$.level','Активист') WHERE id=?", uid)
+        elif stop == "unverified":
+            profile = c.user(uid)["profile"]
+            c.sql("UPDATE users SET verified=NULL,profile=NULL WHERE id=?", uid)
+            c.sql("UPDATE users SET verified=?,profile=? WHERE id=?", BASE, profile, uid)
         elif stop == "account":
             c.sql("UPDATE users SET archived=? WHERE id=?", c.now, uid)
         else:

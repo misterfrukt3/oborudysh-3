@@ -32,6 +32,8 @@ export const labels: Record<string, string> = {
   first: 'Имя',
   middle: 'Отчество',
   org: 'Организации',
+  faculty: 'Факультет',
+  squad: 'Отряд',
   unit: 'Отделы Media BMSTU',
   other: 'Название организации',
   level: 'Уровень',
@@ -40,6 +42,10 @@ export const labels: Record<string, string> = {
   telegram: 'Связь с Telegram',
   explanation: 'Пояснение для старшего',
 }
+export const affiliations = [
+  { parent: 'ССФ', field: 'faculty', choices: 'faculties', prompt: 'Выбери факультет' },
+  { parent: 'ССО', field: 'squad', choices: 'squads', prompt: 'Выбери отряд' },
+] as const
 export const staffName: Record<Staff, string> = {
   none: 'Участник',
   admin: 'Администратор',
@@ -373,8 +379,10 @@ export function Facts({
         </div>
       )}
       <dl>
-        {(['org', 'other', 'unit', 'level', 'note'] as const).map((k) => {
-          const value = k === 'level' && label ? label : data[k]
+        {(['org', 'faculty', 'squad', 'other', 'unit', 'level', 'note'] as const).map((k) => {
+          const detail = affiliations.find(({ field }) => field === k)
+          if (detail && !data.org.includes(detail.parent)) return null
+          const value = k === 'level' && label ? label : data[k] || (detail && 'Не указан')
           if (!value || !value.length) return null
           return (
             <div key={k}>

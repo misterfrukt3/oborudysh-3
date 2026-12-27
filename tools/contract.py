@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 19
 PILOT_VERSION = json.loads((OUTPUT.parents[1] / "package.json").read_text())["version"]
 T = {"type": "string"}
 INT = {"type": "integer"}
@@ -81,6 +81,8 @@ schemas = {
         middle=T,
         unit=L,
         org=L,
+        faculty={**T, "description": "Для ССФ. В готовой анкете выбери факультет из config.faculties."},
+        squad={**T, "description": "Для ССО. В готовой анкете выбери отряд из config.squads."},
         other=T,
         note=T,
         level=enum("СО/ССФ", "Стажёр", "Активист"),
@@ -147,7 +149,7 @@ schemas = {
         demo=B,
         starts=L,
         needsConsent=B,
-        config={"type": "object"},
+        config=object_(organizations=L, departments=L, faculties=L, squads=L, disabledOrgs=L, levels=L),
         match={"anyOf": [object_("data token", data=ref("Data"), token=T), {"type": "null"}]},
         inbox=array("Notification"),
         rules=array("Document"),
@@ -233,6 +235,8 @@ schemas = {
         fallback=ref("Contact"),
         organizations=L,
         departments=L,
+        faculties=L,
+        squads=L,
         levels=L,
         disabledOrgs=L,
         reminderMinutes=INT,
@@ -626,13 +630,24 @@ schemas.update(
             slot=T,
             uid=INT,
         ),
-        "Board": object_("people count watching now", people=ROWS, count=INT, watching=B, now=INSTANT),
+        "PublicPresence": {
+            **object_("name free until", name=T, free=B, until=INSTANT),
+            "additionalProperties": False,
+        },
+        "Board": object_(
+            "people count watching now",
+            people=array("PublicPresence"),
+            count=INT,
+            watching=B,
+            now=INSTANT,
+        ),
         "Desk": object_("version now visits", version=INT, now=INSTANT, visits=ROWS),
         "DeskAction": object_(
             "action version",
             action=enum("claim", "leave", "presence"),
             version=INT,
             visible=B,
+            audience=enum("members"),
             free=B,
             until=NSTR,
             busy=ROWS,
@@ -1169,11 +1184,11 @@ get(
     "WorkPhoto",
     "До привязки снимок доступен только загрузившему его пользователю при сохранении прав.",
 )
-get("tasks/board", "Опубликованные статусы доступности", "Участник с доступом к доске", "Board")
+get("tasks/board", "Опубликованные статусы доступности", MEMBER, "Board")
 post(
     "tasks/board",
     "Подписаться на свободное время или отключить подписку",
-    "Участник с доступом к доске",
+    MEMBER,
     "Watch",
 )
 get("tasks/desk", "Текущая доступность сотрудников и свободные визиты", ADMIN, "Desk")
@@ -1193,7 +1208,7 @@ post(
     "Изменить доступность или взять визиты",
     ADMIN,
     "DeskAction",
-    "Нужна версия дежурства. Для claim передай выбранные визиты и актуальные подписи проверки.",
+    "Нужна версия дежурства. Для claim передай выбранные визиты и актуальные подписи проверки. При presence с visible=true передай audience=members и free. Без публикации пропусти audience.",
 )
 post("tasks/take", "Взять свободную задачу", ADMIN, "Take", "Здесь version относится к брони.")
 post(

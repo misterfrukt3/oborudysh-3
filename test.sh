@@ -28,6 +28,7 @@ function ob3_run_bridge_tests() {
 function ob3_run_foundation_tests() {
   node tests/browser.mjs
   .venv/bin/python -m tools.browser_suite independent-ui
+  .venv/bin/python -m tools.browser_suite affiliations-ui
   ob3_run_bridge_tests
 }
 function ob3_run_rental_tests() {

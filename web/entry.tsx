@@ -291,6 +291,12 @@ function Missing({ reason }: { reason: string | null }) {
     return <Notice>Совпал только ник. Заполни анкету о себе. Личность проверит старший.</Notice>
   if (reason === 'unavailable')
     return <Notice>Таблица сейчас недоступна. Можно заполнить анкету для ручной проверки.</Notice>
+  if (reason === 'incomplete')
+    return (
+      <Notice>
+        В таблице не хватает данных для входа. Заполни анкету, чтобы старший проверил профиль.
+      </Notice>
+    )
   if (reason === 'ambiguous')
     return <Notice>Нужна ручная проверка. В списке нет однозначного совпадения.</Notice>
   return null

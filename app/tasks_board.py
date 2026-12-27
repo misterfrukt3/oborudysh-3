@@ -3,7 +3,7 @@
 import json
 
 from . import access
-from .booking_core import name
+from .booking_core import profile_name
 from .common import bad, hidden, iso, only
 
 PREFIX = "desk-board:"
@@ -11,11 +11,7 @@ PREFIX = "desk-board:"
 
 def can_board(c, user=None):
     u = user if user is not None else c.me
-    return bool(
-        u
-        and access.rights(c, u)["member"]
-        and json.loads(u["profile"] or "{}").get("level") == "Активист"
-    )
+    return bool(u and access.rights(c, u)["member"])
 
 
 def available(p, t):
@@ -27,17 +23,24 @@ def active(c, p):
 
 
 def people(c, *, public=True):
+    present = c.all(
+        """SELECT * FROM desk_presence WHERE ended IS NULL AND started<=? AND until_at>=?
+           AND (?=0 OR visible=1)""",
+        c.now,
+        c.now,
+        public,
+    )
+    staff = access.staff_profiles(c, {p["user_id"] for p in present})
     rows = []
-    for p in c.all(
-        "SELECT * FROM desk_presence WHERE ended IS NULL AND started<=? AND until_at>=?", c.now, c.now
-    ):
+    for p in present:
         uid = p["user_id"]
-        if public and not p["visible"]:
+        user, allowed = staff.get(uid, (None, False))
+        if not allowed:
             continue
-        if not access.rights(c, c.user(uid))["admin"]:
-            continue
+        # Never fall back to a Telegram display name or a surname on the member board.
+        first = json.loads(user["profile"] or "{}").get("first") or "Администратор"
         card = {
-            "name": name(c, uid),
+            "name": first if public else profile_name(user),
             "until": iso(p["until_at"]),
             "free": bool(p["willing"] and available(p, c.now)),
         }

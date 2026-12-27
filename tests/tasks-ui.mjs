@@ -261,7 +261,11 @@ async function run(browser, engine, width, theme) {
       '2:open',
     ])
     await click('Изменить время и видимость')
-    await page.getByRole('checkbox', { name: 'Показывать меня активистам' }).check()
+    const consent = page.getByRole('checkbox', {
+      name: 'Показывать меня всем зарегистрированным участникам',
+    })
+    assert.equal(await consent.isChecked(), false)
+    await consent.check()
     await click('Занят')
     await click('Сохранить изменения')
     await page.getByText('Ты в рубке до 17:00').waitFor()
@@ -279,6 +283,11 @@ async function run(browser, engine, width, theme) {
     await show('member', 'board')
     await page.getByText('Свободны · 1').waitFor()
     await check('public')
+    await show('manual', 'board')
+    await page.getByText('Свободны · 1').waitFor()
+    assert.equal(await page.locator('.task-person').count(), 1)
+    assert.equal(await page.locator('.task-person b').innerText(), 'Ольга')
+    assert.equal(await page.getByText('Я в рубке', { exact: true }).count(), 0)
     if (engine === 'chromium' && width === 390) {
       await page.context().setOffline(true)
       await page.getByText(/Данные устарели/).waitFor()
@@ -290,6 +299,7 @@ async function run(browser, engine, width, theme) {
       action: 'presence',
       version: 3,
       visible: true,
+      audience: 'members',
       free: false,
       until: '17:00',
     })
@@ -351,6 +361,10 @@ async function run(browser, engine, width, theme) {
     await click('Паспорт, история и неисправности')
     await page.getByText('Паспорт экземпляра').waitFor()
     await show('admin', 'desk')
+    await click('Скрыть с доски')
+    await page.getByText('Отметку видят только администраторы.').waitFor()
+    assert.equal((await member.get('tasks/board')).people.length, 0)
+    assert.equal((await staff.get('tasks/desk')).active, true)
     await click('Ушёл из рубки')
     await save('Подтвердить уход')
     await page.getByText('До какого времени ты на месте?').waitFor()

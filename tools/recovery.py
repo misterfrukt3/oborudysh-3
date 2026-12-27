@@ -188,14 +188,20 @@ def _photos(db, version, offset):
     return stats
 
 
-def _fingerprint(db, table, *, columns="*", where=""):
+def _fingerprint(db, table, *, columns="*", where="", project=None):
     # The validated SHA-256 already represents each BLOB. All other fields are SQLite scalars.
     if table == "work_photos":
         columns = "id,booking_id,owner,purpose,added,fingerprint,attached"
     h = hashlib.sha256()
     count = 0
-    for row in db.execute(f'SELECT {columns} FROM "{table}" {where} ORDER BY rowid'):
+    cursor = db.execute(f'SELECT {columns} FROM "{table}" {where} ORDER BY rowid')
+    names = [col[0] for col in cursor.description]
+    for row in cursor:
         try:
+            if project:
+                record = dict(zip(names, row, strict=True))
+                project(record)
+                row = [record[k] for k in names]
             h.update(packed(tuple(row)).encode("utf-8"))
         except TypeError as exc:
             raise ValueError(f"Неожиданный тип данных в {table}.") from exc
@@ -267,6 +273,78 @@ def check(db, *, snapshot=False):
     }
 
 
+# The only two complete synthetic sheet records accepted by migration 019, including their id.
+_ORIGINAL_DEMO = "c6b8e5652e2c32c7c50d2b4f35bb2f7a99e59aa6bc64a9d11e55b6351e95a115"
+_DETAILED_DEMO = "f1a4a10f110fe8e6dd7d971d28d425c203b01fe4b97cf6c85a2d48d982e8aa6d"
+
+
+def _renamed(data, key):
+    old = data.get(key)
+    if not isinstance(old, list) or "Дизайн" not in old:
+        return False
+    data[key] = list(dict.fromkeys("Прод" if v == "Дизайн" else v for v in old))
+    return True
+
+
+def _new_profile(row):
+    # Check the expected values using Python, independently of the SQL which performs the migration.
+    for field in ("profile", "sheet_snapshot"):
+        if row[field]:
+            data = json.loads(row[field])
+            if _renamed(data, "unit"):
+                row[field] = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+def _new_config(row):
+    cfg = json.loads(row["data"])
+    changed = _renamed(cfg, "departments")
+    columns = cfg["sync"]["columns"]
+    extended = False
+    for obj, key, initial in [
+        (
+            cfg,
+            "faculties",
+            ["Факультет визуальных технологий", "Факультет прикладной оптики", "Факультет медиасистем"],
+        ),
+        (cfg, "squads", ["Меридиан", "Спектр", "Маяк"]),
+        (columns, "faculty", "Факультет"),
+        (columns, "squad", "Отряд"),
+    ]:
+        if key not in obj and (obj is not columns or initial not in columns.values()):
+            obj[key] = initial
+            extended = True
+    if changed or extended:
+        row["version"] += 1
+        row["data"] = json.dumps(cfg, ensure_ascii=False, separators=(",", ":"))
+
+
+def expected_upgrade(db, before, target):
+    """Only alter the expected hashes in memory. Old manifests remain directly verifiable."""
+    old = before["version"]
+    if target <= old:
+        return before
+    tables = before["tables"].copy()
+
+    def expect(table, **kwargs):
+        if _fingerprint(db, table) != tables[table]:
+            raise ValueError(f"До обновления изменились данные в {table}.")
+        tables[table] = _fingerprint(db, table, **kwargs)
+
+    if 8 <= old < 18 <= target:
+        expect(
+            "desk_presence",
+            columns="user_id,version+visible,started,until_at,ended,0,willing,busy,busy_now",
+        )
+    if old < 19 <= target:
+        expect("settings", project=_new_config)
+        expect("users", project=_new_profile)
+        if tables["mock_sheet"]["sha256"] == _ORIGINAL_DEMO and (
+            old < 2 or not db.execute("SELECT 1 FROM test_owner").fetchone()
+        ):
+            tables["mock_sheet"] = {"rows": 1, "sha256": _DETAILED_DEMO}
+    return {**before, "tables": tables}
+
+
 def compare(before, after, db):
     """Preserve every old row across known additive migrations, including operation receipts."""
     v, new = before["version"], after["version"]
@@ -305,5 +383,7 @@ def compare(before, after, db):
         changed.append("sqlite_sequence")
     if v < 9 <= new and after["tables"]["report_scores"]["rows"]:
         changed.append("report_scores")
+    if v < 18 <= new and after["tables"]["desk_form_versions"]["rows"]:
+        changed.append("desk_form_versions")
     if changed:
         raise ValueError("Сверка не пройдена. Изменены данные в " + ", ".join(changed) + ".")

@@ -3,9 +3,12 @@
 import json
 
 from .access import allow, documents, maintenance, mode, needs_rules, rights, starts, summary
+from .affiliations import current_units
 from .common import (
+    AFFILIATIONS,
     FORM,
     PERSON,
+    affiliation_errors,
     bad,
     conflict,
     deny,
@@ -73,6 +76,8 @@ def public_config(c):
             "contacts",
             "fallback",
             "departments",
+            "faculties",
+            "squads",
             "levels",
             "organizations",
             "disabledOrgs",
@@ -222,12 +227,16 @@ def draft(c: Context, scenario, body=None):
     )
     v = d["version"] if d else 0
     if body is None:
-        return {"data": json.loads(d["data"]) if d else None, "baseVersion": base, "version": v}
+        return {
+            "data": current_units(json.loads(d["data"])) if d else None,
+            "baseVersion": base,
+            "version": v,
+        }
     only(body, "baseVersion", "version", "data")
     require_version(body, v)
     if type(body.get("baseVersion")) is not int or body["baseVersion"] != base:
         conflict()
-    data = validate_draft(body.get("data"), change)
+    data = validate_draft(current_units(body.get("data")), change, cfg=c.cfg)
     c.sql(
         "INSERT OR REPLACE INTO registration_drafts VALUES(?,?,?,?,?,?)",
         c.uid,
@@ -248,7 +257,7 @@ def profile_change(c, b):
     if latest_app and latest_app["status"] in ("pending", "correction"):
         conflict("Запрос уже отправлен. Открой его в профиле.")
     data = validate(b.get("data"), c.cfg, change=True)
-    if not differences(json.loads(c.me["profile"]), data, PERSON):
+    if not differences(current_units(json.loads(c.me["profile"])), data, PERSON):
         field_errors({"form": "Данные не изменились."})
     return submit(c, "change", "profile", data)
 
@@ -359,7 +368,9 @@ def card(c, a, *, staff=False):
                 "dueAt": iso(r["due"]),
                 "review": review,
                 "baseline": baseline,
-                "diff": differences(prior, data, PERSON if a["kind"] == "change" else FORM)
+                "diff": differences(
+                    current_units(prior), current_units(data), PERSON if a["kind"] == "change" else FORM
+                )
                 if prior
                 else {},
             }
@@ -369,7 +380,7 @@ def card(c, a, *, staff=False):
         "version": a["version"],
         "kind": a["kind"],
         "status": a["status"],
-        "data": history[-1]["data"],
+        "data": current_units(history[-1]["data"]),
         "history": history,
         "submittedAt": iso(a["submitted"]),
         "dueAt": iso(a["due"]),
@@ -378,7 +389,7 @@ def card(c, a, *, staff=False):
         "stale": a["kind"] == "change"
         and a["status"] != "approved"
         and a["base_version"] != u["profile_version"],
-        "baseline": history[-1]["baseline"],
+        "baseline": current_units(history[-1]["baseline"]),
         "review": history[-1]["review"],
         "scenario": a["scenario"],
     }
@@ -442,7 +453,7 @@ def resubmit(c, a, b):
     if not change and (not c.me["username"] or c.me["verified"]):
         deny()
     obj = card(c, a)
-    data = validate(b.get("data"), c.cfg, change=change)
+    data = validate(current_units(b.get("data")), c.cfg, change=change)
     explanation = note(b.get("explanation"))
     if units(explanation) > 2000:
         field_errors({"explanation": "Сократи пояснение до 2000 символов"})
@@ -451,11 +462,16 @@ def resubmit(c, a, b):
             type(b.get("profileVersion")) is not int or b["profileVersion"] != c.me["profile_version"]
         ):
             conflict("Исходный профиль изменился. Сравни данные и подтверди отправку заново.")
-        if not differences(json.loads(c.me["profile"]), data, PERSON):
+        if not differences(current_units(json.loads(c.me["profile"])), data, PERSON):
             field_errors({"form": "Данные не изменились."})
     review = obj["review"]
     if review and not explanation:
-        unchanged = {k: ISSUES for k in review["fields"] if same(obj["data"].get(k), data.get(k))}
+        unchanged = {
+            k: ISSUES
+            for k in review["fields"]
+            if (k not in AFFILIATIONS or AFFILIATIONS[k][0] in data["org"])
+            and same(obj["data"].get(k), data.get(k))
+        }
         field_errors(unchanged)
     if (
         not explanation
@@ -500,6 +516,10 @@ def decide(c, a, b):
     )
     if action == "approve":
         only(b, "version", "action", "reason", *([] if change else ["level"]))
+        # A previous release may have accepted parent organizations alone.
+        # Keep the submitted snapshot intact and require correction before approval.
+        data = current_units(data)
+        errors.update(affiliation_errors(data, c.cfg))
         if change:
             if a["base_version"] != u["profile_version"]:
                 conflict("Профиль уже изменился. Верни запрос автору для сверки.")
@@ -516,6 +536,9 @@ def decide(c, a, b):
             allowed.discard("level")
         for key in ("other", "unit"):
             if key not in data:
+                allowed.discard(key)
+        for key, (parent, _, _) in AFFILIATIONS.items():
+            if parent not in data.get("org", []):
                 allowed.discard(key)
         if not strings(fields) or set(fields) - allowed or (not fields and action == "return"):
             errors["fields"] = "Отметь, что нужно исправить"

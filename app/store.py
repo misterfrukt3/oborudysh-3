@@ -82,7 +82,8 @@ def seed(db, now, demo):
             origin, key, snapshot = "manual", None, None
         else:
             row = next(row for row in sheet["rows"] if row[1] == a["id"])
-            data = dict(zip(("last", "first", "middle", "org", "unit", "level"), row[3:], strict=True))
+            fields = ("last", "first", "middle", "org", "unit", "level", "faculty", "squad")
+            data = dict(zip(fields, [*row[3:], *[""] * (11 - len(row))], strict=True))
             data = {k: v for k, v in data.items() if v}
             origin, key, snapshot = "sheet", row[0], packed({**data, "username": row[2]})
         db.execute(

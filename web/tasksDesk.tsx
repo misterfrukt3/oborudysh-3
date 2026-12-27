@@ -137,6 +137,14 @@ export function Board() {
 function request(p: Presence) {
   return { until: p.until, busy: p.busy, visible: p.show, free: p.free }
 }
+function presence(version: number, p: Presence) {
+  return {
+    action: 'presence',
+    version,
+    ...request(p),
+    ...(p.show ? { audience: 'members' } : {}),
+  }
+}
 const fullTime = (v: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v)
 function PresenceForm({ d, close }: { d: DeskData; close: () => void }) {
   const { send, busy } = useApp()
@@ -164,11 +172,9 @@ function PresenceForm({ d, close }: { d: DeskData; close: () => void }) {
         if (
           complete &&
           (!form.show || picked) &&
-          (await send(
-            '/tasks/desk',
-            { action: 'presence', version: d.version, ...request(form) },
-            { message: 'Время в рубке сохранено' },
-          ))
+          (await send('/tasks/desk', presence(d.version, form), {
+            message: 'Время в рубке сохранено',
+          }))
         )
           close()
       }}
@@ -241,8 +247,12 @@ function PresenceForm({ d, close }: { d: DeskData; close: () => void }) {
             choose(false)
           }}
         />
-        Показывать меня активистам
+        Показывать меня всем зарегистрированным участникам
       </label>
+      <small>
+        На доске «Сейчас в рубке» участники увидят твоё имя, статус и время ухода. Визиты и интервалы
+        занятости видят только администраторы. Показ можно отключить в любой момент.
+      </small>
       {form.show && (
         <>
           <Chips
@@ -495,8 +505,7 @@ export function Desk() {
       </Screen>
     )
   const update = async (p: Partial<Presence>) => {
-    if (await send('/tasks/desk', { action: 'presence', version: d.version, ...request({ ...d, ...p }) }))
-      retry()
+    if (await send('/tasks/desk', presence(d.version, { ...d, ...p }))) retry()
   }
   return (
     <Screen
@@ -522,6 +531,7 @@ export function Desk() {
               </p>
               {d.show ? (
                 <>
+                  <small>Все зарегистрированные участники видят твоё имя, статус и время ухода.</small>
                   <Chips
                     label="На доске"
                     value={d.free ? 'free' : 'busy'}
@@ -532,11 +542,11 @@ export function Desk() {
                     <Notice>Сейчас идёт отмеченный промежуток занятости. На доске ты занят.</Notice>
                   )}
                   <Button kind="plain" disabled={busy} onClick={() => update({ show: false, free: false })}>
-                    Скрыть от активистов
+                    Скрыть с доски
                   </Button>
                 </>
               ) : (
-                <small>Активисты не видят твою отметку.</small>
+                <small>Отметку видят только администраторы.</small>
               )}
               <Button kind="secondary" disabled={busy} onClick={() => show(true)}>
                 Изменить время и видимость

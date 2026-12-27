@@ -3,6 +3,7 @@ import { Check, ChevronRight, Clock3, Edit3, Inbox, RefreshCw, Send, X } from 'l
 import type { Application, Errors, QueueItem, Settings } from './types'
 import { attrs, Choices, Field, Radio } from './forms'
 import {
+  affiliations,
   Button,
   date,
   DiffRows,
@@ -34,11 +35,17 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
   const [template, setTemplate] = useState('')
   const change = a.kind === 'change'
   const config = useLoad<Settings>('/settings', b.revision)
+  const incomplete = affiliations.filter(
+    ({ parent, field, choices }) =>
+      a.data.org.includes(parent) && !b.config[choices].includes(a.data[field] || ''),
+  )
+  const blocked = a.stale || incomplete.length > 0
   const allowed = [
     'last',
     'first',
     'middle',
     'org',
+    ...affiliations.filter(({ parent }) => a.data.org.includes(parent)).map(({ field }) => field),
     ...(a.data.other ? ['other'] : []),
     ...(a.data.unit ? ['unit'] : []),
     ...(change ? [] : ['level']),
@@ -64,6 +71,8 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
   }
   const submit = () => {
     const errs: Errors = {}
+    if (mode === 'approve' && blocked)
+      errs.general = 'Данные изменились. Закрой подтверждение и проверь анкету.'
     if (mode === 'approve' && !change && !level) errs.level = 'Выбери уровень доступа'
     if (mode === 'return' && !fields.length) errs.fields = 'Отметь, что нужно исправить'
     const explanation = [template, reason.trim()].filter(Boolean).join('. ')
@@ -102,9 +111,15 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
   return (
     <div className="stack">
       {a.stale && <Notice tone="error">Исходный профиль изменился. Верни запрос автору для сверки.</Notice>}
+      {!!incomplete.length && (
+        <Notice tone="error">
+          Верни анкету на исправление. Нужно уточнить{' '}
+          {incomplete.map(({ field }) => labels[field].toLowerCase()).join(' и ')}.
+        </Notice>
+      )}
       <h2>Решение старшего</h2>
       <div className="decision-actions">
-        <Button onClick={() => choose('approve')} disabled={a.stale}>
+        <Button onClick={() => choose('approve')} disabled={blocked}>
           <Check />
           {change ? 'Подтвердить изменения' : 'Подтвердить профиль'}
         </Button>

@@ -95,7 +95,7 @@ def test_manual_then_scheduled_demotion_and_promotion_once(trial):
     version = t.card("member")["profileVersion"]
     for index, (old, new) in enumerate((("Активист", "Стажёр"), ("Стажёр", "Активист")), 1):
         t.now = start + 1800 * index - 900
-        t.row("member")[-1] = new
+        t.row("member")[8] = new
         t.publish()
         assert t.sync()["changed"] == 1
         assert t.card("member")["profile"]["level"] == new
@@ -125,8 +125,8 @@ def test_manual_then_scheduled_demotion_and_promotion_once(trial):
 def test_single_account_run_keeps_global_snapshot_and_schedule(trial):
     t = trial
     original = t.report()
-    t.row("member")[-1] = "Стажёр"
-    t.row("tech")[-1] = "Активист"
+    t.row("member")[8] = "Стажёр"
+    t.row("tech")[8] = "Активист"
     t.publish()
     t.now += 35
     assert t.manage("member", "sync")["changed"] == 1
@@ -183,7 +183,7 @@ def test_no_partial_updates_and_error_not_repeated(trial, failure):
     t = trial
     before = t.snapshots()
     t.now += 360
-    t.row("senior")[-1] = "Стажёр"
+    t.row("senior")[8] = "Стажёр"
     good = deepcopy(t.sheet)
     rows = t.sheet["rows"]
     if failure == "absent":
@@ -218,7 +218,7 @@ def test_replaced_rows_count_as_loss_even_if_size_is_stable(trial):
     t = trial
     t.configure(threshold=20)
     old = t.snapshots()
-    t.row("member")[-1] = "Стажёр"
+    t.row("member")[8] = "Стажёр"
     good = deepcopy(t.sheet)
     lost = [t.row(name) for name in ("anna", "admin", "tech")]
     assert len(lost) * 100 >= 20 * len(t.sheet["rows"])
@@ -250,7 +250,7 @@ def test_one_missing_row_preserves_access_and_resolves_after_return(trial):
         assert [x["id"] for x in t.report()["issues"]] == [before["id"]]
         assert t.card("member")["profile"] == before["profile"]
         assert t.as_user("member", access.rights)["member"]
-    row[-1] = "Стажёр"
+    row[8] = "Стажёр"
     t.sheet["rows"].append(row)
     t.publish()
     assert t.sync()["changed"] == 1
@@ -266,7 +266,7 @@ def test_ambiguous_identity_does_not_transfer_rights(trial, case):
     t = trial
     before = t.card("tech")
     row = t.row("tech")
-    row[-1] = "Активист"
+    row[8] = "Активист"
     if case == "same_nick":
         row[1] = 90000000111
         row[3:6] = ["Северная", "Лилия", ""]
@@ -277,7 +277,7 @@ def test_ambiguous_identity_does_not_transfer_rights(trial, case):
     elif case == "new_key":
         row[0] = "replacement"
     else:
-        row[-1] = "Production"
+        row[8] = "Production"
     t.publish()
     for _ in range(2):
         result = t.sync()
@@ -315,11 +315,11 @@ def test_departments_and_name_change_do_not_overwrite_actual_username(trial):
     original = t.card("member")
     row = t.row("member")
     row[2:6] = ["renamed_demo", "Северная", "София", "Светловна"]
-    row[7] = ["Дизайн"]
+    row[7] = ["Прод"]
     t.publish()
     assert t.sync()["changed"] == 1
     after = t.card("member")
-    assert after["profile"]["unit"] == ["Дизайн"]
+    assert after["profile"]["unit"] == ["Прод"]
     assert after["profile"]["last"] == "Северная"
     assert after["profile"]["middle"] == "Светловна"
     assert after["username"] == original["username"]
@@ -364,7 +364,7 @@ def test_manual_profile_keeps_verification_until_senior_binds_current_row(trial)
     assert t.sync()["issues"] == 1
     assert t.card("manual")["profile"] == before["profile"]
     old_token = t.card("manual")["sync"]["items"][0]["token"]
-    t.row("manual")[-1] = "Активист"
+    t.row("manual")[8] = "Активист"
     t.publish()
     with pytest.raises(Problem) as denied:
         t.manage("manual", "bind", token=old_token)
@@ -386,7 +386,19 @@ def test_new_source_row_is_available_for_registration_without_creating_account(t
     t = trial
     actor = t.actors["new"]
     t.sheet["rows"].append(
-        ["new_guest", actor["id"], actor["username"], "Северный", "Илья", "", ["ССО"], [], "СО/ССФ"]
+        [
+            "new_guest",
+            actor["id"],
+            actor["username"],
+            "Северный",
+            "Илья",
+            "",
+            ["ССО"],
+            [],
+            "СО/ССФ",
+            "",
+            "Маяк",
+        ]
     )
     count = t.report()["count"]
     t.publish()
@@ -410,7 +422,7 @@ def test_blocked_administrator_keeps_restrictions_grants_and_preferences(trial):
     t.manage("tech", "restrict", scopes=["account"], until=iso(t.now + 1800))
     before = t.card("tech")
     assert not t.as_user("tech", access.rights)["active"]
-    t.row("tech")[-1] = "Активист"
+    t.row("tech")[8] = "Активист"
     t.publish()
     assert t.sync()["changed"] == 1
     after = t.card("tech")
@@ -440,8 +452,8 @@ def test_blocked_administrator_keeps_restrictions_grants_and_preferences(trial):
 
 def test_promoting_head_or_member_never_grants_staff(trial):
     t = trial
-    t.row("head")[-1] = "Активист"
-    t.row("member")[-1] = "Стажёр"
+    t.row("head")[8] = "Активист"
+    t.row("member")[8] = "Стажёр"
     t.publish()
     assert t.sync()["changed"] == 2
     assert not t.as_user("head", access.rights)["admin"] and t.card("head")["head"]

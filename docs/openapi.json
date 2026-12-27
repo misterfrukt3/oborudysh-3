@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.4",
+    "version": "3.0.0-pilot.5",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
-    "x-storage-schema": 17
+    "x-storage-schema": 19
   },
   "servers": [
     {
@@ -337,6 +337,14 @@
               "type": "string"
             }
           },
+          "faculty": {
+            "type": "string",
+            "description": "Для ССФ. В готовой анкете выбери факультет из config.faculties."
+          },
+          "squad": {
+            "type": "string",
+            "description": "Для ССО. В готовой анкете выбери отряд из config.squads."
+          },
           "other": {
             "type": "string"
           },
@@ -616,7 +624,45 @@
             "type": "boolean"
           },
           "config": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "organizations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "departments": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "faculties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "squads": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "disabledOrgs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "levels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "match": {
             "anyOf": [
@@ -1013,6 +1059,18 @@
             }
           },
           "departments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "faculties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "squads": {
             "type": "array",
             "items": {
               "type": "string"
@@ -3083,6 +3141,27 @@
           }
         }
       },
+      "PublicPresence": {
+        "type": "object",
+        "required": [
+          "name",
+          "free",
+          "until"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "free": {
+            "type": "boolean"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
       "Board": {
         "type": "object",
         "required": [
@@ -3095,7 +3174,7 @@
           "people": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/PublicPresence"
             }
           },
           "count": {
@@ -3153,6 +3232,12 @@
           },
           "visible": {
             "type": "boolean"
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "members"
+            ]
           },
           "free": {
             "type": "boolean"
@@ -8924,8 +9009,8 @@
         ],
         "operationId": "get_tasks_board",
         "summary": "Опубликованные статусы доступности",
-        "description": "Участник с доступом к доске.",
-        "x-access": "Участник с доступом к доске",
+        "description": "Подтверждённый участник.",
+        "x-access": "Подтверждённый участник",
         "x-idempotency": "none",
         "parameters": [],
         "responses": {
@@ -8979,8 +9064,8 @@
         ],
         "operationId": "post_tasks_board",
         "summary": "Подписаться на свободное время или отключить подписку",
-        "description": "Участник с доступом к доске.",
-        "x-access": "Участник с доступом к доске",
+        "description": "Подтверждённый участник.",
+        "x-access": "Подтверждённый участник",
         "x-idempotency": "receipt",
         "parameters": [
           {
@@ -9118,7 +9203,7 @@
         ],
         "operationId": "post_tasks_desk",
         "summary": "Изменить доступность или взять визиты",
-        "description": "Администратор или старший. Нужна версия дежурства. Для claim передай выбранные визиты и актуальные подписи проверки.",
+        "description": "Администратор или старший. Нужна версия дежурства. Для claim передай выбранные визиты и актуальные подписи проверки. При presence с visible=true передай audience=members и free. Без публикации пропусти audience.",
         "x-access": "Администратор или старший",
         "x-idempotency": "receipt",
         "parameters": [

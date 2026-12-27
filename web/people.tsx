@@ -51,6 +51,8 @@ const types: Record<string, string> = {
   levels: 'Уровни',
   departments: 'Отделы',
   organizations: 'Организации',
+  faculties: 'Факультеты ССФ',
+  squads: 'Отряды ССО',
   disabledOrgs: 'Регистрация',
   terms: 'Сроки',
   restrictionReasons: 'Ограничения',
@@ -66,6 +68,8 @@ const types: Record<string, string> = {
   middle: 'Отчество',
   unit: 'Отделы',
   org: 'Организации',
+  faculty: 'Факультет',
+  squad: 'Отряд',
   level: 'Уровень',
   note: 'Комментарий',
 }
@@ -549,7 +553,9 @@ export default function People() {
   }
   const items = data?.items.filter((u) => {
     const d = u.profile
-    const text = [fullName(d), u.username, ...(d?.org || []), ...(d?.unit || [])].join(' ').toLowerCase()
+    const text = [fullName(d), u.username, ...(d?.org || []), d?.faculty, d?.squad, ...(d?.unit || [])]
+      .join(' ')
+      .toLowerCase()
     return (
       (tag === 'Архив' ? u.archived : tag === 'Проверить каналы' ? u.channelCheck : !u.archived) &&
       text.includes(q.toLowerCase().trim().replace(/^@/, '')) &&
@@ -558,6 +564,8 @@ export default function People() {
       (tag !== 'Ограничены' || u.restricted) &&
       (tag !== 'Требуют проверки' || u.issue) &&
       (!filter.org || d?.org?.includes(filter.org)) &&
+      (!filter.faculty || d?.faculty === filter.faculty) &&
+      (!filter.squad || d?.squad === filter.squad) &&
       (!filter.unit || d?.unit?.includes(filter.unit)) &&
       (!filter.level || u.label === filter.level) &&
       (!filter.source ||
@@ -604,6 +612,8 @@ export default function People() {
               <div className="stack tight">
                 {Object.entries({
                   org: b.config.organizations,
+                  faculty: b.config.faculties,
+                  squad: b.config.squads,
                   unit: b.config.departments,
                   level: [...b.config.levels, 'Глава'],
                   source: ['Таблица', 'Вручную'],
@@ -611,6 +621,8 @@ export default function People() {
                   const title = (
                     {
                       org: 'Организация',
+                      faculty: 'Факультет',
+                      squad: 'Отряд',
                       unit: 'Отдел',
                       level: 'Уровень',
                       source: 'Подтверждение',

@@ -54,8 +54,11 @@ def me(c):
     return c.one("SELECT * FROM desk_presence WHERE user_id=?", c.uid)
 
 
-def version(current):
-    return current["version"] if current else 0
+def version(c, current):
+    if current:
+        return current["version"]
+    prior = c.one("SELECT version FROM desk_form_versions WHERE user_id=?", c.uid)
+    return prior["version"] if prior else 0
 
 
 def visit(c, a):
@@ -223,7 +226,7 @@ def desk(c):
     return {
         "now": iso(c.now),
         "active": active,
-        "version": version(p),
+        "version": version(c, p),
         "show": bool(active and p["visible"]),
         "free": bool(active and p["willing"]),
         "busyNow": bool(active and not board.available(p, c.now)),
@@ -240,7 +243,7 @@ def desk(c):
 
 def change(c, b):
     p = me(c)
-    v = version(p)
+    v = version(c, p)
     require_version(b, v)
     action = b.get("action")
     if action == "claim":
@@ -257,7 +260,14 @@ def change(c, b):
         )
         c.audit(c.uid, "Ушёл из рубки")
     elif action == "presence":
-        only(b, "action", "version", "visible", "free", "until", "busy")
+        only(b, "action", "version", "visible", "audience", "free", "until", "busy")
+        # Old clients could send visible=true for activists only, even on a new shift
+        # with version zero. Never infer broader consent from that flag or a preview.
+        if b.get("visible") is True:
+            if b.get("audience") != "members":
+                bad("Подтверди показ всем зарегистрированным участникам в обновлённой форме.")
+        elif "audience" in b:
+            bad("Для внутренней отметки отключи показ на доске.")
         s = settings(c, b, p)
         c.sql(
             """INSERT INTO desk_presence(user_id,version,started,until_at,visible,willing,busy,busy_now)
@@ -273,7 +283,11 @@ def change(c, b):
             s["busy"],
             s["busy_now"],
         )
-        c.audit(c.uid, "Обновлена отметка присутствия", {"until": s["until_at"]})
+        c.audit(
+            c.uid,
+            "Обновлена отметка присутствия",
+            {"until": s["until_at"], "audience": "members" if s["visible"] else "staff"},
+        )
     else:
         bad()
     board.tick(c)

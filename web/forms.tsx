@@ -1,9 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Check, CloudCheck, CloudOff, RotateCcw } from 'lucide-react'
-import { asError, command } from './api'
+import { asError, command, demo, tg } from './api'
 import type { Application, Diff, Draft, Errors, PersonData, PublicConfig } from './types'
-import { DiffRows, focusField, labels, Loading, Notice, useApp, useLoad, Submit, Button } from './ui'
+import {
+  affiliations,
+  DiffRows,
+  focusField,
+  labels,
+  Loading,
+  Notice,
+  useApp,
+  useLoad,
+  Submit,
+  Button,
+} from './ui'
 
 const MB = 'Media BMSTU',
   OTHER = 'Другая'
@@ -26,6 +37,9 @@ const same = (a: unknown, b: unknown) => {
 export function normalized(d: PersonData, change: boolean) {
   const data: PersonData = { last: trim(d.last), first: trim(d.first), org: d.org }
   if (trim(d.middle)) data.middle = trim(d.middle)
+  for (const { parent, field } of affiliations) {
+    if (d.org.includes(parent) && d[field]) data[field] = d[field]
+  }
   if (d.org.includes(MB)) data.unit = d.unit || []
   if (d.org.includes(OTHER)) data.other = trim(d.other)
   if (d.note?.trim()) data.note = d.note.trim()
@@ -35,7 +49,7 @@ export function normalized(d: PersonData, change: boolean) {
 export function compare(before: PersonData | null, after: PersonData): Diff {
   const diff: Diff = {}
   if (!before) return diff
-  for (const key of ['last', 'first', 'middle', 'org', 'unit', 'other'] as const) {
+  for (const key of ['last', 'first', 'middle', 'org', 'faculty', 'squad', 'unit', 'other'] as const) {
     if (!same(before[key], after[key])) diff[key] = [before[key] ?? null, after[key] ?? null]
   }
   return diff
@@ -61,6 +75,12 @@ function validate(
   if (!data.org.length) errors.org = 'Выбери хотя бы одну организацию'
   else if (data.org.some((s) => !c.organizations.includes(s) || c.disabledOrgs.includes(s)))
     errors.org = 'Проверь выбор организаций. Регистрация для одной из них закрыта.'
+  for (const { parent, field, choices, prompt } of affiliations) {
+    if (!data.org.includes(parent)) continue
+    const selected = data[field]
+    if (!selected) errors[field] = prompt
+    else if (!c[choices].includes(selected)) errors[field] = prompt + ' из актуального списка'
+  }
   if (data.org.includes(OTHER) && !data.other) errors.other = 'Укажи название организации'
   if (data.org.includes(MB) && !data.unit?.length) errors.unit = 'Выбери хотя бы один отдел Media BMSTU'
   if (data.unit?.some((s) => !c.departments.includes(s))) errors.unit = 'Проверь выбранные отделы'
@@ -68,6 +88,7 @@ function validate(
   if (c.requireNote && !data.note) errors.note = 'Оставь комментарий для старшего'
   if (a?.review && !explanation?.trim())
     for (const k of a.review.fields as (keyof PersonData)[]) {
+      if (affiliations.some(({ parent, field }) => field === k && !data.org.includes(parent))) continue
       if (!errors[k] && same(a.data[k], data[k]))
         errors[k] = 'Ты пока не исправил данные, которые отметил старший'
     }
@@ -187,6 +208,36 @@ export function Radio({
   )
 }
 
+// Hidden choices live only in the open form. A saved draft must be valid even
+// if a catalogue entry was removed after the form was opened.
+function draftContent(value: PersonData, config: PublicConfig) {
+  const data = { ...value }
+  for (const { parent, field, choices } of affiliations) {
+    const selected = value[field]
+    if (!value.org.includes(parent) || !selected || !config[choices].includes(selected)) delete data[field]
+  }
+  return data
+}
+
+type Backup = { version: number; data: PersonData }
+// Real accounts keep unsaved edits within this document only. On reload the
+// authenticated server draft is the source of truth. Local demo data is synthetic.
+const pageDrafts = new Map<string, Backup>()
+const localDemo = demo && !tg?.initData
+function backup(id: string, value?: Backup) {
+  if (!localDemo) {
+    if (value) pageDrafts.set(id, value)
+    else pageDrafts.delete(id)
+    return
+  }
+  try {
+    if (value) sessionStorage.setItem(id, JSON.stringify(value))
+    else sessionStorage.removeItem(id)
+  } catch {
+    // The server draft is independent of browser storage.
+  }
+}
+
 const draftKey = (data: PersonData | null) => JSON.stringify(data, Object.keys(data || {}).sort())
 type EditProps = { scenario: string; change: boolean; application?: Application; initial: PersonData }
 function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
@@ -199,10 +250,12 @@ function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
   const active = useRef(true),
     cleared = useRef(false),
     dirty = useRef(false)
-  const fallback = useRef<{ version: number; data: PersonData } | null>(null)
+  const fallback = useRef<Backup | null>(null)
   const [data, setData] = useState<PersonData>(() => {
     try {
-      fallback.current = JSON.parse(sessionStorage.getItem(id) || 'null')
+      fallback.current = localDemo
+        ? JSON.parse(sessionStorage.getItem(id) || 'null')
+        : pageDrafts.get(id) || null
     } catch {
       /* no storage */
     }
@@ -213,21 +266,12 @@ function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
   })
   const current = useRef(data)
   const conflict = useRef(false)
-  const local = () => {
-    try {
-      sessionStorage.setItem(id, JSON.stringify({ data: current.current, version: version.current }))
-    } catch {
-      /* server copy still available */
-    }
-  }
+  const local = () =>
+    backup(id, { data: draftContent(current.current, b.config), version: version.current })
   const clear = () => {
     dirty.current = false
     cleared.current = true
-    try {
-      sessionStorage.removeItem(id)
-    } catch {
-      /* optional */
-    }
+    backup(id)
   }
   const save = async (keepalive = false) => {
     if (cleared.current || !dirty.current || conflict.current) return
@@ -242,7 +286,11 @@ function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
         try {
           const r = await command(
             path,
-            { version: version.current, baseVersion: server.baseVersion, data: payload },
+            {
+              version: version.current,
+              baseVersion: server.baseVersion,
+              data: draftContent(payload, b.config),
+            },
             'PUT',
             keepalive,
           )
@@ -250,11 +298,7 @@ function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
           if (cleared.current) return
           if (payload === current.current) {
             dirty.current = false
-            try {
-              sessionStorage.removeItem(id)
-            } catch {
-              /* optional */
-            }
+            backup(id)
             if (active.current) setState('saved')
           } else local()
         } catch (e) {
@@ -331,7 +375,7 @@ export function Editor({
   if (!draft.data) return <Loading error={draft.error} retry={draft.retry} />
   return (
     <EditorForm
-      key={scenario + '-' + draft.data.baseVersion}
+      key={[b.me.id, b.training?.generation, scenario, draft.data.baseVersion].join('-')}
       server={draft.data}
       scenario={scenario}
       change={change}
@@ -365,7 +409,11 @@ function EditorForm(props: EditProps & { server: Draft }) {
   }
   const changeList = compare(b.me.profile, normalizedData)
   const remark = (k: string) => (a?.review?.fields.includes(k) ? a.review.reason : undefined)
-  const target = a?.review?.fields[0]
+  const [target] = useState(() =>
+    a?.review?.fields.find(
+      (k) => !affiliations.some(({ parent, field }) => field === k && !d.org.includes(parent)),
+    ),
+  )
   useLayoutEffect(() => {
     if (target) focusField(target)
   }, [target])
@@ -480,7 +528,7 @@ function EditorForm(props: EditProps & { server: Draft }) {
         title="Организации"
         errors={errs}
         group
-        hint="Можно выбрать несколько организаций."
+        hint="Можно выбрать несколько организаций. Выбор организаций и отделов не меняет права доступа."
         remark={remark('org')}
       >
         <Choices
@@ -490,6 +538,45 @@ function EditorForm(props: EditProps & { server: Draft }) {
           onChange={(v) => patch('org', v)}
         />
       </Field>
+      {affiliations.map(({ parent, field, choices, prompt }) => {
+        if (!d.org.includes(parent)) return null
+        const options = c[choices]
+        const selected = d[field] || ''
+        const stale = !!selected && !options.includes(selected)
+        return (
+          <Field
+            key={field}
+            name={field}
+            title={labels[field]}
+            errors={errs}
+            remark={remark(field)}
+            hint={stale ? 'Список изменился. ' + prompt + ' заново.' : undefined}
+          >
+            <select
+              {...attrs(field, errs, stale || !!remark(field))}
+              name={field}
+              value={selected}
+              required
+              onChange={(e) => patch(field, e.target.value)}
+            >
+              <option value="" disabled>
+                {prompt}
+              </option>
+              {stale && (
+                <option value={selected} disabled>
+                  {selected} · недоступно
+                </option>
+              )}
+              {options.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+            {selected.length > 20 && <small>{selected}</small>}
+          </Field>
+        )
+      })}
       {d.org.includes(OTHER) && textField('other')}
       {d.org.includes(MB) && (
         <Field
@@ -560,7 +647,9 @@ function EditorForm(props: EditProps & { server: Draft }) {
           {state === 'offline' ? (
             <>
               <CloudOff size={17} />
-              Сохранили ввод на устройстве.{' '}
+              {localDemo
+                ? 'Сохранили ввод на устройстве.'
+                : 'Сохранить не удалось. Не закрывай вкладку.'}{' '}
               <button type="button" className="textlink" onClick={() => void save()}>
                 Повторить
               </button>

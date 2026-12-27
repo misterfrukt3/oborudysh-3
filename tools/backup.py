@@ -19,7 +19,7 @@ from pathlib import Path
 
 from app import store
 from app.common import ROOT, packed
-from tools.recovery import check, compare, migrations
+from tools.recovery import check, compare, expected_upgrade, migrations
 
 VAR = ROOT / "var"
 SIDECARS = ("-wal", "-shm", "-journal")
@@ -251,12 +251,16 @@ def inspect_instance(source="pilot", *, against=None):
     with _read(_source(source)) as db:
         after = check(db)
         if before:
-            compare(before, after, db)
+            with _read(_source(against, backup=True), sealed=True) as original:
+                expected = expected_upgrade(original, before, after["version"])
+            compare(expected, after, db)
         return after
 
 
 def _migrate(stage, before):
     # setup() commits each version separately. A failure only affects a private disposable file.
+    with _read(stage) as db:
+        expected = expected_upgrade(db, before, len(migrations()))
     store.setup(stage, demo=True, now=int(time.time()))
     with closing(sqlite3.connect(stage)) as db:
         _finish(db)
@@ -266,7 +270,7 @@ def _migrate(stage, before):
         after = check(db, snapshot=True)
         if after["version"] != len(migrations()):
             raise ValueError("Не все миграции применены.")
-        compare(before, after, db)
+        compare(expected, after, db)
         return after
 
 

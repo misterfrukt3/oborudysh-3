@@ -2,6 +2,7 @@ import json
 
 from .access import allow, documents
 from .common import (
+    AFFILIATIONS,
     LEVELS,
     MB,
     NICK_PATTERN,
@@ -38,6 +39,8 @@ def validate_settings(c, cfg):
     for key in (
         "organizations",
         "departments",
+        "faculties",
+        "squads",
         "levels",
         "disabledOrgs",
         "reasons",
@@ -94,7 +97,7 @@ def validate_settings(c, cfg):
     cols = sync["columns"]
     if (
         not isinstance(cols, dict)
-        or set(cols) != set(c.cfg["sync"]["columns"])
+        or set(cols) - AFFILIATIONS.keys() != set(c.cfg["sync"]["columns"]) - AFFILIATIONS.keys()
         or not string_list(list(cols.values()))
     ):
         errors["columns"] = "Каждому полю нужен отдельный столбец."

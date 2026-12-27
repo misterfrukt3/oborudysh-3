@@ -3,7 +3,9 @@
   "fallback": {"name": "Поддержка Media BMSTU", "username": "demo_support"},
   "organizations": ["Media BMSTU", "Студсовет", "СО", "ССФ", "ССО", "ССК", "Другая"],
   "disabledOrgs": [],
-  "departments": ["Видеоотдел", "Фотоотдел", "Дизайн", "Media Tech"],
+  "departments": ["Видеоотдел", "Фотоотдел", "Прод", "Media Tech"],
+  "faculties": ["Факультет визуальных технологий", "Факультет прикладной оптики", "Факультет медиасистем"],
+  "squads": ["Меридиан", "Спектр", "Маяк"],
   "levels": ["СО/ССФ", "Стажёр", "Активист"],
   "requireNote": false,
   "reasons": ["Не удалось подтвердить ФИО", "Нет подтверждения организации", "Уточни отдел", "Не подтверждён уровень", "Свяжись с нами для проверки личности"],
@@ -15,7 +17,7 @@
   },
   "sync": {
     "interval":30, "threshold":40, "summaryMinutes":1440, "notify":true, "recipients":[],
-    "columns":{"id":"Ключ","telegram":"Telegram ID","username":"Ник","last":"Фамилия","first":"Имя","middle":"Отчество","org":"Организации","unit":"Отделы","level":"Уровень"}
+    "columns":{"id":"Ключ","telegram":"Telegram ID","username":"Ник","last":"Фамилия","first":"Имя","middle":"Отчество","org":"Организации","unit":"Отделы","level":"Уровень","faculty":"Факультет","squad":"Отряд"}
   },
   "reminderMinutes":180,
   "reminderText":"Анкета ждёт решения больше 12 часов. Проверь её в Админке.",

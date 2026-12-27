@@ -107,7 +107,7 @@ def activate(c: Context, bot_id: int):
             "last": "Ветрова",
             "first": "Ирина",
             "org": ["Media BMSTU"],
-            "unit": ["Дизайн"],
+            "unit": ["Прод"],
             "level": "Активист",
         }
         c.sql(
@@ -151,6 +151,7 @@ def admit(c: Context, person: dict, scenario):
                 ["Media BMSTU"],
                 ["Видеоотдел"],
                 "Стажёр",
+                *([""] * (len(sheet["header"]) - 9)),
             ]
         )
         c.sql("UPDATE mock_sheet SET data=?", packed(sheet))

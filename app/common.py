@@ -12,7 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 MB = "Media BMSTU"
 OTHER = "Другая"
 LEVELS = ("СО/ССФ", "Стажёр", "Активист")
-PERSON = ("last", "first", "middle", "org", "other", "unit")
+AFFILIATIONS = {
+    "faculty": ("ССФ", "faculties", "Выбери факультет"),
+    "squad": ("ССО", "squads", "Выбери отряд"),
+}
+PERSON = ("last", "first", "middle", "org", "other", "unit", *AFFILIATIONS)
 FORM = (*PERSON, "level", "note")
 HEADINGS = {
     "last": "Фамилия",
@@ -21,6 +25,8 @@ HEADINGS = {
     "org": "Организации",
     "other": "Название организации",
     "unit": "Отделы Media BMSTU",
+    "faculty": "Факультет",
+    "squad": "Отряд",
     "level": "Уровень",
     "note": "Комментарий для старшего",
     "username": "Ник",
@@ -155,7 +161,19 @@ def strings(value, limit=60):
     )
 
 
-def validate_draft(data: dict, change=False):
+def affiliation_errors(data: dict, cfg: dict, *, required=True):
+    errors = {}
+    for key, (parent, catalog, prompt) in AFFILIATIONS.items():
+        value = data.get(key, "")
+        if parent not in data.get("org", []):
+            if key in data:
+                errors[key] = f"Поле доступно только при выборе {parent}"
+        elif (required or value) and value not in cfg[catalog]:
+            errors[key] = prompt
+    return errors
+
+
+def validate_draft(data: dict, change=False, *, cfg=None):
     only(data, *FORM, "explanation")
     if change and "level" in data:
         bad("Изменить уровень через профиль нельзя.")
@@ -164,15 +182,26 @@ def validate_draft(data: dict, change=False):
             if not strings(v):
                 bad()
         elif not isinstance(v, str):
+            if key in AFFILIATIONS:
+                field_errors({key: AFFILIATIONS[key][2]})
             bad()
         else:
-            limit = {"note": 2000, "explanation": 2000, "other": 100, "level": 120}.get(key, 80)
+            limit = {
+                "note": 2000,
+                "explanation": 2000,
+                "other": 100,
+                "level": 120,
+                "faculty": 120,
+                "squad": 120,
+            }.get(key, 80)
             if units(v) > limit:
                 field_errors({key: f"Не больше {limit} символов"})
-    return data
+    if cfg is not None:
+        field_errors(affiliation_errors(data, cfg, required=False))
+    return {k: v for k, v in data.items() if k not in AFFILIATIONS or v}
 
 
-def validate(data: dict, cfg: dict, *, change=False, source=False) -> dict:
+def validate(data: dict, cfg: dict, *, change=False, source=False, allow_incomplete=False) -> dict:
     only(data, *FORM)
     validate_draft(data, change)
     result: dict = {}
@@ -191,6 +220,10 @@ def validate(data: dict, cfg: dict, *, change=False, source=False) -> dict:
         errors["org"] = "Выбери хотя бы одну организацию"
     elif set(orgs) - set(cfg["organizations"]) or (not source and set(orgs) & set(cfg["disabledOrgs"])):
         errors["org"] = "Проверь выбор организаций. Регистрация для одной из них закрыта."
+    errors.update(affiliation_errors(data, cfg, required=not (source and allow_incomplete)))
+    for key in AFFILIATIONS:
+        if data.get(key):
+            result[key] = data[key]
     if OTHER in orgs:
         result["other"] = clean(data.get("other"))
         if not result["other"]:

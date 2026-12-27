@@ -20,7 +20,7 @@ def test_persistent_senior_selection_allows_updates_but_not_new_candidates(trial
     record = next(x for x in t.card("member")["sync"]["items"] if x["data"]["last"] == "Ясная")
     t.manage("member", "bind", token=record["token"])
     assert not t.sync()["issues"]
-    t.row("member")[-1] = "Стажёр"
+    t.row("member")[8] = "Стажёр"
     t.publish()
     assert t.sync()["changed"] == 1
     assert t.card("member")["profile"]["level"] == "Стажёр"
@@ -36,7 +36,7 @@ def test_manual_resolution_is_not_reopened_for_unchanged_source(trial):
     duplicate(t)
     t.manage("member", "manual")
     assert not t.sync()["issues"]
-    t.row("member")[-1] = "Стажёр"
+    t.row("member")[8] = "Стажёр"
     t.publish()
     assert t.sync()["issues"] == 1
     assert t.card("member")["profile"]["level"] == "Активист"

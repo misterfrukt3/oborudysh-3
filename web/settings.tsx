@@ -269,6 +269,17 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
     setError('')
   }
   const sync = (patch: Partial<Config['sync']>) => update({ sync: { ...cfg.sync, ...patch } })
+  const mappings = {
+    ...cfg.sync.columns,
+    faculty: cfg.sync.columns.faculty || '',
+    squad: cfg.sync.columns.squad || '',
+  }
+  const linkColumn = (key: string, value: string) => {
+    const columns = { ...cfg.sync.columns }
+    if (value) columns[key] = value
+    else delete columns[key]
+    sync({ columns })
+  }
   const contact = (x: Contact, j: number) =>
     update({ contacts: cfg.contacts.map((v, k) => (k === j ? x : v)) })
   const save = () => {
@@ -365,6 +376,13 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
               onChange={(departments) => update({ departments })}
               label="Отделы Media BMSTU"
             />
+            <Lines
+              value={cfg.faculties}
+              onChange={(faculties) => update({ faculties })}
+              label="Факультеты ССФ"
+            />
+            <Lines value={cfg.squads} onChange={(squads) => update({ squads })} label="Отряды ССО" />
+            <small>Организации и отделы в анкете не дают дополнительных прав.</small>
             <Field name="levels" errors={{}} title="Доступные уровни" group>
               <Choices
                 items={['СО/ССФ', 'Стажёр', 'Активист']}
@@ -473,20 +491,29 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
               ))}
             </Field>
             <div className="grid2">
-              {Object.entries(cfg.sync.columns).map(([k, v]) => (
-                <label key={k} className="field">
-                  {labels[k] ||
-                    ({ telegram: 'Telegram ID', id: 'Ключ строки' } as Record<string, string>)[k]}
-                  <select
-                    value={v}
-                    onChange={(e) => sync({ columns: { ...cfg.sync.columns, [k]: e.target.value } })}
-                  >
-                    {s.columns.map((t) => (
-                      <option key={t}>{t}</option>
-                    ))}
-                  </select>
-                </label>
-              ))}
+              {Object.entries(mappings).map(([k, v]) => {
+                const optional = k === 'faculty' || k === 'squad'
+                const missing = v && !s.columns.includes(v)
+                return (
+                  <label key={k} className="field">
+                    {labels[k] ||
+                      ({ telegram: 'Telegram ID', id: 'Ключ строки' } as Record<string, string>)[k]}
+                    <select value={v} onChange={(e) => linkColumn(k, e.target.value)}>
+                      {optional && <option value="">Не использовать</option>}
+                      {missing && (
+                        <option value={v} disabled>
+                          {v} · столбец отсутствует
+                        </option>
+                      )}
+                      {s.columns.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )
+              })}
             </div>
           </>
         )}

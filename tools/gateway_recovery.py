@@ -157,6 +157,7 @@ def _upgrade(path):
             backup = _publish(snapshot, directory, version)
             candidate = Path(tmp) / "candidate.sqlite"
             with _readonly(backup) as src, closing(sqlite3.connect(candidate)) as dest:
+                before = recovery.expected_upgrade(src, before, len(scripts))
                 src.backup(dest)
             store.setup(candidate, demo=False, now=int(time.time()), training_inventory=True)
             _seal(candidate)
