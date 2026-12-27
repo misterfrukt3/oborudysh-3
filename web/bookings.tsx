@@ -902,6 +902,21 @@ export default function BookingCard({ id }: { id: number }) {
             {r.status === 'cancelled' && (
               <Notice>Если добавлял бронь в календарь, удали сохранённую запись вручную.</Notice>
             )}
+            {r.status === 'cancelled' &&
+              r.links
+                .filter((linked) => linked.canCancel)
+                .map((linked) => (
+                  <div key={linked.number} className="subcard stack">
+                    <b>
+                      {kinds[linked.kind]} №{linked.number} остаётся в силе
+                    </b>
+                    <small>{period(linked)}</small>
+                    <p>Отменить и эту бронь? Открой её и подтверди отмену отдельно.</p>
+                    <Button kind="secondary" arrow onClick={() => go('booking/' + linked.number)}>
+                      Открыть для отмены №{linked.number}
+                    </Button>
+                  </div>
+                ))}
             {r.canCancel && (
               <Button kind="danger" onClick={() => open('cancel')}>
                 Отменить заявку

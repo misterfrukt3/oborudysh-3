@@ -98,7 +98,7 @@ export type Booking = Brief &
     canEdit: boolean
     canCancel: boolean
     canReturn: boolean
-    links: Brief[]
+    links: (Brief & { canCancel: boolean })[]
     opening: Contact | null
     receiving: Contact | null
     actualOpener?: string

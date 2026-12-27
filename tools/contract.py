@@ -743,6 +743,11 @@ schemas.update(
         "ResetResult": object_("ok fresh", ok={"const": True}, fresh={"const": True}),
     }
 )
+schemas["LinkedBooking"] = {
+    **schemas["BookingBrief"],
+    "required": [*schemas["BookingBrief"]["required"], "canCancel"],
+    "properties": {**schemas["BookingBrief"]["properties"], "canCancel": B},
+}
 schemas["Booking"] = {
     **schemas["BookingBrief"],
     "properties": {
@@ -753,6 +758,7 @@ schemas["Booking"] = {
         "canEdit": B,
         "canCancel": B,
         "canReturn": B,
+        "links": array("LinkedBooking"),
         "purpose": T,
         "responsible": B,
         "needs": L,

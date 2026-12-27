@@ -3645,6 +3645,55 @@
           }
         }
       },
+      "LinkedBooking": {
+        "type": "object",
+        "required": [
+          "number",
+          "version",
+          "kind",
+          "status",
+          "title",
+          "start",
+          "end",
+          "canCancel"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "equipment",
+              "626",
+              "628"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "org": {
+            "type": "string"
+          },
+          "canCancel": {
+            "type": "boolean"
+          }
+        }
+      },
       "Booking": {
         "type": "object",
         "required": [
@@ -3713,6 +3762,12 @@
           },
           "canReturn": {
             "type": "boolean"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedBooking"
+            }
           },
           "purpose": {
             "type": "string"

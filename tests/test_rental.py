@@ -110,9 +110,15 @@ async def test_t14_independent_linked_reservations_and_locked_fields(env):
     gear = await reserve(m, order(linked=room["number"]))
     assert (await see(m, gear))["links"][0]["number"] == room["number"]
     await change(m, gear, "cancel")
+    admin, senior = await asyncio.gather(env.actor("admin"), env.actor("senior"))
     assert not (await see(m, room))["closed"]
+    assert (await see(m, gear))["links"][0]["canCancel"] is True
+    assert (await see(m, room))["links"][0]["canCancel"] is False
+    assert (await see(admin, gear))["links"][0]["canCancel"] is False
+    assert (await see(senior, gear))["links"][0]["canCancel"] is True
     await reserve(m, order("626"), 409)
     await change(m, room, "cancel")
+    assert (await see(m, gear))["links"][0]["canCancel"] is False
     await reserve(m, order("626"))
 
 

@@ -202,6 +202,23 @@ def returns(c):
     }
 
 
+def staff_can_cancel_studio(c, row, perm):
+    return (
+        perm["admin"]
+        and row["kind"] != "equipment"
+        and row["closed_at"] is None
+        and row["status"] in ("pending", "correction", "approved")
+        and not row["issue_at"]
+        and (
+            perm["senior"]
+            or (
+                actions.editable(c, row)
+                and c.uid in {assigned(row, "opener"), assigned(row, "receiver")}
+            )
+        )
+    )
+
+
 def details(c, n):
     access.allow(c, "member")
     row = booking(c, n)
@@ -219,12 +236,14 @@ def details(c, n):
         for k in current
     }
     offer = actions.offer(c, row)
-    closed = row["closed_at"] is not None
     editable = actions.editable(c, row)
     author = c.uid == row["user_id"]
     contacts = {}
     linked = [
-        brief(c, r, contacts=contacts)
+        {
+            **brief(c, r, contacts=contacts),
+            "canCancel": actions.editable(c, r) if author else staff_can_cancel_studio(c, r, perm),
+        }
         for r in c.all(
             "SELECT * FROM bookings WHERE (id=? OR linked=?) AND user_id=?",
             row["linked"],
@@ -294,11 +313,7 @@ def details(c, n):
             "canDecline": decision
             and editable
             and (not gear or not admins or c.uid in admins or perm["senior"]),
-            "canCancel": not gear
-            and not closed
-            and row["status"] in ("pending", "correction", "approved")
-            and not row["issue_at"]
-            and (perm["senior"] or (editable and c.uid in admins)),
+            "canCancel": staff_can_cancel_studio(c, row, perm),
             "invitations": [
                 {
                     "id": r["id"],
