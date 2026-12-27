@@ -34,13 +34,19 @@ def index_files():
         yield path, mode if stage == "0" else "conflict", digest
 
 
-def histories():
+def histories(images):
     for commit in git("rev-list", "--all").splitlines():
         # Inspect the exact full tree of every revision, including deleted paths.
         entries = git("ls-tree", "-r", "-z", commit.decode()).decode().split("\0")
+        tree = {}
         for record in filter(None, entries):
             meta, path = record.split("\t", 1)
             mode, _, digest = meta.split()
+            tree[path] = (mode, digest)
+        manifest = tree.get("tools/approved-images.json", ("", None))[1]
+        for path, (mode, digest) in tree.items():
+            if path.lower().endswith(".png"):
+                images.setdefault((path, mode, digest), set()).add(manifest)
             yield path, mode, digest
         yield "commit/" + commit.decode()[:12], "100644", commit.decode()
 
@@ -96,13 +102,26 @@ def main():
     )
     args = parser.parse_args()
     staged = set(index_files())
-    files = staged | set(histories()) if args.history else staged
+    images = {}
+    files = staged | set(histories(images)) if args.history else staged
     data = dict(content(k for _, _, k in files))
     manifest = next((k for p, _, k in staged if p == "tools/approved-images.json"), None)
-    approved = json.loads(data[manifest]) if manifest else {}
+    manifests = {k: json.loads(data[k]) for p, _, k in files if p == "tools/approved-images.json"}
     failed = False
     for path, mode, oid in sorted(files):
-        findings = problems(path, mode, data[oid], approved)
+        # A refreshed gallery may replace a PNG. Every old version still needs the
+        # exact digest approved in its own tree. The index must match today's list.
+        entry = (path, mode, oid)
+        required = images.get(entry, set()).copy()
+        if entry in staged or not required:
+            required.add(manifest)
+        findings = sorted(
+            {
+                issue
+                for ref in required
+                for issue in problems(path, mode, data[oid], manifests.get(ref, {}))
+            }
+        )
         if findings:
             print(path, "—", ", ".join(findings))
             failed = True
