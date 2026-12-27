@@ -387,7 +387,7 @@ def test_anonymous_staff_author_uses_personal_view_and_never_gets_private_notes(
     assert not view["author"] and view["messages"][0]["name"] == "Анонимно"
     assert {u["id"] for u in view["team"]} == {a.ids[k] for k in ("admin", "tech", "senior", "second")}
     a.action("tech", n, "transfer", to=a.ids["admin"])
-    assert a.call("tech", n)["handler"]["id"] == a.ids["admin"]
+    assert a.call("tech", n)["handler"] is None
     a.action("tech", n, "note", text="Закрытая заметка")
     assert "Закрытая" not in packed(a.call("admin", n))
     assert not a.call("admin", "find/" + "Закрытая".encode().hex())["items"]

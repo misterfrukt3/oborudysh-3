@@ -3,7 +3,7 @@
 import json
 from collections import defaultdict
 
-from . import access, rental_actions, talk_actions, talk_core, talk_delivery, tasks
+from . import access, rental_actions, talk_actions, talk_core, tasks
 from .booking_core import assigned, booking_label, commit, name
 from .common import bad, conflict, digest, iso, packed
 from .rental_views import LABELS
@@ -109,11 +109,13 @@ def assignments(c, uid):
                     "except": [],
                 }
             )
-    # Never include author identities, complaint subjects or message contents in a transfer preview.
+    # A promoted subject may now appear among eligible seniors. Exclude them only on
+    # their own complaint, without identifying an anonymous author in the roster.
     for t in c.all(
         """SELECT t.*,b.kind,b.ref_no,b.starts,b.receiver,b.curator,b.opener,b.issue_at,
-                  b.status,b.closed_at,b.updated,b.user_id
+                  b.status,b.closed_at,b.updated,b.user_id,sg.user_id AS senior_subject
         FROM talk_threads t LEFT JOIN bookings b ON t.booking_id=b.id
+        LEFT JOIN grants sg ON sg.user_id=t.subject AND sg.staff='senior'
         WHERE t.closed IS NULL AND (t.assigned=? OR (t.assigned IS NULL AND b.id IS NOT NULL AND
         (b.opener=? OR b.receiver=? OR b.curator=?))) ORDER BY t.id""",
         uid,
@@ -126,6 +128,9 @@ def assignments(c, uid):
             continue
         if not talk_core.staff_access(c, t, c.uid):
             continue
+        excluded = [] if t["anonymous"] else [t["owner"]]
+        if t["senior_subject"] is not None:
+            excluded.append(t["senior_subject"])
         title = (
             "Чат · " + booking_label(row)
             if row
@@ -140,7 +145,7 @@ def assignments(c, uid):
                 "version": t["version"],
                 "private": bool(t["subject"]),
                 "route": talk_core.route(t),
-                "except": [] if t["anonymous"] else [t["owner"]],
+                "except": excluded,
             }
         )
     return result
@@ -175,16 +180,9 @@ def reassign(c, uid, jobs, targets):
             visits_by_number[number][kind] = dest
             continue
         t = c.one("SELECT * FROM talk_threads WHERE id=?", number)
-        c.sql(
-            """UPDATE talk_threads SET assigned=?,version=version+1,attention=CASE
-              WHEN ? IS NULL AND attention='working' THEN 'waiting' ELSE attention END WHERE id=?""",
-            dest,
-            dest,
-            number,
-        )
-        eid = talk_actions.event(c, t, "Передача диалога", {"to": dest})
-        if dest:
-            talk_delivery.queue(c, t, "Тебе передали переписку", key=f"transfer:{eid}", to=dest)
+        talk_actions.transfer(c, t, dest)
+        c.sql("UPDATE talk_threads SET version=version+1 WHERE id=?", number)
+        c.changed()
     for number, slots in visits_by_number.items():
         row = c.one("SELECT * FROM bookings WHERE id=?", number)
         # Keep the actual issuer in the immutable transfer history, never give them future work.

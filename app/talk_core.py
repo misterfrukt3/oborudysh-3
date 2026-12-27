@@ -202,10 +202,9 @@ def thread(c, n):
 
 def assigned(c, t, b):
     if t and t["assigned"]:
-        # For anonymous staff-authors the roster and assignment result must not
-        # disclose which candidate is the author. The owner still cannot read notes.
+        # Ignore inaccessible legacy assignments too, including an anonymous author.
         uid = t["assigned"]
-        return uid if uid != t["subject"] and active_staff(c, uid, bool(t["subject"])) else None
+        return uid if staff_access(c, t, uid) else None
     if not b:
         return None
     if b["kind"] == "equipment":

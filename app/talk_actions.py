@@ -213,6 +213,38 @@ def mark_read(c, t, req):
     return {"number": t["id"]}
 
 
+def transfer(c, t, uid):
+    """Both handoff paths use the same policy. The caller advances the thread version."""
+    if uid is not None:
+        identifier(uid)
+        if uid == t["subject"] or not active_staff(c, uid, bool(t["subject"])):
+            bad("Сейчас нельзя передать диалог этому сотруднику.")
+        if uid == t["owner"] and not t["anonymous"]:
+            bad("Автор не может вести свою переписку за команду.")
+    # An anonymous handoff is an invitation, never a public test of who the author is.
+    # A staff member can then claim the shared question by taking it or answering it.
+    target = None if t["anonymous"] else uid
+    c.sql(
+        """UPDATE talk_threads SET assigned=?,attention=CASE
+           WHEN ? IS NULL AND attention='working' THEN 'waiting' ELSE attention END WHERE id=?""",
+        target,
+        target,
+        t["id"],
+    )
+    eid = event(c, t, "Передача диалога", {"to": uid})
+    if uid:
+        if t["anonymous"]:
+            queue(
+                c,
+                t,
+                "Коллега просит подключиться к анонимному обращению в общей очереди.",
+                key=f"invite:{eid}",
+                to=uid,
+            )
+        else:
+            queue(c, t, "Тебе передали переписку", key=f"transfer:{eid}", to=uid)
+
+
 def manage(c, t, b, req):
     action = req.get("action")
     if not staff_access(c, t, c.uid):
@@ -231,17 +263,7 @@ def manage(c, t, b, req):
             event(c, t, "Ответ не требуется")
     elif action == "transfer":
         only(req, "action", "version", "to")
-        uid = req.get("to")
-        if uid is not None:
-            identifier(uid)
-            if uid == t["subject"] or not active_staff(c, uid, bool(t["subject"])):
-                bad("Сейчас нельзя передать диалог этому сотруднику.")
-            if uid == t["owner"] and not t["anonymous"]:
-                bad("Автор не может вести свою переписку за команду.")
-        c.sql("UPDATE talk_threads SET assigned=? WHERE id=?", uid, t["id"])
-        eid = event(c, t, "Передача диалога", {"to": uid})
-        if uid:
-            queue(c, t, "Тебе передали переписку", key=f"transfer:{eid}", to=uid)
+        transfer(c, t, req.get("to"))
     elif action == "category" and not b:
         only(req, "action", "version", "topic")
         topic = category(c, req.get("topic"))

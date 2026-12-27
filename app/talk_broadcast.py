@@ -248,10 +248,12 @@ def send(c, n, req):
         bad("Сначала проверь сообщение и список адресатов.")
     data = json.loads(row["data"])
     filters = data["filters"]
+    # The same frozen message is retried. A stable booking id alone cannot attest
+    # that it still refers to the room and number shown in the approved preview.
+    if "booking" in filters and data.get("bookingRefs") != booking_refs(c, filters["booking"]):
+        conflict("Проверь номера заявок и создай новый предпросмотр рассылки.")
     current = audience(c, filters)
     if req.get("action") == "send" and not row["sent"]:
-        if "bookingRefs" in data and data["bookingRefs"] != booking_refs(c, filters["booking"]):
-            conflict("Бронь переместили. Проверь условия и список получателей ещё раз.")
         if current != json.loads(row["audience"]):
             conflict("Аудитория изменилась. Проверь новый список перед отправкой.")
         selected = set(current) - set(json.loads(row["excluded"]))

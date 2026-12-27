@@ -117,21 +117,40 @@ def permitted(c, t, d):
     uid = d["recipient"]
     if d["audience"] == "author":
         return uid == t["owner"] and (not t["booking_id"] or access.rights(c, c.user(uid))["member"])
-    if d["event_key"].startswith("transfer:") and t["assigned"] != uid:
+    if not staff_access(c, t, uid):
         return False
-    return staff_access(c, t, uid)
+    if d["event_key"].startswith("invite:"):
+        if not t["anonymous"] or t["assigned"] or t["closed"]:
+            return False
+        # A later handoff, claim, skip or closure retires the invitation, even after reopening.
+        event_id = int(d["event_key"].split(":", 1)[1])
+        return not c.one(
+            """SELECT 1 FROM talk_events WHERE thread=? AND id>?
+               AND event IN ('Передача диалога','В работе','Ответ не требуется','Закрыто') LIMIT 1""",
+            t["id"],
+            event_id,
+        )
+    return not d["event_key"].startswith("transfer:") or t["assigned"] == uid
 
 
 def tick(c):
     """Retry each local recipient and fixture independently, even during a maintenance window."""
     changed = False
     for d in c.all(
-        """SELECT * FROM talk_delivery WHERE delivered IS NULL AND recipient IS NOT NULL
+        """SELECT * FROM talk_delivery WHERE delivered IS NULL
+                      AND (recipient IS NOT NULL OR event_key LIKE 'invite:%')
                       AND next_attempt<=? ORDER BY next_attempt,id LIMIT 200""",
         c.now,
     ):
         t = c.one("SELECT * FROM talk_threads WHERE id=?", d["thread"])
-        ok = permitted(c, t, d) and not fault(c, "bot", d["recipient"])
+        allowed = permitted(c, t, d)
+        if d["event_key"].startswith("invite:") and not allowed:
+            # A suppressed invitation still consumes one queue item and one revision.
+            # Its sender must not learn whether the candidate was the anonymous author.
+            c.sql("DELETE FROM talk_delivery WHERE id=?", d["id"])
+            changed = True
+            continue
+        ok = allowed and not fault(c, "bot", d["recipient"])
         c.sql(
             "UPDATE talk_delivery SET attempts=attempts+1,next_attempt=?,delivered=? WHERE id=?",
             c.now + min(3600, 15 * 2 ** min(8, d["attempts"])),

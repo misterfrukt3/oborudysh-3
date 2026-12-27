@@ -9,6 +9,9 @@ from test_rental import change, order, reserve, see
 from test_work import issue
 from test_work import w as w
 
+from app import talk
+from app.http import STORE
+
 
 def rights(role="none", **overrides):
     return {"action": "rights", "staff": role, "mediaTech": False, "head": False, **overrides}
@@ -97,7 +100,79 @@ async def test_senior_downgrade_protects_complaint_and_retains_regular_assignmen
     assert not (await p.get())["rights"]["senior"]
     await p.get(f"/talk/{n}", 404)
     assert (await see(p, b))["staff"]["curator"] == p.uid
+    # An anonymous transfer invites the selected senior without identifying the author.
+    opened = await s.get(f"/talk/{n}")
+    assert opened["handler"] is None and opened["status"] == "waiting"
+    await env.app[STORE].call(talk.tick)
+    inbox = (await s.get("/talk/bot"))["items"]
+    invites = [i for i in inbox if i.get("number") == n and "подключиться" in i["title"]]
+    assert len(invites) == 1 and invites[0]["route"] == f"talk/{n}"
+    await s.cmd(f"/talk/{n}", {"action": "work", "version": opened["version"]})
     assert await env.scalar(f"SELECT assigned FROM talk_threads WHERE id={n}") == s.uid
+    assert invites[0] not in (await s.get("/talk/bot"))["items"]
+
+
+@pytest.mark.parametrize(("anonymous", "role"), [(True, "admin"), (False, "none")])
+async def test_promoted_subject_cannot_receive_complaint_during_handoff(env, anonymous, role):
+    actor, reviewer, subject, author = await asyncio.gather(
+        *(env.actor(k) for k in ("senior", "second", "admin", "member"))
+    )
+    n = (
+        await author.cmd(
+            "/talk/ask",
+            {
+                "topic": "complaint",
+                "text": "Проверка передачи жалобы",
+                "subject": subject.uid,
+                "anonymous": anonymous,
+                "confirm": True,
+            },
+        )
+    )["number"]
+    path = f"/talk/{n}"
+    key = f"talk:{n}"
+    await reviewer.cmd(path, {"action": "work", "version": 1})
+    before = await view(actor, reviewer)
+    await actor.manage(subject, rights("senior"))
+    await actor.manage(author, rights("senior"))
+    current = await view(actor, reviewer)
+    assert {author.uid, subject.uid} <= {u["id"] for u in current["team"] if u["senior"]}
+    excluded = current["jobs"][0]["except"]
+    assert set(excluded) == ({subject.uid} if anonymous else {author.uid, subject.uid})
+    assert "Проверка передачи жалобы" not in str(current)
+    assert before["version"] != current["version"]
+    for impact in (before, current):
+        await actor.manage(reviewer, rights(role, plan=plan(impact, **{key: subject.uid})), 409)
+    assert (await reviewer.get())["rights"]["senior"]
+    active = await reviewer.get(path)
+    assert active["handler"]["id"] == reviewer.uid and active["status"] == "working"
+    await subject.get(path, 404)
+    if not anonymous:
+        await actor.manage(reviewer, rights(role, plan=plan(current, **{key: author.uid})), 409)
+    await env.app[STORE].call(talk.tick)
+    original_inbox = (await author.get("/talk/bot"))["items"]
+    assert len(original_inbox) == 1 and original_inbox[0]["number"] == n
+    selected = author.uid if anonymous else actor.uid
+    await actor.manage(reviewer, rights(role, plan=plan(current, **{key: selected})))
+    await reviewer.get(path, 404)
+    await subject.get(path, 404)
+    saved = await actor.get(path)
+    assert saved["version"] == active["version"] + 1
+    await env.app[STORE].call(talk.tick)
+    assert not any(i.get("number") == n for i in (await subject.get("/talk/bot"))["items"])
+    if anonymous:
+        assert saved["handler"] is None and saved["status"] == "waiting"
+        assert saved["author"] is None
+        assert (await author.get("/talk/bot"))["items"] == original_inbox
+        assert not await env.scalar(
+            "SELECT count(*) FROM talk_delivery WHERE thread=? AND recipient=? AND audience='staff'",
+            n,
+            author.uid,
+        )
+        await actor.cmd(path, {"action": "work", "version": saved["version"]})
+        assert (await actor.get(path))["handler"]["id"] == actor.uid
+    else:
+        assert saved["handler"]["id"] == actor.uid
 
 
 async def test_version_conflict_rolls_back_but_urgent_release_is_available(env):
