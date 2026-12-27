@@ -9,6 +9,7 @@ from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
 from .common import Problem, bad, clean, conflict, digest, only, packed
+from .common import units as text_units
 from .stock_engine import fold, quantity
 from .stock_registry import edit_model
 from .stock_units import STATES, change_unit, get_unit, passport_patch, stamp, text, validate_label
@@ -154,8 +155,11 @@ def read_book(encoded):
                         value = strings[int(value)]
                     elif kind not in ("str", "n"):
                         bad(f"Неподдерживаемая ячейка {target}. Вставь текст или число.")
-                    record[ord(ref[1]) - 65] = value.strip()
-                if any(record):
+                    # Model and passport validators must see the original UTF-16
+                    # length, including leading and trailing spaces, just like edits.
+                    keep = n > 1 and ref[1] in "BCDFGHIKLM"
+                    record[ord(ref[1]) - 65] = value if keep else value.strip()
+                if any(field.strip() for field in record):
                     output.append((n, record))
             if not output or output[0] != (1, list(HEADERS)):
                 bad("Столбцы не совпали с образцом. Скачай свежую выгрузку.")
@@ -204,11 +208,14 @@ def parse_row(c, line, categories, models, units, by_label):
         cost,
     ) = line
     mid, uid = integer(mid, optional=True), integer(uid, optional=True)
+    if len(number) > 6:
+        bad("На наклейке может быть не больше шести цифр.")
     number = integer(number)
     if not quantity(number):
         bad("Номер от 1 до 999999.")
     place = text(place, 120, required=True)
     name = clean(text(name, 100, required=True))
+    group = text(group, 80, required=True)
     brand = clean(text(brand, 80, required=True))
     if not fold(name) or group not in categories:
         bad("Проверь название и категорию.")
@@ -304,8 +311,8 @@ def plan(c, encoded):
                 if item["uid"]:
                     tokens.append(("id", item["uid"]))
             for key, idx in (("inventory", 6), ("serial", 7)):
-                if line[idx]:
-                    tokens.append((key, clean(line[idx]).casefold()))
+                if identifier := clean(line[idx]):
+                    tokens.append((key, identifier.casefold()))
             item["row"] = n
             for token in tokens:
                 if token in seen:
@@ -314,7 +321,9 @@ def plan(c, encoded):
                     bad(f"Возможный дубль строки {other['row']}.")
                 seen[token] = item
         except Problem as ex:
-            item = {"row": n, "name": line[1][:100], "status": "error", "error": ex.message}
+            # Never present a shortened name as if it were the original model.
+            label = line[1].strip() if text_units(line[1]) <= 100 else f"Строка {n}"
+            item = {"row": n, "name": label, "status": "error", "error": ex.message}
         rows.append(item)
     absent = [
         f"{models[u['model_id']]['name']} №{u['number']}"

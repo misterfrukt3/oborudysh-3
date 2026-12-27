@@ -93,12 +93,15 @@ def get_category(c, cid):
     return row
 
 
+LIST_ITEM_LIMIT = 120
+
+
 def valid_list(values, limit=60):
     if not isinstance(values, list) or len(values) > limit:
         bad("Проверь количество значений в списке.")
     result = []
     for value in values:
-        item = clean(text(value, 120, required=True))
+        item = clean(text(value, LIST_ITEM_LIMIT, required=True))
         if item.casefold() not in {x.casefold() for x in result}:
             result.append(item)
     return result
@@ -199,7 +202,7 @@ def model_fields(data):
         bad("Проверь характеристики модели.")
     fields = {}
     for k, v in specs.items():
-        name = clean(text(k, 80, required=True))
+        name = clean(text(k, LIST_ITEM_LIMIT, required=True))
         if name in fields:
             bad("Характеристика указана дважды.")
         if label := text(v, 180):

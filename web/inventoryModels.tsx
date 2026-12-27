@@ -64,14 +64,59 @@ export function AddEquipment({ models, next, close }: { models: Model[]; next: (
   )
 }
 
+// A saved name may contain a comma, e.g. «Разъём 3,5 мм». Stored values
+// are single lines, so such a list can be edited without escaping the comma.
+function useInventoryList(initial: string[] = [], title: string, max: number, rows: number) {
+  const [lines, setLines] = useState(initial.some((item) => item.includes(',')))
+  const [raw, setRaw] = useState(() => initial.join(lines ? '\n' : ', '))
+  const values = lines
+    ? raw
+        .split(/\r?\n/)
+        .map((v) => v.trim())
+        .filter(Boolean)
+    : list(raw)
+  const limit = max * 120 + (max - 1) * (lines ? 1 : 2)
+  const error =
+    values.length > max
+      ? 'Допустимо до ' + max + ' значений.'
+      : values.some((v) => v.length > 120)
+        ? 'Каждое значение должно быть не длиннее 120 символов.'
+        : ''
+  const input = (
+    <>
+      <TextField
+        label={title + (lines ? ' по одному в строке' : ' через запятую')}
+        value={raw}
+        onChange={setRaw}
+        limit={limit}
+        rows={rows}
+        error={error}
+      />
+      {lines && raw.includes(',') ? (
+        <small>Запятые входят в текст. Каждое новое значение начинай с новой строки.</small>
+      ) : (
+        <Toggle
+          label="Вводить по строкам, сохраняя запятые"
+          checked={lines}
+          onChange={(checked) => {
+            setRaw(values.join(checked ? '\n' : ', '))
+            setLines(checked)
+          }}
+        />
+      )}
+    </>
+  )
+  return { values, input, error }
+}
+
 export function CategoryForm({ value, close }: { value?: Category } & Close) {
   const [original] = useState(value)
   const [name, setName] = useState(value?.name || ''),
     [position, setPosition] = useState(String(value?.position ?? 10)),
     [visible, setVisible] = useState(value?.visible ?? true),
     [level, setLevel] = useState(value?.level || 'СО/ССФ'),
-    [icon, setIcon] = useState(value?.icon || 'other'),
-    [fields, setFields] = useState(value?.fields.join(', ') || '')
+    [icon, setIcon] = useState(value?.icon || 'other')
+  const fields = useInventoryList(original?.fields, 'Названия характеристик', 20, 3)
   const { save, error } = useSave(close)
   return (
     <Modal title={value ? 'Изменить категорию' : 'Новая категория'} close={close}>
@@ -79,11 +124,12 @@ export function CategoryForm({ value, close }: { value?: Category } & Close) {
         className="inv-stack"
         onSubmit={(e) => {
           e.preventDefault()
+          if (fields.error) return
           void save(
             original ? 'categories/' + original.id : 'categories',
             {
               version: original?.version,
-              data: { name, position: Number(position), level, visible, icon, fields: list(fields) },
+              data: { name, position: Number(position), level, visible, icon, fields: fields.values },
             },
             'Категория сохранена',
             original ? 'PUT' : 'POST',
@@ -96,15 +142,9 @@ export function CategoryForm({ value, close }: { value?: Category } & Close) {
           <Num label="Порядок" value={position} onChange={setPosition} required />
         </div>
         <Pick label="Минимальный доступ" value={level} onChange={setLevel} options={levels} />
-        <TextField
-          label="Названия характеристик через запятую"
-          value={fields}
-          limit={2419}
-          rows={3}
-          onChange={setFields}
-        />
+        {fields.input}
         <Toggle label="Показывать категорию в каталоге" checked={visible} onChange={setVisible} />
-        <Actions label="Сохранить категорию" error={error} />
+        <Actions label="Сохранить категорию" error={error} disabled={!!fields.error} />
       </form>
     </Modal>
   )
@@ -129,8 +169,8 @@ export function EditModel({
   const [desc, setDesc] = useState(m?.description || ''),
     [contents, setContents] = useState(m?.contents || ''),
     [limit, setLimit] = useState(String(m?.limit || 1))
-  const [tags, setTags] = useState(m?.tags.join(', ') || ''),
-    [numbered, setNumbered] = useState(m?.numbered ?? true),
+  const tags = useInventoryList(m?.tags, 'Поисковые теги', 60, 2)
+  const [numbered, setNumbered] = useState(m?.numbered ?? true),
     [published, setPublished] = useState(edit && !!m?.published)
   const [picture, setPicture] = useState(m?.photo || ''),
     [guide, setGuide] = useState(m?.guide || ''),
@@ -150,6 +190,7 @@ export function EditModel({
         className="inv-stack"
         onSubmit={async (e) => {
           e.preventDefault()
+          if (tags.error) return
           const data = {
             categoryId: category,
             name,
@@ -161,7 +202,7 @@ export function EditModel({
             description: desc,
             contents,
             photo,
-            tags: list(tags),
+            tags: tags.values,
             specs,
             mount: ['camera', 'lens'].includes(kind) ? mount : '',
             battery: ['camera', 'battery'].includes(kind) ? battery : '',
@@ -220,13 +261,7 @@ export function EditModel({
         />
         <Picture value={picture} label="Фото модели" onChange={setPicture} />
         {!picture && <small>До загрузки своего снимка используется иллюстрация категории.</small>}
-        <TextField
-          label="Поисковые теги через запятую"
-          value={tags}
-          onChange={setTags}
-          limit={2000}
-          rows={2}
-        />
+        {tags.input}
         {['camera', 'lens'].includes(kind) && (
           <TextField label="Байонет" value={mount} onChange={setMount} limit={80} />
         )}
@@ -292,7 +327,11 @@ export function EditModel({
             )}
           </article>
         )}
-        <Actions label={published ? 'Сохранить модель' : 'Сохранить черновик'} error={error} />
+        <Actions
+          label={published ? 'Сохранить модель' : 'Сохранить черновик'}
+          error={error}
+          disabled={!!tags.error}
+        />
       </form>
     </Modal>
   )
