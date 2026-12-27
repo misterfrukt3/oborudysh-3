@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import secrets
+import shutil
 import ssl
 import subprocess
 import tempfile
@@ -23,10 +24,13 @@ from app.telegram import Gateway, activate, admit
 
 def ephemeral_tls(directory: Path):
     # Only for a loopback test server. No import to the system keychain.
+    openssl = shutil.which("openssl")
+    if not openssl:
+        raise RuntimeError("Для локальной проверки Telegram по HTTPS нужна команда openssl в PATH.")
     key, cert = directory / "key.pem", directory / "cert.pem"
     subprocess.run(
         [
-            "/usr/bin/openssl",
+            openssl,
             "req",
             "-x509",
             "-newkey",

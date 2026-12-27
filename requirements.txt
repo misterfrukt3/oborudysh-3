@@ -22,4 +22,5 @@ pytest-asyncio==1.5.0
 ruff==0.17.8
 typing-inspection==0.4.5
 typing_extensions==4.16.0
+tzdata==2026.6
 yarl==1.25.1
