@@ -1,0 +1,467 @@
+"""Напоминания по актуальным назначениям и реальному остатку. Транспорт только локальный."""
+
+import json
+from collections import defaultdict
+
+from . import access, schedule, stock_engine
+from .booking_core import assigned, name
+from .common import digest
+from .reports_channel import contact, models
+from .reports_config import VISITS, clock, date_id, options, reminder_time, render
+from .reports_delivery import deliver, expire, reserved, seen
+from .reports_digest import (
+    PERIODS,
+    after_approval,
+    common,
+    describe,
+    doc,
+    entry,
+    held,
+    hm,
+    line,
+    personal,
+    personal_actions,
+    ref,
+    snapshot,
+    task_line,
+)
+from .schedule import DAY, fmt, midnight, moscow
+
+
+def active(c, due, until, changed=0):
+    return changed <= due <= c.now < min(until, due + 3600)
+
+
+def add(groups, uid, mode, key, item, *, group=""):
+    item["events"] = [key]
+    item["key"] = key
+    groups[uid, mode, group].append(item)
+
+
+def flush(c, groups):
+    for (uid, mode, group), items in groups.items():
+        items = [x for x in items if not seen(c, x["key"])]
+        if not items:
+            continue
+        # A failed group keeps its original key even if a transferred visit disappears.
+        runs = defaultdict(list)
+        for item in items:
+            old = c.one(
+                """SELECT p.run FROM report_parts p, json_each(p.keys_json) k
+                WHERE p.state IN ('waiting','check') AND json_extract(k.value,'$.id')=? LIMIT 1""",
+                item["key"],
+            )
+            runs[old[0] if old else ""].append(item)
+        for run, part in runs.items():
+            body = doc("Напоминание" if len(part) == 1 else "Напоминания", c.now, "", "")
+            body["items"] = part
+            key = run or mode + ":" + digest(str((uid, group, [x["key"] for x in part])))
+            deliver(c, mode, uid, body, run=key, audience="member" if mode == "owner" else "admin")
+
+
+def admin_visits(c, s, uid, opt, groups):
+    cfg = opt["data"]
+    due_items = {}
+    for a in personal_actions(s, uid):
+        if a["action"] not in VISITS:
+            continue
+        for rule in cfg["visits"][a["action"]]:
+            due = reminder_time(a["at"], rule)
+            if not due or not active(c, due, a["at"], opt["updated"]):
+                continue
+            n = a["row"]["id"]
+            if c.one(
+                """SELECT 1 FROM booking_events WHERE booking_id=? AND at>? AND
+              (json_extract(detail,'$.changes.'||?) IS NOT NULL OR json_extract(detail,'$.changes.curator') IS NOT NULL
+              OR json_extract(detail,'$.changes.'||?) IS NOT NULL)""",
+                n,
+                due,
+                a["slot"],
+                "starts" if a["slot"] == "opener" else "ends",
+            ):
+                continue
+            key = f"visit:{uid}:{a['key']}:{a['at']}:{due}"
+            if not seen(c, key):
+                due_items.setdefault(a["key"], (a, []))[1].append(key)
+    for period in PERIODS:
+        due = midnight(c.now) + clock(cfg[period + "Time"])
+        if not cfg[period] or not active(c, due, midnight(c.now) + DAY, opt["updated"]):
+            continue
+        body = personal(c, s, uid, period, cfg)
+        for item in body["items"]:
+            if item["key"] in due_items:
+                matching = [
+                    k
+                    for k in due_items[item["key"]][1]
+                    if k.endswith(":" + str(due)) and not seen(c, k)
+                ]
+                if matching:
+                    item["events"] = matching
+        deliver(c, "personal", uid, body, run=f"personal:{period}:{uid}:{date_id(c.now)}", due=due)
+    for a, keys in due_items.values():
+        for key in keys:
+            if reserved(c, key):
+                continue
+            item = task_line(c, a, midnight(c.now), "Предстоит визит")
+            add(groups, uid, "visit", key, item, group="" if cfg["group"] else key)
+
+
+def heading(c, row, cfg, slot, at):
+    return render(
+        cfg, name(c, row["user_id"]) or "Привет", ref(row), fmt(at), contact(c, assigned(row, slot))
+    )
+
+
+def risk(c, s, row):
+    eta = row["extra"].get("eta")
+    if not row["late"] and (not eta or eta <= row["ends"]):
+        return []
+    models_held = {str(x["model_id"]) for x in row["held"]}
+    result = []
+    for nxt in s["rows"]:
+        if (
+            nxt["kind"] != "equipment"
+            or nxt["status"] not in ("approved", "pending")
+            or nxt["id"] == row["id"]
+        ):
+            continue
+        if nxt["starts"] >= max(eta or 0, c.now) + stock_engine.PREP or nxt["ends"] <= c.now:
+            continue
+        fields = json.loads(nxt["items"])
+        for mid in fields.keys() & models_held:
+            model = stock_engine.models(c, int(mid))
+            if not model:
+                continue
+            at = nxt["starts"]
+            need = stock_engine.demand(c, at, at + 60, nxt["id"], int(mid))
+            free = stock_engine.stock_intervals(model[0], need, at, at + 60)
+            if min(t["available"] for t in free) < fields[mid]:
+                result.append(nxt)
+                break
+    return result
+
+
+def owner_notices(c, s, row, opt, staff_opts, groups):
+    n = row["id"]
+    cfg = opt["data"]
+    starts = row["starts"]
+    ends = row["ends"]
+    gear = row["kind"] == "equipment"
+    data = row["extra"]
+    uid = row["user_id"]
+    status = row["status"]
+    receiver = row["owners"]["receiver"]
+    member = access.rights(c, c.user(uid))["member"]
+
+    def message(action, group, text, time, **kwargs):
+        if not member:
+            return
+        key = f"owner:{n}:{action}:{time}"
+        if not seen(c, key):
+            add(
+                groups,
+                uid,
+                "owner",
+                key,
+                entry(
+                    key,
+                    group,
+                    text,
+                    f"booking/{n}",
+                    number=n,
+                    chat=f"chat/{n}",
+                    version=row["version"],
+                    **kwargs,
+                ),
+            )
+
+    if status == "approved" and starts > c.now:
+        interval = cfg["pickup" if gear else "studio"]
+        due = starts - interval * 60
+        # Approval inside the last hour is combined with this reminder.
+        approved = row["approved_at"] or row["created"]
+        if interval and active(c, max(due, approved), starts, opt["updated"]):
+            text = heading(c, row, cfg, "opener", starts) + " " + row["title"] + "."
+            if not gear:
+                rule = schedule.settings(c)[row["kind"]]
+                text += (
+                    f" До {hm(ends)}. Приём · {contact(c, receiver)}. {rule['location']}. {rule['instructions']} "
+                    + ", ".join(data.get("needs", []))
+                )
+            message(
+                "start",
+                "Согласовано · скоро начало" if approved >= due else "Скоро начало",
+                text,
+                starts,
+                arrival=True,
+                rules=row["kind"] if not gear else None,
+            )
+    if gear and status in ("issued", "problem") and row["held"]:
+        due_text = heading(c, row, cfg, "receiver", ends) + " На руках · " + describe(row["held"]) + "."
+        issued = row["issue_at"] or row["starts"]
+        for minutes in set((cfg["returnDay"], cfg["returnHour"])) - {0}:
+            due = ends - minutes * 60
+            if issued < due and active(c, due, ends, opt["updated"]):
+                message(
+                    "return" + str(minutes),
+                    "Срок возврата",
+                    due_text,
+                    ends,
+                    detail=f"work/{n}",
+                    delay=True,
+                )
+        forecast = data.get("eta")
+        danger = risk(c, s, row)
+        if danger:
+            for nxt in danger:
+                key = f"risk:{n}:{nxt['id']}:{nxt['starts']}"
+                text = f"{ref(nxt)} · выдача {fmt(nxt['starts'])} под угрозой. На подготовку нужно 30 минут."
+                for owner in {receiver, nxt["owners"]["opener"]} - {None}:
+                    if "delay" in staff_opts[owner]["data"]["events"]:
+                        add(
+                            groups,
+                            owner,
+                            "event",
+                            key + ":" + str(owner),
+                            line(
+                                c, nxt, key, "Возможна задержка", text + f" Ожидается возврат по №{n}."
+                            ),
+                        )
+                if access.rights(c, c.user(nxt["user_id"]))["member"]:
+                    add(
+                        groups,
+                        nxt["user_id"],
+                        "owner",
+                        key + ":holder",
+                        entry(key, "Возможна задержка", text, f"booking/{nxt['id']}"),
+                    )
+        if row["late"]:
+            if receiver and not danger and "delay" in staff_opts[receiver]["data"]["events"]:
+                key = f"late:{n}:{receiver}:{ends}"
+                text = f"{ref(row)} · {fmt(ends)} · {contact(c, uid)} · {describe(row['held'])}"
+                if forecast:
+                    text += " · Ожидается к " + fmt(forecast)
+                add(
+                    groups,
+                    receiver,
+                    "event",
+                    key,
+                    line(c, row, key, "Не вернули к сроку", text, chat=f"chat/{n}"),
+                )
+            if cfg["overdue"] and max(ends + cfg["delay"] * 60, forecast or 0) <= c.now:
+                message("late", "Уточни время возврата", due_text, ends, detail=f"work/{n}", delay=True)
+    if not gear and status in ("issued", "approved") and starts <= c.now and not row["submitted_at"]:
+        due = ends - cfg["finish"] * 60
+        now = ends <= c.now
+        if (
+            now
+            and cfg["end"]
+            and c.now < ends + 3600
+            or not now
+            and cfg["finish"]
+            and active(c, due, ends, opt["updated"])
+        ):
+            message(
+                "finish" if not now else "ended",
+                "Пора сдать студию" if now else "Скоро завершение",
+                heading(c, row, cfg, "receiver", ends) + " " + cfg["instruction" + row["kind"]],
+                ends,
+                detail=f"work/{n}",
+                submit=True,
+            )
+
+
+def changes(c, delta, kind):
+    text = []
+    for field in ("kind", "starts", "ends", "items", "data"):
+        if field not in delta:
+            continue
+        before, after = delta[field]
+        if field == "data":
+            before, after = (json.loads(v).get("needs", []) for v in (before, after))
+            if before == after:
+                continue
+            before, after = (", ".join(v) or "без дополнительных потребностей" for v in (before, after))
+        elif field == "items":
+            before, after = (", ".join(models(c, json.loads(v))) or "нет" for v in (before, after))
+        elif field != "kind":
+            before, after = fmt(before), fmt(after)
+        text.append(f"{before} → {after}")
+    return ". ".join(text)
+
+
+def events(c, s, staff_opts, groups, channel):
+    for e in c.all(
+        """SELECT b.*,e.id eid,e.event,e.actor,e.version ev_version,e.at,e.detail,w.event action
+       FROM booking_events e JOIN bookings b ON b.id=e.booking_id
+       LEFT JOIN work_events w ON w.booking_id=b.id AND w.version=e.version
+       WHERE e.at>? AND e.version=b.version ORDER BY e.id""",
+        c.now - 3600,
+    ):
+        n = e["id"]
+        key = f"event:{e['eid']}"
+        d = json.loads(e["detail"])
+        data = json.loads(e["data"])
+        delta = d.get("changes", {})
+        status = e["status"]
+        uid = e["user_id"]
+        action = e["action"]
+        targets = {assigned(e, k) for k in ("opener", "receiver")} - {None}
+        staff_kind = "change"
+        label = e["event"]
+        text = ref(e) + " · " + label
+        if d.get("reason"):
+            text += ". " + d["reason"]
+        if d.get("summary"):
+            text += ". " + d["summary"]
+        if e["due"]:
+            text += ". До " + fmt(e["due"])
+        altered = changes(c, delta, e["kind"])
+        if altered:
+            text += ". " + altered
+        if action in ("issue", "extra", "receive", "exchange", "studio", "submit"):
+            text += f". {fmt(e['at'])} · {name(c, e['actor'])}."
+            if status == "issued":
+                actual = held(c, n)
+                text += (
+                    f" На руках · {len(actual)} шт. · {describe(actual)}. Верни до {fmt(e['ends'])}."
+                )
+            elif status == "returned":
+                text += " Снимки получены. Ожидается проверка."
+            elif status == "problem":
+                text += " Заявка пока не закрыта. Нужна проверка."
+            elif status == "closed":
+                text += " Проверка завершена. Закрыто."
+        if status in ("approved", "pending"):
+            text += (
+                " Выдача или открытие · "
+                + contact(c, assigned(e, "opener"))
+                + ". Приём · "
+                + contact(c, assigned(e, "receiver"))
+                + "."
+            )
+        if status == "cancelled":
+            staff_kind = "cancel"
+        elif action == "submit":
+            staff_kind = "photo"
+            targets = {assigned(e, "receiver")}
+        elif action == "eta" or e["event"] == "Прогноз прибытия":
+            staff_kind = "delay"
+            targets = {assigned(e, "receiver" if action == "eta" else "opener")}
+            when = data.get("eta" if action == "eta" else "arrival")
+            if when:
+                text += " " + fmt(when)
+        elif any(k in delta for k in ("curator", "opener", "receiver")):
+            staff_kind = "assign"
+            targets.update(delta[k][0] for k in ("curator", "opener", "receiver") if k in delta)
+        repeat = (
+            d.get("repeat")
+            and status == "pending"
+            and after_approval(c, e)
+            or c.one(
+                "SELECT 1 FROM work_reviews WHERE booking_id=? AND version=? AND state='pending'",
+                n,
+                e["version"],
+            )
+        )
+        if repeat:
+            staff_kind = "review"
+            text += ". Ближайший срок · " + fmt(e["ends"] if e["issue_at"] else e["starts"])
+            if e["kind"] == "equipment":
+                targets = ({e["curator"]} & set(s["staff"])) - {uid}
+            else:
+                role = schedule.settings(c)[e["kind"]]["approval"]
+                targets = {ident for ident, p in s["staff"].items() if p[role] and ident != uid}
+            if not targets:
+                body = doc("Нужно повторно согласовать", c.now, "orders/repeat", "Проверить изменения")
+                body["items"] = [line(c, e, key, "Проверить изменения", text)]
+                deliver(c, "attention", None, body, run=key + ":channel", due=e["at"])
+        for ident in (targets & set(staff_opts)) - {uid}:
+            opt = staff_opts[ident]
+            if staff_kind not in opt["data"]["events"] or opt["updated"] > e["at"]:
+                continue
+            if ident == e["actor"] and not repeat:
+                continue
+            item = line(
+                c,
+                e,
+                key,
+                "Нужно повторно согласовать" if repeat else label,
+                text,
+                detail=f"work/{n}",
+                chat=f"chat/{n}",
+            )
+            add(groups, ident, "event", key + ":" + str(ident), item)
+        if (
+            action == "eta"
+            or e["event"] == "Прогноз прибытия"
+            or status == "cancelled"
+            and uid == e["actor"]
+        ):
+            continue
+        if not access.rights(c, c.user(uid))["member"]:
+            continue
+        interval = channel["pickup" if e["kind"] == "equipment" else "studio"]
+        if (
+            d.get("approved")
+            and interval
+            and e["starts"] - interval * 60 <= e["at"] < e["starts"]
+            and e["starts"] > c.now
+        ):
+            continue
+        if repeat:
+            text += " Заявка снова на рассмотрении."
+        item = entry(
+            key, "Статус заявки", text, f"booking/{n}", number=n, chat=f"chat/{n}", version=e["version"]
+        )
+        if action in ("issue", "extra", "exchange"):
+            item["dispute"] = True
+        add(groups, uid, "owner", key + ":owner", item)
+
+
+def tick(c):
+    s = snapshot(c)
+    channel = options(c, "channel")
+    cfg = channel["data"]
+    groups = defaultdict(list)
+    c.report_live = set()
+    staff_opts = {uid: options(c, "personal", uid) for uid in s["staff"]}
+    for uid, opt in staff_opts.items():
+        admin_visits(c, s, uid, opt, groups)
+    for r in s["rows"]:
+        if "owners" in r:
+            owner_notices(c, s, r, channel, staff_opts, groups)
+    events(c, s, staff_opts, groups, cfg)
+    flush(c, groups)
+    for period in PERIODS:
+        due = midnight(c.now) + clock(cfg[period + "Time"])
+        if cfg[period] and active(c, due, midnight(c.now) + DAY, channel["updated"]):
+            body = common(c, s, period, automatic=True, config=cfg)
+            deliver(c, "channel", None, body, run=f"channel:{period}:{date_id(c.now)}", due=due)
+    monthly_due = midnight(c.now) + clock(cfg["monthlyTime"])
+    if (
+        cfg["monthly"]
+        and moscow(c.now).day == 1
+        and active(c, monthly_due, midnight(c.now) + DAY, channel["updated"])
+    ):
+        from .reports_stats import monthly
+
+        people = (
+            [None]
+            if cfg["monthlyTarget"] == "channel"
+            else [u for u, p in s["staff"].items() if p["senior"]]
+        )
+        for ident in people:
+            key = f"monthly:{ident}:{date_id(c.now)}"
+            if not c.one("SELECT 1 FROM report_runs WHERE key=? AND state='sent'", key):
+                deliver(
+                    c,
+                    "monthly",
+                    ident,
+                    monthly(c),
+                    run=key,
+                    due=monthly_due,
+                    audience="senior" if ident else "admin",
+                )
+    expire(c)
+    c.sql("UPDATE report_health SET tick=?", c.now)

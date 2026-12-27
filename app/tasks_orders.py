@@ -1,0 +1,324 @@
+"""07.05–08. Parameterized, paged order register and a private search history."""
+
+import json
+
+from . import rental_views
+from .booking_core import key, name, team
+from .common import bad, clean, hidden, limited, names, only, packed
+from .schedule import DAY, parse_day
+
+PAGE = 20
+SORTS = {
+    "nearest": """CASE WHEN b.closed_at IS NOT NULL THEN -b.closed_at WHEN b.due IS NOT NULL THEN b.due
+       WHEN b.status='returned' THEN coalesce(b.submitted_at,b.updated)
+       WHEN b.issue_at IS NULL THEN b.starts ELSE b.ends END""",
+    "new": "b.created DESC,b.id DESC",
+    "old": "b.created,b.id",
+    "asc": "b.id",
+    "desc": "b.id DESC",
+    "start": "b.starts",
+    "end": "b.ends",
+}
+IDS = ("user", "staff", "approved", "issued", "received", "model", "instance")
+FLAGS = ("mine", "unclaimed", "problem", "help")
+ORDERS = ("active", "archive", "first", "repeat", "check", "priority", "unclaimed")
+SEARCH = ("people", "active", "held", "studio", "archive")
+HELD = "EXISTS(SELECT 1 FROM holdings h WHERE h.booking_id=b.id AND h.received IS NULL)"
+PROBLEM = "(b.status='problem' OR EXISTS(SELECT 1 FROM work_cases w WHERE w.booking_id=b.id AND w.resolved IS NULL))"
+REPEAT = """(EXISTS(SELECT 1 FROM work_reviews r WHERE r.booking_id=b.id AND r.state='pending')
+            OR (b.status='pending' AND json_extract(b.data,'$.repeat') IS 1))"""
+
+
+def norm(value):
+    return clean(value).casefold().replace("ё", "е").lstrip("@№#").strip()
+
+
+def matches(needle, *fields):
+    haystack = norm(" ".join(str(x) for x in fields if x is not None))
+    return all(word in haystack for word in needle.split())
+
+
+def person_view(u):
+    p = json.loads(u["profile"] or "{}")
+    return {
+        "id": u["id"],
+        "name": names(p) or u["first_name"],
+        "username": u["username"],
+        "org": p.get("org", []),
+        "units": p.get("unit", []),
+    }
+
+
+def search_users(c, needle):
+    return [
+        p
+        for u in c.all(
+            "SELECT id,username,first_name,profile FROM users WHERE verified IS NOT NULL AND archived IS NULL"
+        )
+        if (p := person_view(u)) and matches(needle, p["name"], p["username"], *p["org"], *p["units"])
+    ]
+
+
+def metadata(c):
+    instances = c.all("""SELECT u.id,u.number,u.model_id,u.inventory,m.name,m.numbered FROM units u
+        JOIN models m ON m.id=u.model_id WHERE u.removed IS NULL ORDER BY m.name,u.number""")
+    return {
+        "staff": team(c),
+        "people": [{"name": u["name"], "id": u["id"]} for u in search_users(c, "")],
+        "organizations": sorted(
+            set(c.cfg["organizations"]) | {r[0] for r in c.all("SELECT DISTINCT org FROM bookings")}
+        ),
+        "units": c.cfg["departments"],
+        "models": [
+            dict(r) for r in c.all("SELECT id,name FROM models WHERE removed IS NULL ORDER BY name")
+        ],
+        "instances": [
+            {
+                "id": r["id"],
+                "model": r["model_id"],
+                "name": r["name"]
+                + (f" №{r['number']}" if r["numbered"] else f" · учёт {r['id']}")
+                + (" · " + r["inventory"] if r["inventory"] else ""),
+            }
+            for r in instances
+        ],
+        "status": rental_views.LABELS,
+        "recent": [
+            r[0]
+            for r in c.all(
+                "SELECT query FROM task_search WHERE user_id=? ORDER BY id DESC LIMIT 5", c.uid
+            )
+        ],
+        "presets": [
+            {"id": r["id"], "label": r["label"], "filters": json.loads(r["filters"])}
+            for r in c.all("SELECT * FROM task_presets WHERE user_id=? ORDER BY id DESC", c.uid)
+        ],
+    }
+
+
+def filters(data):
+    only(
+        data,
+        "query",
+        "kind",
+        "status",
+        "from",
+        "to",
+        "dates",
+        "org",
+        "memberOrg",
+        "department",
+        "sort",
+        *IDS,
+        *FLAGS,
+    )
+    f = {}
+    for k, v in data.items():
+        if k in FLAGS:
+            if type(v) is not bool:
+                bad()
+            if v:
+                f[k] = v
+        elif v != "":
+            f[k] = str(key(v)) if k in IDS else limited(v, 100, k)
+    if f.get("kind", "") not in ("", "equipment", "626", "628") or f.get("dates", "bookings") not in (
+        "bookings",
+        "actions",
+    ):
+        bad()
+    if f.get("sort", "nearest") not in SORTS or f.get("status", "pending") not in rental_views.LABELS:
+        bad()
+    for k in ("from", "to"):
+        if k in f:
+            parse_day(f[k])
+    if f.get("from", "") > f.get("to", "9999"):
+        bad("Начало периода не может быть позже окончания.")
+    return f
+
+
+def preferences(c, b):
+    action = b.get("action")
+    if action == "clear":
+        only(b, "action")
+        c.sql("DELETE FROM task_search WHERE user_id=?", c.uid)
+    elif action == "remember":
+        only(b, "action", "query")
+        q = limited(b.get("query"), 100, "query", required=True)
+        c.sql(
+            "INSERT OR REPLACE INTO task_search(user_id,query,needle) VALUES(?,?,?)", c.uid, q, norm(q)
+        )
+        c.sql(
+            """DELETE FROM task_search WHERE user_id=? AND id NOT IN
+            (SELECT id FROM task_search WHERE user_id=? ORDER BY id DESC LIMIT 5)""",
+            c.uid,
+            c.uid,
+        )
+    elif action == "save":
+        only(b, "action", "label", "filters")
+        f = filters(b.get("filters"))
+        label = limited(b.get("label"), 100, "label", required=True)
+        c.sql(
+            """INSERT INTO task_presets(user_id,label,filters) VALUES(?,?,?)
+                ON CONFLICT(user_id,label) DO UPDATE SET filters=excluded.filters""",
+            c.uid,
+            label,
+            packed(f),
+        )
+    elif action == "remove":
+        only(b, "action", "id")
+        if not c.sql(
+            "DELETE FROM task_presets WHERE user_id=? AND id=?", c.uid, key(b.get("id"))
+        ).rowcount:
+            hidden()
+    else:
+        bad()
+    c.changed()
+    return {}
+
+
+def clauses(c, f, group, search):
+    where = ["b.closed_at IS NOT NULL" if group == "archive" else "b.closed_at IS NULL"]
+    args = {k: int(v) if k in IDS else v for k, v in f.items()}
+    for k, column in {
+        "kind": "kind",
+        "status": "status",
+        "org": "org",
+        "user": "user_id",
+        "approved": "approved_by",
+    }.items():
+        if k in f:
+            where.append(f"b.{column}=:{k}")
+    for k, column in [("memberOrg", "org"), ("department", "unit")]:
+        if k in f:
+            where.append(f"EXISTS(SELECT 1 FROM json_each(u.profile,'$.{column}') WHERE value=:{k})")
+    if "help" in f:
+        where.append(
+            "EXISTS(SELECT 1 FROM json_each(b.data,'$.needs') WHERE value='Помощь Media Tech')"
+        )
+    if "problem" in f:
+        where.append(PROBLEM)
+    if "instance" in f:
+        where.append("EXISTS(SELECT 1 FROM holdings h WHERE h.booking_id=b.id AND h.unit_id=:instance)")
+    if "model" in f:
+        where.append("""(EXISTS(SELECT 1 FROM json_each(b.items) z WHERE CAST(z.key AS INTEGER)=:model)
+            OR EXISTS(SELECT 1 FROM holdings h JOIN units i ON i.id=h.unit_id WHERE h.booking_id=b.id AND i.model_id=:model))""")
+    for k, col, studio, events in (
+        ("issued", "issuer", "actualOpener", "'open','issue','extra'"),
+        ("received", "receiver", "actualReceiver", "'receive','studio'"),
+    ):
+        if k in f:
+            where.append(f"""(EXISTS(SELECT 1 FROM holdings h WHERE h.booking_id=b.id AND h.{col}=:{k})
+                OR json_extract(b.data,'$.{studio}')=:{k}
+                OR EXISTS(SELECT 1 FROM work_events e WHERE e.booking_id=b.id AND e.actor=:{k} AND e.event IN ({events})))""")
+    # Keep date and assignee attached to the same visit, especially after a split.
+    has_day = "from" in f or "to" in f
+    acts = has_day and f.get("dates") == "actions"
+    if has_day:
+        args["lo"] = parse_day(f["from"]) if "from" in f else 0
+        args["hi"] = parse_day(f["to"]) + DAY if "to" in f else 10**12
+        if not acts:
+            where.append("b.ends>:lo AND b.starts<:hi")
+    free = bool(f.get("unclaimed")) or group == "unclaimed"
+    if free or "mine" in f or "staff" in f or acts:
+        choices = []
+        for slot in ("opener", "receiver"):
+            owner = f"coalesce(b.{slot}, CASE WHEN b.kind='equipment' THEN b.curator END)"
+            rules = []
+            if free:
+                rules.extend(
+                    [
+                        "b.status IN ('approved','issued','problem','pending','returned')",
+                        f"{owner} IS NULL",
+                    ]
+                )
+                if slot == "opener":
+                    rules.append("b.issue_at IS NULL AND b.status IN ('approved','pending')")
+                else:
+                    rules.append(f"(b.status!='problem' OR {HELD})")
+            if "staff" in f:
+                rules.append(f"{owner}=:staff")
+            if "mine" in f:
+                args["me"] = c.uid
+                rules.extend(["b.user_id!=:me", f"{owner}=:me"])
+            if acts:
+                at = (
+                    "coalesce(b.issue_at,b.starts)"
+                    if slot == "opener"
+                    else "coalesce(json_extract(b.data,'$.receivedAt'),b.submitted_at,b.ends)"
+                )
+                rules.append(f"{at}>=:lo AND {at}<:hi")
+            choices.append("(" + " AND ".join(rules) + ")")
+        where.append("(" + " OR ".join(choices) + ")")
+    if group == "first":
+        where.append("b.status='pending' AND NOT " + REPEAT)
+    if group == "repeat":
+        where.append(REPEAT)
+    if group == "check":
+        where.append("b.status='returned'")
+    if group == "priority":
+        where.append("json_array_length(b.data,'$.reconfirm')>0")
+    if search:
+        if group == "studio":
+            where.append("b.kind!='equipment'")
+        elif group == "held":
+            where.append(HELD)
+        elif group == "active":
+            where.extend(["b.kind='equipment'", "NOT " + HELD])
+    q = norm(f.get("query", ""))
+    if q:
+        args["q"] = q
+        where.append("""(task_match(:q, b.id,b.title,b.org,b.kind,u.username,
+                    json_extract(u.profile,'$.first'),json_extract(u.profile,'$.middle'),json_extract(u.profile,'$.last'),
+                    json_extract(u.profile,'$.org'),json_extract(u.profile,'$.unit'))
+            OR EXISTS(SELECT 1 FROM json_each(b.items) z JOIN models m ON m.id=CAST(z.key AS INTEGER)
+                       WHERE task_match(:q,m.name,m.full,m.brand,m.tags))
+            OR EXISTS(SELECT 1 FROM holdings h JOIN units i ON i.id=h.unit_id JOIN models m ON m.id=i.model_id
+                WHERE h.booking_id=b.id AND task_match(:q,m.name,m.full,i.inventory,i.serial)))""")
+    return " FROM bookings b JOIN users u ON u.id=b.user_id WHERE " + " AND ".join(where), args
+
+
+def orders(c, b):
+    only(b, "view", "group", "filters", "page")
+    search = b["view"] == "search"
+    group = b.get("group", "people" if search else "active")
+    page = b.get("page", 0)
+    if group not in (SEARCH if search else ORDERS) or type(page) is not int or not 0 <= page <= 1000000:
+        bad()
+    f = filters(b.get("filters", {}))
+    offset = page * PAGE
+    c.db.create_function("task_match", -1, matches, deterministic=True)
+    people = search_users(c, norm(f.get("query", ""))) if search else []
+    counts = {}
+    for category in SEARCH if search else (group,):
+        if category == "people":
+            counts[category] = len(people)
+            continue
+        where, args = clauses(c, f, category, search)
+        counts[category] = c.db.execute("SELECT COUNT(*)" + where, args).fetchone()[0]
+    rows = []
+    if group != "people":
+        where, args = clauses(c, f, group, search)
+        args.update(limit=PAGE, offset=offset)
+        order = SORTS[f.get("sort", "nearest")]
+        for row in c.db.execute(
+            "SELECT b.*" + where + " ORDER BY " + order + ",b.id LIMIT :limit OFFSET :offset", args
+        ):
+            item = rental_views.brief(c, row)
+            item.update(
+                applicant=row["user_id"],
+                user=name(c, row["user_id"]),
+                availableTask=bool(
+                    not row["closed_at"]
+                    and row["status"] in ("pending", "approved", "issued", "returned", "problem")
+                    and ((not row["issue_at"] and not item["opener"]) or not item["receiver"])
+                ),
+            )
+            rows.append(item)
+    return {
+        "counts": counts,
+        "rows": rows,
+        "people": people[offset : offset + PAGE] if group == "people" else [],
+        "more": counts[group] > offset + PAGE,
+        "page": page,
+        "group": group,
+    }
