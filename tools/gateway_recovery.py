@@ -94,6 +94,19 @@ def _seal(path, *, drop_sessions=False):
         os.fsync(fp.fileno())
 
 
+def bound_bot(path: Path):
+    """Read the identity of a running test bot without ignoring uncheckpointed WAL data."""
+    path = path.absolute()
+    _check_path(path)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        db.execute("BEGIN")
+        _schema(db, recovery.migrations())
+        owner = db.execute("SELECT bot_id FROM test_owner").fetchone()
+        if not owner:
+            raise ValueError
+        return owner[0]
+
+
 def _readonly(path):
     return closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True))
 

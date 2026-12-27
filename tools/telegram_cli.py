@@ -1,6 +1,7 @@
 """A terminal-only client. Never pass a bot token in argv, the environment or a web form."""
 
 import argparse
+import asyncio
 import fcntl
 import getpass
 import json
@@ -43,10 +44,16 @@ def running():
         return True
 
 
-def stopped():
+def stopped(expected=None):
     if not running():
         return
-    if not status():
+    current = status()
+    if expected and any(
+        current is None or current.get(k) != expected.get(k)
+        for k in ("build", "origin", "name", "live", "until")
+    ):
+        raise SystemExit("За время проверки стенд изменился. Открой Telegram.command заново.")
+    if not current:
         raise SystemExit("Стенд ещё работает, но управление недоступно. Повтори ./telegram.sh status.")
     if not rpc("stop").get("stopped"):
         raise SystemExit("Команда остановки не подтверждена.")
@@ -91,31 +98,42 @@ def ensure():
     raise SystemExit("Туннель не открылся. Смотри var/tunnel.log. Повтори запуск при доступной сети.")
 
 
-def main():
-    os.chdir(ROOT)
-    os.umask(0o077)
-    p = argparse.ArgumentParser()
-    p.add_argument(
-        "action", choices=["start", "status", "stop", "open", "invite"], default="open", nargs="?"
-    )
-    args = p.parse_args()
-    if args.action == "stop":
-        stopped()
-        print("Тестовый туннель остановлен.")
-        return
-    info = status() if args.action == "status" else ensure()
-    if not info:
-        if running():
-            raise SystemExit("Стенд запускается или завершается. Управление пока недоступно.")
-        print("Тестовый туннель не запущен.")
-        return
-    if info.get("build") != BUILD:
-        print("Запущена прежняя версия тестового стенда. Локальная сборка —", BUILD)
-        print(
-            "Для обновления подготовь токен того же бота, выполни ./telegram.sh stop и ./telegram.sh open."
-        )
-    else:
-        print("Версия тестового стенда", BUILD)
+def read_token():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass("Токен BotFather (ввод скрыт) → ").strip()
+        except getpass.GetPassWarning:
+            raise SystemExit(
+                "В этом окне нельзя скрыть ввод. Открой Telegram.command в Терминале Mac."
+            ) from None
+
+
+async def check_switch(token, name):
+    """Check only the previously bound bot. Do not poll, send, or change its webhook."""
+    from aiogram import Bot
+
+    from tools.gateway_recovery import bound_bot
+
+    try:
+        owner = bound_bot(ROOT / "var" / "telegram-test.sqlite")
+        bot = Bot(token=token)
+        try:
+            if bot.id != owner:
+                raise SystemExit("Токен другого бота. Прежний стенд продолжает работу.")
+            async with asyncio.timeout(15):
+                me = await bot.get_me()
+                if me.id != owner or (me.username or "").casefold() != name.casefold():
+                    raise SystemExit("Имя или ID бота изменились. Прежний стенд продолжает работу.")
+                if (await bot.get_webhook_info()).url:
+                    raise SystemExit("У бота настроен webhook. Прежний стенд продолжает работу.")
+        finally:
+            await bot.session.close()
+    except Exception:
+        raise SystemExit("Проверка бота не удалась. Прежний стенд не остановлен.") from None
+
+
+def show_status(info):
     print("Тестовый адрес", info["origin"] or "ещё открывается")
     print("Бот", ("@" + info["name"]) if info["live"] else "пока не подключён")
     if info.get("until"):
@@ -136,13 +154,73 @@ def main():
             "· уведомления",
             pending.get("notifications", 0),
         )
-    if info.get("fault"):
+
+
+def switch_live(info):
+    print("Для обновления введи действующий токен этого же бота.")
+    print("После проверки прежний адрес закроется. Анкеты сохранятся. Пустой ввод отменит обновление.")
+    token = read_token()
+    if not token:
+        print("Стенд и приглашения оставлены без изменений.")
+        return None
+    print("Проверяю подключение перед сменой версии…", flush=True)
+    asyncio.run(check_switch(token, info["name"]))
+    stopped(expected=info)
+    next_stand = ensure()
+    if next_stand.get("build") != BUILD or next_stand.get("live") or next_stand.get("fault"):
+        raise SystemExit("На Mac уже запущен другой стенд. Проверь ./telegram.sh status.")
+    result = rpc("activate", name=info["name"], token=token)
+    if not result.get("error"):
+        print("Запущена версия", BUILD)
+        show_status(result)
+        print("Если уже входил, открой приложение из обновлённого меню или отправь /start боту.")
+    return result
+
+
+def main():
+    os.chdir(ROOT)
+    os.umask(0o077)
+    p = argparse.ArgumentParser()
+    p.add_argument(
+        "action", choices=["start", "status", "stop", "open", "invite"], default="open", nargs="?"
+    )
+    args = p.parse_args()
+    if args.action == "stop":
+        stopped()
+        print("Тестовый туннель остановлен.")
+        return
+    info = status() if args.action == "status" else ensure()
+    if not info:
+        if running():
+            raise SystemExit("Стенд запускается или завершается. Управление пока недоступно.")
+        print("Тестовый туннель не запущен.")
+        return
+    legacy = info.get("build") != BUILD
+    if legacy:
+        print("Запущена прежняя версия тестового стенда. Локальная сборка —", BUILD)
+        if not info["live"]:
+            print("Для смены версии выполни ./telegram.sh stop и ./telegram.sh open.")
+        elif args.action != "open":
+            print("Для перехода на новую версию открой Telegram.command с токеном того же бота.")
+    else:
+        print("Версия тестового стенда", BUILD)
+    if legacy and info["live"] and args.action == "open":
+        print("Обновление тестового бота @" + info["name"])
+    else:
+        show_status(info)
+    if info.get("fault") and not (legacy and info["live"] and args.action == "open"):
         raise SystemExit(info["fault"] + " Останови стенд и запусти снова.")
     if args.action in ("status", "start"):
         return
+    if legacy and (args.action == "invite" or not info["live"]):
+        raise SystemExit("Предыдущая версия. Новые ссылки не созданы. Сначала обнови стенд.")
     if not sys.stdin.isatty():
         raise SystemExit("Для ввода открой Telegram.command в Терминале.")
-    if info["live"]:
+    if legacy:
+        data = switch_live(info)
+        if data is None:
+            return
+    elif info["live"]:
         print(
             "Создаю новые одноразовые ссылки. Неиспользованные ссылки перестанут действовать. Ранее вошедшие участники сохранят доступ."
         )
@@ -152,14 +230,7 @@ def main():
             "Используй только отдельного НОВОГО бота из @BotFather. Нужна личная ссылка, каналы не требуются."
         )
         name = input("Имя тестового бота (@username) → ").strip().lstrip("@")
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            try:
-                token = getpass.getpass("Токен BotFather (ввод скрыт) → ").strip()
-            except getpass.GetPassWarning:
-                raise SystemExit(
-                    "В этом окне нельзя скрыть ввод. Открой Telegram.command в Терминале Mac."
-                ) from None
+        token = read_token()
         print("Проверяю имя и получение сообщений…", flush=True)
         data = rpc("activate", name=name, token=token)
         del token
@@ -174,7 +245,9 @@ def main():
         ("nick", "Совпал только ник"),
     ):
         print(label, "→", data["links"][key])
-    print("\n1. Открой первую ссылку в Telegram, нажми «Запустить» и «Открыть Оборудыш».")
+    print(
+        "\n1. Для первого входа открой первую ссылку в Telegram, нажми «Запустить» и «Открыть Оборудыш»."
+    )
     print("2. Для спора выбери «В данных есть ошибка», измени отдел и отправь анкету.")
     print("3. Рассмотри анкету на этом Mac →", data["review"])
     print(
