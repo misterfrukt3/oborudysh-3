@@ -246,10 +246,37 @@ async function scenario(browser, engine, width, theme) {
     const freeSlot = p.getByRole('button', { name: /Студия 626 · свободно 09:00/ }).first()
     await freeSlot.waitFor()
     await check(p, '11-studio', true)
+    let studioWrites = 0
+    p.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/v3/rental/bookings') studioWrites++
+    })
+    if (!phone) {
+      // With reduced motion the Next button must stop moving before it becomes actionable.
+      await locate(p, 'Далее').evaluate((btn) => {
+        const top = () => btn.getBoundingClientRect().top
+        let enabledAt
+        const watcher = new MutationObserver(() => {
+          if (!btn.disabled) enabledAt = top()
+        })
+        watcher.observe(btn, { attributes: true, attributeFilter: ['disabled'] })
+        btn.addEventListener(
+          'pointerdown',
+          () => {
+            window.nextShift = Math.abs(top() - enabledAt)
+            watcher.disconnect()
+          },
+          { once: true },
+        )
+      })
+    }
     await hit(p, freeSlot)
     await p.getByLabel('Время · Конец').fill('19:00')
     await hit(p, 'Далее')
     await title(p, 'Бронь студии 626')
+    if (!phone) {
+      const shift = await p.evaluate(() => window.nextShift)
+      assert(shift <= 2, 'Активная кнопка сдвинулась на ' + shift + ' px')
+    }
     await p.locator('#field-title').fill('Разговор с гостем')
     await p.locator('#field-org').selectOption({ label: 'Media BMSTU' })
     await hit(p, 'Белый фон')
@@ -262,6 +289,7 @@ async function scenario(browser, engine, width, theme) {
     assert.equal(await locate(p, 'Белый фон').getAttribute('aria-pressed'), 'true')
     await seen(p, 'Москва · 6 ч')
     await check(p, '12-details', true)
+    assert.equal(studioWrites, 0, 'Выбор и изменение интервала не резервируют студию')
     await repeatCommand(
       p,
       locate(p, 'Отправить заявку'),
@@ -274,6 +302,7 @@ async function scenario(browser, engine, width, theme) {
       .first()
       .waitFor()
     await seen(p, 'Москва · 6 ч')
+    assert.equal(studioWrites, 1, 'Ровно одна отправка итогового интервала')
     await check(p, '13-studio-card', true)
     await hit(p, 'Подобрать оборудование')
     await hit(p, 'Продолжить')

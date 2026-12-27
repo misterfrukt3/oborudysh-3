@@ -261,7 +261,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   }, [room, cfg.data])
   const select = (kind: Room, v: Period) => {
     patch({ kind, start: v.start, end: v.end, date: day(v.start) })
-    requestAnimationFrame(() => selection.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }))
+    requestAnimationFrame(() => selection.current?.scrollIntoView({ block: 'center', behavior: 'instant' }))
   }
   const when = (details: boolean) => {
     if (original) {
