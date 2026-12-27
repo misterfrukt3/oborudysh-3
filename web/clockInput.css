@@ -1,0 +1,43 @@
+.clock-input,
+.quick-time,
+.clock-duration {
+  min-width: 0;
+  max-width: 100%;
+}
+.clock-input input {
+  font-variant-numeric: tabular-nums;
+}
+.clock-input .error {
+  display: block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.quick-time summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  font-weight: 650;
+  font-size: 13px;
+  cursor: pointer;
+}
+.quick-time summary::after {
+  margin-left: 6px;
+  content: '⌄';
+}
+.quick-time[open] summary::after {
+  transform: rotate(180deg);
+}
+.quick-time select {
+  max-width: 100%;
+  width: 100%;
+  min-width: 0;
+}
+.time-pair:has(.clock-input) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 360px) {
+  .exact-time:has(.clock-input) > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

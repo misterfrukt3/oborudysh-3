@@ -141,6 +141,7 @@ export type Policy = {
   from: string | null
   until: string | null
   days: number
+  quickStep: number
   hours: string[]
   exceptions: Record<string, Record<string, string>>
 }

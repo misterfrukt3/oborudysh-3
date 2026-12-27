@@ -35,6 +35,7 @@ def initial():
     def base(days):
         return {
             "days": days,
+            "quickStep": 30,
             "exceptions": {},
             "mode": "open",
             "reason": "",
@@ -81,6 +82,8 @@ def settings(c):
     if not hasattr(c, "schedule_config"):
         row = c.one("SELECT * FROM rental_config")
         c.schedule_config = json.loads(row["data"]) if row else initial()
+        for kind in KINDS:
+            c.schedule_config[kind].setdefault("quickStep", 30)
         c.schedule_version = row["version"] if row else 0
     return c.schedule_config
 
@@ -134,7 +137,7 @@ def moscow_from_string(s):
     return datetime.fromisoformat(s).astimezone(TZ)
 
 
-def check_config(data):
+def check_config(data, previous=None):
     template = initial()
     only(data, *template)
     if data.keys() != template.keys():
@@ -143,10 +146,13 @@ def check_config(data):
     for k in KINDS:
         s = data[k]
         only(s, *template[k])
+        # Older clients omit the suggestion interval. Keep the saved setting.
+        s.setdefault("quickStep", (previous or template)[k]["quickStep"])
         if s.keys() != template[k].keys():
             bad()
         for field, lo, hi in (
             ("days", 1, 365),
+            ("quickStep", 1, 1440),
             ("duration", 1, 90),
             ("gap", 0, 300),
             ("minimum", 1, 720),
@@ -203,7 +209,7 @@ def save(c, b):
     settings(c)
     require_version(b, c.schedule_version)
     data = b.get("data")
-    check_config(data)
+    check_config(data, settings(c))
     c.sql("INSERT OR REPLACE INTO rental_config VALUES(1,?,?)", c.schedule_version + 1, packed(data))
     c.audit(None, "Изменён график", {"fields": [k for k in data if data[k] != settings(c)[k]]})
     return {"version": c.schedule_version + 1}

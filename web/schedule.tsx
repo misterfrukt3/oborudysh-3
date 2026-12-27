@@ -228,6 +228,12 @@ function Edit({ initial, s, reload }: { initial: Schedule; s: Schedule; reload: 
         <div className="panel stack" inert={busy}>
           <h2>Условия · {kinds[k]}</h2>
           <LocalMode s={rule} patch={patch} />
+          <Numeric
+            title="Шаг быстрого выбора, мин"
+            value={rule.quickStep}
+            change={(quickStep) => patch({ quickStep })}
+          />
+          <small>От 1 до 1440 минут. Точное время всегда можно ввести вручную.</small>
           <Numeric title="Подача за сколько дней" value={rule.days} change={(days) => patch({ days })} />
           {k === 'equipment' ? (
             <>
