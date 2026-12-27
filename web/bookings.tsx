@@ -1,4 +1,4 @@
-import { actor, demo, reviewer } from './api'
+import { objectLink } from './api'
 import { useEffect, useMemo, useState } from 'react'
 import {
   CalendarPlus,
@@ -25,7 +25,7 @@ import {
   period,
   titleSlot,
 } from './bookingTypes'
-import { SummaryCard } from './bookingHome'
+import { SummaryCard, visitText } from './bookingHome'
 import { When, initialCart, usePlanning } from './planning'
 import { SaveKit } from './gearParts'
 import { type Assignment, AssignmentPreview, assignmentSlot, useQuery } from './tasksCommon'
@@ -191,16 +191,19 @@ export function Mine() {
   )
 }
 
-function saveEvent(row: Booking, start: string, end: string, what: string) {
+function saveEvent(row: Booking, slot: Visit, url: string) {
+  const gear = row.kind === 'equipment'
+  const start = slot === 'opener' ? row.start : row.end
+  const end = gear ? new Date(Date.parse(start) + 15 * 60_000).toISOString() : row.end
+  const what = gear ? (slot === 'opener' ? 'Получение техники' : 'Возврат техники') : kinds[row.kind]
+  const event = slot === 'opener' ? 'start' : 'end'
   const key = (s: string) => new Date(s).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z'
   const escape = (s: string) =>
-    s.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll(',', '\\,').replaceAll(';', '\\;')
-  const bot = document.documentElement.dataset.bot || ''
-  const localActor = demo && !reviewer && /^[a-z]{2,16}$/.test(actor) ? '?as=' + actor : ''
-  const url =
-    !demo && /^[a-zA-Z0-9_]{5,32}$/.test(bot)
-      ? 'https://t.me/' + bot + '?start=booking_' + row.number
-      : location.origin + '/' + localActor + '#booking/' + row.number
+    s
+      .replaceAll('\\', '\\\\')
+      .replace(/\r\n?|\n/g, '\\n')
+      .replaceAll(',', '\\,')
+      .replaceAll(';', '\\;')
   const fold = (line: string) => {
     const bytes = new TextEncoder()
     let current = 0,
@@ -219,15 +222,15 @@ function saveEvent(row: Booking, start: string, end: string, what: string) {
   const data = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Media BMSTU//Rental Test//RU',
+    'PRODID:-//Media BMSTU//Rental//RU',
     'BEGIN:VEVENT',
-    'UID:booking-' + row.number + '-' + (start === row.start ? 'start' : 'end') + '@media.local',
+    'UID:booking-' + row.number + '-' + event + '@media.local',
     'SEQUENCE:' + row.version,
     'DTSTAMP:' + key(new Date().toISOString()),
     'DTSTART:' + key(start),
     'DTEND:' + key(end),
     'SUMMARY:' + escape(what + ' №' + row.number + ' · ' + row.title),
-    'DESCRIPTION:' + escape(period(row) + ' мск'),
+    'DESCRIPTION:' + escape(period({ start, end }) + ' мск'),
     'URL:' + url,
     'END:VEVENT',
     'END:VCALENDAR',
@@ -237,34 +240,34 @@ function saveEvent(row: Booking, start: string, end: string, what: string) {
     .join('\r\n')
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([data], { type: 'text/calendar;charset=utf-8' }))
-  link.download = 'booking-' + row.number + '.ics'
+  link.download = 'booking-' + row.number + '-' + event + '.ics'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 function CalendarLinks({ r }: { r: Booking }) {
+  const url = objectLink('booking/' + r.number)
   return (
     <details className="rent-details">
       <summary>
         <CalendarPlus size={18} />В календарь
       </summary>
-      <p>Разовая запись. При переносе добавь новое время, при отмене удали событие вручную.</p>
-      {r.kind === 'equipment' ? (
+      <p>
+        Запись разовая и не обновится сама. При переносе добавь новое время, при отмене удали событие
+        вручную.
+      </p>
+      {!url ? (
+        <Notice>Ссылка на бронь временно недоступна. Попробуй добавить событие позже.</Notice>
+      ) : r.kind === 'equipment' ? (
         (['opener', 'receiver'] as const).map((slot) => {
           const t = slot === 'opener' ? r.start : r.end
           return (
-            <Button
-              key={slot}
-              kind="plain"
-              onClick={() =>
-                saveEvent(r, t, new Date(Date.parse(t) + 900000).toISOString(), titleSlot(r.kind, slot))
-              }
-            >
-              {titleSlot(r.kind, slot)} · {date(t)}
+            <Button key={slot} kind="plain" onClick={() => saveEvent(r, slot, url)}>
+              {slot === 'opener' ? 'Получение техники' : 'Возврат техники'} · {date(t)}
             </Button>
           )
         })
       ) : (
-        <Button kind="plain" onClick={() => saveEvent(r, r.start, r.end, kinds[r.kind])}>
+        <Button kind="plain" onClick={() => saveEvent(r, 'opener', url)}>
           Добавить время съёмки
         </Button>
       )}
@@ -325,6 +328,10 @@ function BookingDialog({
       ? assignmentSlot(staff?.assignment, slot)
       : undefined
   const changed = version !== r.version
+  const winner =
+    changed && r.status === 'approved' && ['approve', 'approve_take'].includes(action)
+      ? staff?.history.find((event) => event.detail.approved && event.version > version)?.actor
+      : null
   const pending = scheduling && !check
   const label =
     check?.warning && action !== 'transfer'
@@ -456,7 +463,9 @@ function BookingDialog({
       {other && !check && <Loading error={proposed.error} retry={proposed.retry} />}
       {changed ? (
         <Notice tone="error">
-          Заявка изменилась. Вернись в карточку и проверь новое время и назначения.
+          {winner
+            ? 'Заявка уже согласована. Решение принял сотрудник «' + winner + '».'
+            : 'Заявка изменилась. Вернись в карточку и проверь новое время и назначения.'}
         </Notice>
       ) : (
         (err || error) && <Notice tone="error">{err || error}</Notice>
@@ -818,7 +827,7 @@ export default function BookingCard({ id }: { id: number }) {
                   <div key={slot} className="visit-contact">
                     <span>{titleSlot(r.kind, slot)}</span>
                     <div>
-                      <b>{contact?.name || 'Ожидается назначение'}</b>
+                      <b>{visitText(r, slot, contact?.name || null)}</b>
                       {!!contact?.username && <small>@{contact.username}</small>}
                     </div>
                   </div>

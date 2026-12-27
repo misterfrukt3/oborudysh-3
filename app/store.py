@@ -121,7 +121,7 @@ def create_user(db, actor, now):
 
 
 class Store:
-    """One writer. Its entire synchronous transaction runs outside the aiohttp event loop."""
+    """Serialized commits, plus bounded readers with independent WAL snapshots."""
 
     def __init__(
         self, path: Path, *, demo: bool, clock: Callable = time.time, training_inventory=False
@@ -130,6 +130,7 @@ class Store:
         self.clock = clock
         self.demo = demo
         self.writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="foundation")
+        self.readers = ThreadPoolExecutor(max_workers=3, thread_name_prefix="pilot-read")
         setup(self.path, demo, int(clock()), training_inventory=training_inventory)
 
     def run(self, func, *params):
@@ -147,7 +148,20 @@ class Store:
     async def call(self, func, *params):
         return await asyncio.get_running_loop().run_in_executor(self.writer, self.run, func, *params)
 
+    def _snapshot(self, func, *params):
+        with closing(connect(self.path)) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN")
+            ctx = Context(db, int(self.clock()), self.demo)
+            return func(ctx, *params)
+
+    async def snapshot(self, func, *params):
+        return await asyncio.get_running_loop().run_in_executor(
+            self.readers, self._snapshot, func, *params
+        )
+
     def close(self):
+        self.readers.shutdown(wait=True, cancel_futures=True)
         self.writer.shutdown(wait=True, cancel_futures=True)
 
 

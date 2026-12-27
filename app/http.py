@@ -181,12 +181,7 @@ async def api(req):
         hidden()
     if method not in ("GET", "POST", "PUT"):
         hidden()
-    # Expiry must persist even when the subsequent command is rejected.
-    await store.call(expire)
-    if path.startswith(("rental", "planning", "work", "tasks")):
-        await store.call(jobs.rental.tick)
-    data = await store.call(
-        service.execute,
+    params = (
         token,
         transport,
         req.headers.get("X-CSRF-Token", ""),
@@ -195,9 +190,67 @@ async def api(req):
         body,
         req.headers.get("Idempotency-Key", ""),
     )
-    if method != "GET" and store.demo and not req.app[REVIEWER]:
+    prefix = path.split("/", 1)[0]
+    rental = prefix in {"rental", "planning", "work", "tasks"}
+    preview = method == "POST" and path in {"planning", "tasks/query"}
+    if (method == "GET" and prefix in READ_PATHS) or preview:
+        try:
+            data = await store.snapshot(read_snapshot, rental, params)
+            return web.json_response(data, dumps=packed)
+        except DueEvents:
+            pass
+    # Expiry must persist even when the subsequent command is rejected.
+    await store.call(expire)
+    if rental:
+        await store.call(jobs.rental.tick)
+    data = await store.call(service.execute, *params)
+    if method != "GET" and not preview and store.demo and not req.app[REVIEWER]:
         await store.call(jobs.deliver)
     return web.json_response(data, dumps=packed)
+
+
+# Only explicitly reviewed queries can bypass the writer. Chat read receipts, updates and
+# new endpoints stay on the serial path. query_only prevents silent writes in that pool.
+READ_PATHS = frozenset(
+    {
+        "changes",
+        "bootstrap",
+        "registration",
+        "me",
+        "applications",
+        "people",
+        "settings",
+        "operations",
+        "rental",
+        "tasks",
+        "test-table",
+        "backups",
+        "training",
+    }
+)
+
+
+class DueEvents(Exception):
+    pass
+
+
+def read_snapshot(c, rental, params):
+    # Check time-sensitive events in the same consistent snapshot as authorization.
+    # An expired item must go through the ordinary transactional expiration path.
+    if c.one("SELECT 1 FROM restrictions WHERE ended IS NULL AND until_at<=? LIMIT 1", c.now):
+        raise DueEvents
+    if rental:
+        from .schedule import DAY
+
+        if c.one(
+            "SELECT 1 FROM rental_drafts WHERE data IS NOT NULL AND updated<=? LIMIT 1",
+            c.now - 10 * DAY,
+        ) or c.one(
+            "SELECT 1 FROM bookings WHERE status='correction' AND due<=? AND closed_at IS NULL LIMIT 1",
+            c.now,
+        ):
+            raise DueEvents
+    return service.execute(c, *params)
 
 
 async def index(req):

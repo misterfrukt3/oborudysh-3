@@ -438,8 +438,17 @@ def tick(c):
 
 def act(c, n, b):
     row = booking(c, n)
-    require_version(b, row["version"])
     action = b.get("action")
+    if (
+        action in ("approve", "approve_take")
+        and type(b.get("version")) is int
+        and b["version"] < row["version"]
+        and row["status"] == "approved"
+        and row["approved_by"]
+    ):
+        access.allow(c, "admin")
+        conflict(f"Заявка уже согласована. Решение принял сотрудник «{name(c, row['approved_by'])}».")
+    require_version(b, row["version"])
     if not isinstance(action, str):
         bad()
     p = access.rights(c)

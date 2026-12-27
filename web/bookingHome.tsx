@@ -9,11 +9,27 @@ import {
   MessageCircle,
 } from 'lucide-react'
 import { Button, Modal, Notice, Tag, useApp, useLoad, date } from './ui'
-import { type Brief, type CartSnapshot, type Counters, kinds, period, qty } from './bookingTypes'
+import {
+  type Brief,
+  type CartSnapshot,
+  type Counters,
+  type Visit,
+  kinds,
+  period,
+  qty,
+  titleSlot,
+} from './bookingTypes'
+
+export function visitText(row: Brief, slot: Visit, name: string | null) {
+  if (name) return name + (row.reconfirm.includes(slot) ? ' · ждём подтверждения нового времени' : '')
+  if (slot === 'opener' && ['issued', 'returned', 'problem'].includes(row.status))
+    return row.kind === 'equipment' ? 'Комплект выдан' : 'Студия открыта'
+  return 'Ожидается назначение'
+}
 
 export function SummaryCard({ row: r, unread = 0 }: { row: Brief; unread?: number }) {
   const { go } = useApp()
-  return (
+  const card = (
     <button
       type="button"
       className={'summary-card stack tight ' + (r.urgent ? 'requires' : '')}
@@ -26,7 +42,7 @@ export function SummaryCard({ row: r, unread = 0 }: { row: Brief; unread?: numbe
         <ChevronRight size={17} />
       </span>
       <b>{r.title}</b>
-      <span>{period(r)}</span>
+      <span>{period(r)} · мск</span>
       <span className="tags">
         <Tag tone={r.status === 'approved' || r.status === 'closed' ? 'good' : 'accent'}>{r.label}</Tag>
         {unread > 0 && (
@@ -36,13 +52,23 @@ export function SummaryCard({ row: r, unread = 0 }: { row: Brief; unread?: numbe
         )}
       </span>
       <small>{r.next}</small>
-      {!r.closed && r.opener && (
-        <small>
-          Куратор · {r.opener}
-          {r.receiver && r.receiver !== r.opener ? ' · Приём ' + r.receiver : ''}
-        </small>
-      )}
+      {!r.closed &&
+        (r.mine || r.opener || r.receiver) &&
+        (['opener', 'receiver'] as const).map((slot) => (
+          <small key={slot}>
+            {titleSlot(r.kind, slot)} · {visitText(r, slot, r[slot])}
+          </small>
+        ))}
     </button>
+  )
+  if (!r.mine || r.closed) return card
+  return (
+    <div className="stack tight">
+      {card}
+      <button type="button" className="textlink" onClick={() => go('chat/' + r.number)}>
+        <MessageCircle size={16} /> Чат заявки №{r.number}
+      </button>
+    </div>
   )
 }
 
