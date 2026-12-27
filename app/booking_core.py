@@ -15,6 +15,12 @@ def key(value):
     hidden()
 
 
+def booking_label(row):
+    """Use a resource and its visible number. Links always use the permanent id."""
+    kind = "Техника" if row["kind"] == "equipment" else "Студия " + row["kind"]
+    return f"{kind} №{row['ref_no']}"
+
+
 def assigned(row, slot):
     assert slot in ("opener", "receiver")
     return row[slot] or (row["curator"] if row["kind"] == "equipment" else None)
@@ -46,7 +52,10 @@ def booking(c, number, *, version=None):
 def name(c, uid):
     if not uid:
         return None
-    u = c.user(uid)
+    return profile_name(c.user(uid))
+
+
+def profile_name(u):
     if not u:
         return None
     d = json.loads(u["profile"] or "{}")
@@ -73,7 +82,7 @@ def notice(c, row, message, *, staff=False, event="update", omit_actor=True):
         c.notify(
             f"booking:{row['id']}:{row['version']}:{event}",
             uid,
-            f"Бронь №{row['id']} · {message}",
+            f"{booking_label(row)} · {message}",
             f"booking/{row['id']}",
             staff="admin" if staff else False,
         )
@@ -99,6 +108,8 @@ def record(c, row, event, details):
         packed(
             {
                 "number": row["id"],
+                "displayNo": row["ref_no"],
+                "kind": row["kind"],
                 "version": row["version"],
                 "actor": c.uid,
                 "event": event,
@@ -115,6 +126,7 @@ def commit(c, row, event, *, changes=None, detail=None, message=None):
     if fields.keys() - set(row.keys()) or fields.keys() & {
         "version",
         "id",
+        "ref_no",
         "user_id",
         "title",
         "org",

@@ -254,7 +254,7 @@ async function scenario(browser, engine, width, theme) {
       p,
       locate(p, 'Отправить заявку'),
       'rental/bookings',
-      () => title(p, 'Студия 626 №2'),
+      () => title(p, 'Студия 626 №1'),
       { after: true },
     )
     await p
@@ -281,15 +281,15 @@ async function scenario(browser, engine, width, theme) {
     await hit(p, 'Перейти к оформлению')
     assert.equal(await p.locator('#field-title').inputValue(), 'Разговор с гостем')
     await hit(p, 'Отправить заявку')
-    await title(p, 'Техника №3')
+    await title(p, 'Техника №2')
     await seen(p, 'Та же съёмка')
     await check(p, '15-linked')
     await hit(p, 'Отменить заявку')
     await hit(p, p.locator('dialog .danger'))
     await seen(p, 'Отменена')
-    await seen(p, 'Студия 626 №2 остаётся в силе')
-    await hit(p, 'Открыть для отмены №2')
-    await title(p, 'Студия 626 №2')
+    await seen(p, 'Студия 626 №1 остаётся в силе')
+    await hit(p, 'Открыть для отмены №1')
+    await title(p, 'Студия 626 №1')
     await seen(p, 'Ожидает согласования')
     assert.equal(await p.getByRole('button', { name: /Открыть для отмены/ }).count(), 0)
     await hit(p, 'Отменить заявку')

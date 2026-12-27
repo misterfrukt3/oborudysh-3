@@ -207,7 +207,8 @@ async function correctRoom(room) {
   const response = await result
   assert.equal(response.status(), 200)
   const { number } = await response.json()
-  await room.getByRole('heading', { name: 'Студия 626 №' + number }).waitFor()
+  assert.notEqual(number, 1)
+  await room.getByRole('heading', { name: 'Студия 626 №1' }).waitFor()
   return number
 }
 

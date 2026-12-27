@@ -93,7 +93,7 @@ export function CompareBooking({
     resume(current)
   }
   return (
-    <Modal title={'Сравнение заявки №' + current.number} close={close}>
+    <Modal title={'Сравнение · ' + kinds[current.kind] + ' №' + current.displayNo} close={close}>
       <div className="stack">
         <p>
           При открытии · {before.label}. Сейчас · {current.label}.

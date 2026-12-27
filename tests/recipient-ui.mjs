@@ -90,7 +90,8 @@ async function verifySummaries(p, rows) {
     assert(content.includes('Согласована') && content.includes('14:35') && content.includes('16:17'))
     assert(content.includes((r.kind === 'equipment' ? 'Выдача' : 'Открытие') + ' · Ожидается назначение'))
     assert(content.includes('Приём · ' + r.receiving.name))
-    await exact(p, 'Чат заявки №' + r.number).waitFor()
+    const kind = r.kind === 'equipment' ? 'Техника' : 'Студия ' + r.kind
+    await exact(p, 'Чат · ' + kind + ' №' + r.displayNo).waitFor()
   }
   await fit(p)
 }
@@ -138,7 +139,7 @@ async function download(p, calendar, r, slot = 'start') {
   assert(read('DESCRIPTION').includes(local(start) + ' – ' + local(end) + ' мск'))
   assert(
     read('SUMMARY').includes(
-      '№' + r.number + ' · ' + r.title.replaceAll(',', '\\,').replaceAll(';', '\\;'),
+      '№' + r.displayNo + ' · ' + r.title.replaceAll(',', '\\,').replaceAll(';', '\\;'),
     ),
   )
   assert.equal(read('URL'), here + '/#booking/' + r.number)
@@ -168,7 +169,12 @@ try {
   }
   const p = await open('member', 'home')
   await verifySummaries(p, rows)
-  await hit(p, exact(p, 'Чат заявки №1'))
+  assert.deepEqual(
+    rows.map((x) => x.displayNo),
+    [1, 1, 1],
+  )
+  assert.equal(new Set(rows.map((x) => x.number)).size, 3)
+  await hit(p, exact(p, 'Чат · Техника №1'))
   await p.waitForURL(/#chat\/1$/)
   await hit(p, exact(p, 'Мои брони'))
   await p.locator('.my-grid').waitFor()

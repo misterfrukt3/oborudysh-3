@@ -5,7 +5,7 @@ import json
 from . import access
 from . import rental_actions as actions
 from . import schedule as sc
-from .booking_core import assigned, booking, can_return, key, name, team
+from .booking_core import assigned, booking, can_return, key, name, profile_name, team
 from .common import bad, iso, limited
 
 LABELS = {
@@ -96,27 +96,73 @@ def guidance(c, row, suggestion=None, *, visits):
     )
 
 
-def brief(c, r, *, contacts=None):
-    data = json.loads(r["data"])
-    # Match the author's card to the live contacts, including after a rights
-    # change. Do not copy usernames into list results or hide historical names.
+def briefs(c, records, *, contacts=None):
+    """One staff lookup, one offer lookup and one linked-number lookup for the whole page."""
+    rows = list(records)
+    if not rows:
+        return []
+    ids = {assigned(row, slot) for row in rows for slot in ("opener", "receiver")} - {None}
+    staff = access.staff_profiles(c, ids)
+    names = {uid: profile_name(u) for uid, (u, _) in staff.items()}
     if contacts is None:
         contacts = {}
+    for uid in ids:
+        u, active = staff.get(uid, (None, False))
+        contacts[uid] = {"name": names[uid], "username": u["username"]} if active else None
+    active_ids = [row["id"] for row in rows if not row["closed_at"]]
+    proposals = (
+        {
+            x[0]
+            for x in c.all(
+                "SELECT booking_id FROM schedule_offers WHERE booking_id IN (SELECT value FROM json_each(?))",
+                json.dumps(active_ids),
+            )
+        }
+        if active_ids
+        else set()
+    )
+    links = {row["linked"] for row in rows if row["linked"]}
+    linked = (
+        {
+            r["id"]: (r["ref_no"], r["kind"])
+            for r in c.all(
+                "SELECT id,ref_no,kind FROM bookings WHERE id IN (SELECT value FROM json_each(?))",
+                json.dumps(sorted(links)),
+            )
+        }
+        if links
+        else {}
+    )
+    return [
+        _brief(c, row, contacts, names, row["id"] in proposals, linked.get(row["linked"], (None, None)))
+        for row in rows
+    ]
+
+
+def brief(c, r, *, contacts=None):
+    return briefs(c, [r], contacts=contacts)[0]
+
+
+def _brief(c, r, contacts, names, hint, link):
+    data = json.loads(r["data"])
     visits = {}
     for slot in ("opener", "receiver"):
         uid = assigned(r, slot)
         if r["user_id"] == c.uid and not r["closed_at"]:
-            visits[slot] = (contact(c, uid, contacts) or {}).get("name")
+            visits[slot] = (contacts.get(uid) or {}).get("name")
         else:
-            visits[slot] = name(c, uid)
-    hint = actions.offer(c, r)
+            visits[slot] = names.get(uid)
     upcoming = r["due"] or (
         r["ends"]
         if r["issue_at"] or (r["kind"] != "equipment" and r["starts"] <= c.now)
         else r["starts"]
     )
+    linked_no, linked_kind = link
     return {
         "number": r["id"],
+        "displayNo": r["ref_no"],
+        "linkedDisplayNo": linked_no,
+        "linkedKind": linked_kind,
         "kind": r["kind"],
         "version": r["version"],
         "title": r["title"],
@@ -156,14 +202,17 @@ def mine(c, *, history=False, cursor=None, q="", kind="", state="", after=None, 
                 bad()
             clauses.append(k)
             args.append(value)
-    if q:
+    if q.startswith(("№", "#")) and q[1:].strip().isascii() and q[1:].strip().isdigit():
+        clauses.append("ref_no=?")
+        args.append(q[1:].strip())
+    elif q:
         # Keep Unicode case folding and the same public fields as the card. Do not fetch
         # model names in a separate query for every non-matching booking.
         c.db.create_function("mine_match", 7, _mine_match, deterministic=True)
         c.db.create_function(
             "mine_contains", 2, lambda needle, text: needle in text.casefold(), deterministic=True
         )
-        clauses.append("""(mine_match(?, id, title, org, kind, status,
+        clauses.append("""(mine_match(?, ref_no, title, org, kind, status,
                                       CASE WHEN status='pending' THEN data END)
             OR (items!='{}' AND EXISTS (
                 SELECT 1 FROM json_each(bookings.items) item JOIN models m ON m.id=item.key
@@ -175,8 +224,7 @@ def mine(c, *, history=False, cursor=None, q="", kind="", state="", after=None, 
         query += " LIMIT ?"
         args.append(limit + 1)
     records = c.all(query, *args)
-    contacts = {}
-    rows = [brief(c, row, contacts=contacts) for row in (records[:limit] if history else records)]
+    rows = briefs(c, records[:limit] if history else records)
     if not history:
         rows.sort(
             key=lambda r: (
@@ -195,7 +243,7 @@ def returns(c):
         return {"items": []}
     return {
         "items": [
-            {"number": r["id"], "kind": r["kind"], "title": r["title"]}
+            {"number": r["id"], "displayNo": r["ref_no"], "kind": r["kind"], "title": r["title"]}
             for r in c.all("SELECT * FROM bookings WHERE user_id=? AND closed_at IS NULL", c.uid)
             if can_return(r, c.now)
         ]
@@ -239,20 +287,17 @@ def details(c, n):
     editable = actions.editable(c, row)
     author = c.uid == row["user_id"]
     contacts = {}
-    linked = [
-        {
-            **brief(c, r, contacts=contacts),
-            "canCancel": actions.editable(c, r) if author else staff_can_cancel_studio(c, r, perm),
-        }
-        for r in c.all(
-            "SELECT * FROM bookings WHERE (id=? OR linked=?) AND user_id=?",
-            row["linked"],
-            n,
-            row["user_id"],
-        )
-    ]
+    related = c.all(
+        "SELECT * FROM bookings WHERE (id=? OR linked=?) AND user_id=?",
+        row["linked"],
+        n,
+        row["user_id"],
+    )
+    main, *linked = briefs(c, [row, *related], contacts=contacts)
+    for r, summary in zip(related, linked, strict=True):
+        summary["canCancel"] = actions.editable(c, r) if author else staff_can_cancel_studio(c, r, perm)
     result = {
-        **brief(c, row, contacts=contacts),
+        **main,
         "items": current,
         "models": displayed,
         "note": row["note"],

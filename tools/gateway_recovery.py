@@ -61,6 +61,7 @@ def _schema(db, scripts):
 
 def _report(db, scripts, *, sealed):
     version, tables = _schema(db, scripts)
+    recovery.check_numbers(db, version)
     if sealed and db.execute("SELECT 1 FROM sessions LIMIT 1").fetchone():
         raise ValueError
     if (

@@ -168,7 +168,8 @@ function Blocks({ room, s, reload }: { room: Room; s: Schedule; reload: () => vo
       <TextField label="Причина" limit={400} rows={2} value={reason} onChange={set} />
       {!!conflicts.length && (
         <Notice>
-          Потребуют решения {conflicts.map((x) => '№' + x.number + ' · ' + x.title).join(', ')}. Занятые
+          Потребуют решения{' '}
+          {conflicts.map((x) => kinds[x.kind] + ' №' + x.displayNo + ' · ' + x.title).join(', ')}. Занятые
           брони сохранятся.
         </Notice>
       )}
@@ -364,7 +365,7 @@ function Edit({ initial, s, reload }: { initial: Schedule; s: Schedule; reload: 
           <p>Проверь заявки на изменяемые ресурсы. Сохранение расписания не отменит их.</p>
           {affected.map((r) => (
             <p key={r.number}>
-              №{r.number} · {r.title} · {period(r)}
+              {kinds[r.kind]} №{r.displayNo} · {r.title} · {period(r)}
             </p>
           ))}
           <Button kind="secondary" disabled={busy} onClick={() => show(false)}>

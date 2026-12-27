@@ -110,7 +110,7 @@ try {
   await uncertain()
   assert.equal(writes.length, 3)
   await p.reload()
-  await p.getByRole('heading', { name: 'Студия 628 №2' }).waitFor()
+  await p.getByRole('heading', { name: 'Студия 628 №1' }).waitFor()
   assert.equal(writes.length, 3)
   assert.notEqual(writes[1].key, writes[2].key)
   assert.equal(checks.at(-1), writes[2].key)

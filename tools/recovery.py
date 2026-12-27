@@ -204,6 +204,20 @@ def _fingerprint(db, table, *, columns="*", where=""):
     return {"rows": count, "sha256": h.hexdigest()}
 
 
+def check_numbers(db, version):
+    """The visible number must resolve to this booking in the active resource."""
+    if (
+        version >= 17
+        and db.execute("""
+        SELECT 1 FROM bookings b WHERE NOT EXISTS (
+          SELECT 1 FROM booking_numbers r
+          WHERE r.booking_id=b.id AND r.kind=b.kind AND r.ref_no=b.ref_no
+        ) LIMIT 1
+    """).fetchone()
+    ):
+        raise ValueError("Номер брони не соответствует реестру ресурса.")
+
+
 def check(db, *, snapshot=False):
     """Call inside a single read transaction. Sessions never enter a report."""
     tables, scripts = _local_schema(db)
@@ -214,6 +228,7 @@ def check(db, *, snapshot=False):
     ).fetchone():
         raise ValueError("Нарушена целостность базы или внешние ключи.")
     version = len(scripts)
+    check_numbers(db, version)
     photos = _photos(db, version, _training_offset(db, version))
     stock = {}
     if "units" in tables:
@@ -266,6 +281,22 @@ def compare(before, after, db):
                 table,
                 columns="id,event_key,recipient,staff_only,message,route,created,delivered,discarded",
             )
+        if table == "bookings" and v < 17 <= new:
+            # Compare exactly the pre-017 payload, then independently verify the new mapping.
+            actual = _fingerprint(
+                db,
+                table,
+                columns=(
+                    "id,user_id,kind,starts,ends,title,org,note,purpose,responsible,items,linked,"
+                    "data,status,version,created,updated,curator,opener,receiver,approved_by,"
+                    "approved_at,due,issue_at,submitted_at,closed_at"
+                ),
+            )
+            if db.execute("SELECT 1 FROM bookings WHERE ref_no IS NOT id LIMIT 1").fetchone() or (
+                after["tables"]["booking_numbers"]["rows"] != expected["rows"]
+            ):
+                changed.append("booking_numbers")
+            check_numbers(db, new)
         if table == "kits" and v < 5 <= new:
             actual = _fingerprint(db, table, where="WHERE user_id IS NOT NULL OR id NOT IN (1,2,3)")
         if actual != expected:

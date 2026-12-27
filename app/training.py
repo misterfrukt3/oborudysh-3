@@ -8,6 +8,7 @@ from pathlib import Path
 from tools import backup
 
 from . import access, jobs, reports_config, safety, store
+from .booking_core import booking_label
 from .common import Problem, bad, conflict, fixture, hidden, iso, only, require_version
 from .schedule import DAY, midnight
 
@@ -33,13 +34,13 @@ def run_times(c):
                     at += DAY
                 values.append((scope + "-" + key, label + " · " + title, at))
     for row in c.all(
-        """SELECT id,kind,starts,ends,issue_at,status FROM bookings
+        """SELECT id,kind,ref_no,starts,ends,issue_at,status FROM bookings
        WHERE closed_at IS NULL AND status IN ('approved','issued','problem') AND ends+60>?
        ORDER BY starts,id""",
         c.now,
     ):
         gear = row["kind"] == "equipment"
-        title = ("Техника" if gear else "Студия " + row["kind"]) + " №" + str(row["id"])
+        title = booking_label(row)
         start = "Выдача" if gear else "Открытие"
         for key, label, t in (
             ("start", start, row["starts"]),

@@ -37,7 +37,7 @@ export function SummaryCard({ row: r, unread = 0 }: { row: Brief; unread?: numbe
     >
       <span className="row">
         <small>
-          {kinds[r.kind]} · №{r.number}
+          {kinds[r.kind]} · №{r.displayNo}
         </small>
         <ChevronRight size={17} />
       </span>
@@ -66,7 +66,7 @@ export function SummaryCard({ row: r, unread = 0 }: { row: Brief; unread?: numbe
     <div className="stack tight">
       {card}
       <button type="button" className="textlink" onClick={() => go('chat/' + r.number)}>
-        <MessageCircle size={16} /> Чат заявки №{r.number}
+        <MessageCircle size={16} /> Чат · {kinds[r.kind]} №{r.displayNo}
       </button>
     </div>
   )
@@ -165,7 +165,7 @@ export function BookingSummary() {
 
 export function ReturnLinks() {
   const { b, go } = useApp()
-  const { data } = useLoad<{ items: Pick<Brief, 'number' | 'kind' | 'title'>[] }>(
+  const { data } = useLoad<{ items: Pick<Brief, 'number' | 'displayNo' | 'kind' | 'title'>[] }>(
     '/rental/returns',
     b.revision,
   )
@@ -173,7 +173,7 @@ export function ReturnLinks() {
     <>
       {data?.items?.map((r) => (
         <Button key={r.number} onClick={() => go('work/' + r.number)}>
-          Сдать · {kinds[r.kind]} №{r.number} · {r.title}
+          Сдать · {kinds[r.kind]} №{r.displayNo} · {r.title}
         </Button>
       ))}
     </>

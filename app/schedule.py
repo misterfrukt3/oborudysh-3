@@ -420,7 +420,7 @@ def studio_day(c, room, day, *, exclude=None, user=None):
             "blocked": "user_id" not in r.keys(),
         }
         if (mine or view["admin"]) and not entry["blocked"]:
-            entry.update(number=r["id"], title=r["title"])
+            entry.update(number=r["id"], displayNo=r["ref_no"], title=r["title"])
         elif view["admin"] and entry["blocked"]:
             entry.update(reason=r["reason"], actor=name(c, r["actor"]))
         entries.append(entry)

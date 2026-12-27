@@ -5,7 +5,7 @@ import json
 from . import access
 from . import rental_cart as cart
 from . import schedule as sc
-from .booking_core import assigned, booking, commit, key, name, notice, record
+from .booking_core import assigned, booking, booking_label, commit, key, name, notice, record
 from .common import (
     bad,
     conflict,
@@ -62,7 +62,7 @@ def alert_team(c, row, message):
             c.notify(
                 f"booking:decision:{row['id']}:{row['version']}",
                 r["user_id"],
-                f"№{row['id']} · {message}",
+                f"{booking_label(row)} · {message}",
                 route,
                 staff=True if target == "senior" else "admin",
             )
@@ -216,7 +216,7 @@ def reassign(c, row, b):
             c.notify(
                 f"transfer:reject:{invitation['id']}",
                 invitation["sender"],
-                f"Коллега отказался от передачи №{row['id']}.",
+                f"{booking_label(row)}. Коллега отказался от передачи задачи.",
                 f"booking/{row['id']}",
                 staff="admin",
             )
@@ -247,7 +247,7 @@ def reassign(c, row, b):
             c.notify(
                 f"transfer:{i}",
                 uid,
-                f"Предлагают задачу №{row['id']} · {row['title']}. {sc.fmt(row['starts'])} — {sc.fmt(row['ends'])}.",
+                f"Предлагают задачу по брони «{booking_label(row)}» · {row['title']}. {sc.fmt(row['starts'])} — {sc.fmt(row['ends'])}.",
                 f"booking/{row['id']}",
                 staff="admin",
             )
@@ -284,7 +284,7 @@ def reassign(c, row, b):
         c.notify(
             f"assignment:{row['id']}:{row['version']}",
             who,
-            f"№{row['id']} · {label}.",
+            f"{booking_label(row)} · {label}.",
             f"booking/{row['id']}",
             staff="admin",
         )

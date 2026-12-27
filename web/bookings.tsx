@@ -229,7 +229,7 @@ function saveEvent(row: Booking, slot: Visit, url: string) {
     'DTSTAMP:' + key(new Date().toISOString()),
     'DTSTART:' + key(start),
     'DTEND:' + key(end),
-    'SUMMARY:' + escape(what + ' №' + row.number + ' · ' + row.title),
+    'SUMMARY:' + escape(what + ' №' + row.displayNo + ' · ' + row.title),
     'DESCRIPTION:' + escape(period({ start, end }) + ' мск'),
     'URL:' + url,
     'END:VEVENT',
@@ -371,7 +371,10 @@ function BookingDialog({
   }
   const cancel = action.startsWith('cancel')
   return (
-    <Modal title={labels[action] + ' №' + r.number + '?'} close={() => !busy && close()}>
+    <Modal
+      title={labels[action] + ' · ' + kinds[r.kind] + ' №' + r.displayNo + '?'}
+      close={() => !busy && close()}
+    >
       <b>{r.title}</b>
       <p>{period(r)}</p>
       {cancel && (
@@ -797,7 +800,7 @@ export default function BookingCard({ id }: { id: number }) {
   }
   return (
     <div className="wide stack rent-page">
-      <PageTitle title={kinds[r.kind] + ' №' + id} back share={'booking/' + id}>
+      <PageTitle title={kinds[r.kind] + ' №' + r.displayNo} back share={'booking/' + id}>
         <Tag tone={r.status === 'approved' || r.status === 'closed' ? 'good' : 'accent'}>{r.label}</Tag>
       </PageTitle>
       <div className="cols">
@@ -908,12 +911,12 @@ export default function BookingCard({ id }: { id: number }) {
                 .map((linked) => (
                   <div key={linked.number} className="subcard stack">
                     <b>
-                      {kinds[linked.kind]} №{linked.number} остаётся в силе
+                      {kinds[linked.kind]} №{linked.displayNo} остаётся в силе
                     </b>
                     <small>{period(linked)}</small>
                     <p>Отменить и эту бронь? Открой её и подтверди отмену отдельно.</p>
                     <Button kind="secondary" arrow onClick={() => go('booking/' + linked.number)}>
-                      Открыть для отмены №{linked.number}
+                      Открыть для отмены №{linked.displayNo}
                     </Button>
                   </div>
                 ))}

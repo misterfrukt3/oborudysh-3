@@ -61,6 +61,9 @@ export type StudioDraft = Period & {
   kind: Room
 }
 export type Brief = Period & {
+  displayNo: number
+  linkedDisplayNo: number | null
+  linkedKind: Kind | null
   number: number
   kind: Kind
   version: number
@@ -164,7 +167,7 @@ export type Schedule = {
   version: number
   data: PlanRules
   blocks: (Period & { id: number; room: Room; reason: string; actor: string })[]
-  active: (Period & { number: number; title: string; kind: Kind })[]
+  active: (Period & { number: number; displayNo: number; title: string; kind: Kind })[]
 }
 export type PolicyResponse = { data: PlanRules; blocked: Record<Room, string[]> }
 export type Day = {
@@ -173,6 +176,7 @@ export type Day = {
     mine: boolean
     blocked: boolean
     number?: number
+    displayNo?: number
     title?: string
     reason?: string
     actor?: string

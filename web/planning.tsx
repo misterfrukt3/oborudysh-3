@@ -491,7 +491,7 @@ export function ReviewChange({
     original.status === 'correction'
   return (
     <div className="subcard stack tight">
-      <Tag>Заявка №{original.number}</Tag>
+      <Tag>Заявка №{original.displayNo}</Tag>
       <small>Было · {period(original)}</small>
       <b>Стало · {period(value)}</b>
       <p>{need ? 'Потребуется новое согласование.' : 'Решение по заявке сохранится.'}</p>

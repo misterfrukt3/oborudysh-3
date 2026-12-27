@@ -40,6 +40,7 @@ def config(c, manage=False):
     active = [
         {
             "number": r["id"],
+            "displayNo": r["ref_no"],
             "kind": r["kind"],
             "start": iso(r["starts"]),
             "end": iso(r["ends"]),

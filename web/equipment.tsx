@@ -356,7 +356,7 @@ function GearForm({
   const status = (
     <small className="cart-status">
       {original
-        ? 'Правка заявки №' + original.number
+        ? 'Правка заявки №' + original.displayNo
         : state.state === 'saving'
           ? 'Сохраняем состав…'
           : state.state === 'saved'

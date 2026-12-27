@@ -31,15 +31,36 @@ def documents(c: Context, history=False):
     return out
 
 
+_PENDING_RULE = """SELECT 1 FROM documents d WHERE d.required=1 AND NOT EXISTS
+    (SELECT 1 FROM consents a WHERE a.user_id={uid} AND a.document=d.id AND a.version>=d.version)
+    LIMIT 1"""
+
+
 def needs_rules(c: Context, uid):
-    return bool(
-        c.one(
-            """SELECT d.id FROM documents d WHERE d.required=1 AND NOT EXISTS
-                  (SELECT 1 FROM consents a WHERE a.user_id=? AND a.document=d.id AND a.version>=d.version)
-                  LIMIT 1""",
-            uid,
-        )
+    return bool(c.one(_PENDING_RULE.format(uid="?"), uid))
+
+
+def staff_profiles(c: Context, ids):
+    """Read current rights and names for a page of assignments in the same snapshot."""
+    if not ids:
+        return {}
+    maintenance_now = bool(maintenance(c))
+    rows = c.all(
+        f"""SELECT u.id,u.verified,u.archived,u.first_name,u.profile,u.username,g.staff,g.head,g.media_tech,
+                   EXISTS({_PENDING_RULE.format(uid="u.id")}) AS pending,
+                   (SELECT json_group_array(r.scope) FROM restrictions r WHERE r.user_id=u.id
+                    AND r.ended IS NULL AND (r.until_at IS NULL OR r.until_at>?)) AS scopes
+            FROM users u JOIN grants g ON u.id=g.user_id WHERE u.id IN (SELECT value FROM json_each(?))""",
+        c.now,
+        json.dumps(sorted(ids)),
     )
+    return {
+        u["id"]: (
+            u,
+            _rights(c, u, set(json.loads(u["scopes"])), maintenance_now, u["pending"])["admin"],
+        )
+        for u in rows
+    }
 
 
 def restrictions(c: Context, uid):
@@ -78,14 +99,18 @@ def maintenance(c: Context):
 def rights(c: Context, user=None):
     u = user if user is not None else c.me
     scopes = {r["scope"] for r in restrictions(c, u["id"])}
+    return _rights(c, u, scopes, maintenance(c), needs_rules(c, u["id"]))
+
+
+def _rights(c, u, scopes, under_maintenance, pending):
     service = mode(c, "service")["mode"]
     active = bool(
         not u["archived"]
         and "account" not in scopes
-        and not maintenance(c)
+        and not under_maintenance
         and (service != "admin" or u["staff"] != "none")
     )
-    member = bool(active and u["verified"] and not needs_rules(c, u["id"]))
+    member = bool(active and u["verified"] and not pending)
     staff = member and u["staff"] != "none"
     senior = staff and u["staff"] == "senior"
     special = bool(
