@@ -54,6 +54,7 @@ async def test_real_private_http_socket_and_placeholder_bot(ready):
     s, fake, name = ready
     res = await s.configure(name, fake.token)
     assert res["live"] and set(res["links"]) == {"match", "nick", "manual"}
+    assert res["build"] == stand.BUILD
     assert s.g.bot is fake
     assert fake.get_updates.await_args_list[0].kwargs["timeout"] == 0
     assert fake.token not in str(res)
@@ -62,6 +63,7 @@ async def test_real_private_http_socket_and_placeholder_bot(ready):
     async with ClientSession() as c:
         home = await c.get(url + "/")
         assert (await c.get(url + "/guide/")).status == 404
+        assert (await c.get(url + "/pilot/")).status == 404
         assert 'data-mode="reviewer"' in await home.text()
         h = {"Origin": url}
         assert (await c.post(url + "/local/launch", json={"actor": "member"}, headers=h)).status == 404

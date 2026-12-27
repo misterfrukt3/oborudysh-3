@@ -12,6 +12,8 @@ import time
 import warnings
 from pathlib import Path
 
+from app import BUILD
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -107,6 +109,13 @@ def main():
             raise SystemExit("Стенд запускается или завершается. Управление пока недоступно.")
         print("Тестовый туннель не запущен.")
         return
+    if info.get("build") != BUILD:
+        print("Запущена прежняя версия тестового стенда. Локальная сборка —", BUILD)
+        print(
+            "Для обновления подготовь токен того же бота, выполни ./telegram.sh stop и ./telegram.sh open."
+        )
+    else:
+        print("Версия тестового стенда", BUILD)
     print("Тестовый адрес", info["origin"] or "ещё открывается")
     print("Бот", ("@" + info["name"]) if info["live"] else "пока не подключён")
     if info.get("until"):

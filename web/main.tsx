@@ -12,7 +12,18 @@ import {
   ArrowUpRight,
   FlaskConical,
 } from 'lucide-react'
-import { actor, asError, command, connect, demo, reviewer, read, tg, ApiError } from './api'
+import {
+  actor,
+  asError,
+  command,
+  connect,
+  confirmedAfterReload,
+  demo,
+  reviewer,
+  read,
+  tg,
+  ApiError,
+} from './api'
 import { Avatar, Brand, Button, Ctx, date, Loading, Mascot, Modal, ThemeSwitch } from './ui'
 import { Admin, Home, OtherAccount } from './account'
 import { Entry } from './entry'
@@ -561,7 +572,10 @@ function App() {
       try {
         ++ticket.current
         const data = await connect(found, retry)
-        const target = hash()
+        const wanted = hash()
+        const restored = data.stage === 'member' ? await confirmedAfterReload(wanted) : ''
+        const target = restored && hash() === wanted ? restored : hash()
+        if (restored && target === restored) toast('Сервер подтвердил отправку. Открыта заявка.')
         apply(data)
         const start =
           data.stage === 'waiting' && !publicTalk.test(target) && target !== 'sim'

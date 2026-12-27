@@ -21,6 +21,7 @@ from aiohttp import web
 
 from tools.gateway_recovery import UpgradeError, prepare
 
+from . import BUILD
 from .common import ROOT, Problem
 from .http import STORE, create_app
 from .telegram import Gateway, TestBot, activate, pending
@@ -120,6 +121,7 @@ class Stand:
 
     def info(self):
         return {
+            "build": BUILD,
             "ready": self.tunnel.ready.is_set() and not self.tunnel.stopped.is_set(),
             "origin": self.g.origin,
             "live": self.g.live,

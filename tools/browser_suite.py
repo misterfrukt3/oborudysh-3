@@ -62,7 +62,14 @@ async def run(name):
             return str(s.make_url("/"))
 
         env = os.environ.copy()
-        if name in {"kits-ui", "clock-ui", "resilience-ui"}:
+        if name in {
+            "kits-ui",
+            "clock-ui",
+            "resilience-ui",
+            "receipts-ui",
+            "recipient-ui",
+            "catalog-ui",
+        }:
             from app.schedule import parse_day
 
             for engine in ("chromium", "webkit"):
@@ -118,6 +125,16 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument(
         "name",
-        choices=["independent-ui", "telegram-ui", "guide", "kits-ui", "clock-ui", "resilience-ui"],
+        choices=[
+            "independent-ui",
+            "telegram-ui",
+            "guide",
+            "kits-ui",
+            "clock-ui",
+            "resilience-ui",
+            "receipts-ui",
+            "recipient-ui",
+            "catalog-ui",
+        ],
     )
     raise SystemExit(asyncio.run(run(p.parse_args().name)))

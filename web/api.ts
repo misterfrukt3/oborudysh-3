@@ -217,42 +217,134 @@ export function uid() {
   ).join('')
 }
 const pending = new Map<string, string>()
+const fingerprint = async (raw: string) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))), (x) =>
+    x.toString(16).padStart(2, '0'),
+  ).join('')
+
+// We can match a retry after a WebView reload without persisting its request body,
+// the signed launch data or a session secret. Only this tab and account are in scope.
+type Attempt = { key: string; kind: string; draft?: string }
+function lookup(slot: string): Attempt | undefined {
+  try {
+    const item = JSON.parse(sessionStorage.getItem(slot) || 'null')
+    if (
+      item &&
+      typeof item.key === 'string' &&
+      /^[a-f0-9]{36}$/.test(item.key) &&
+      typeof item.kind === 'string'
+    )
+      return item
+  } catch {
+    /* Safari may block storage. In-memory recovery still works. */
+  }
+}
+function remember(slot: string, item?: Attempt) {
+  if (!slot) return
+  try {
+    if (item) sessionStorage.setItem(slot, JSON.stringify(item))
+    else sessionStorage.removeItem(slot)
+  } catch {
+    /* keep in-memory receipt */
+  }
+}
+const retryPrefix = () => 'ob3.retry.' + auth.account + '.'
+const draftName = (kind: string) =>
+  kind === 'equipment' ? 'gear-draft-' + auth.account : 'studio-draft-' + auth.account + '-0-0'
+async function draftStamp(kind: string) {
+  try {
+    return await fingerprint(sessionStorage.getItem(draftName(kind)) || '')
+  } catch {
+    return undefined
+  }
+}
+export async function confirmedAfterReload(route: string) {
+  let slots: string[]
+  const account = auth
+  try {
+    slots = Object.keys(sessionStorage).filter((k) => k.startsWith(retryPrefix()))
+  } catch {
+    return ''
+  }
+  // A reload can only read a result. It never submits a command automatically.
+  for (const slot of slots.reverse()) {
+    const attempt = lookup(slot)
+    if (!attempt || auth !== account || !['equipment', '626', '628'].includes(attempt.kind)) continue
+    const relevant =
+      attempt.kind === 'equipment'
+        ? route === 'gear-details'
+        : route === 'studio/' + attempt.kind + '/details'
+    if (!relevant) continue
+    try {
+      const result = await read<Receipt>('/operations/' + attempt.key)
+      if (auth !== account || !result.ok || !result.number || !Number.isSafeInteger(result.number)) continue
+      remember(slot)
+      if (attempt.draft && attempt.draft === (await draftStamp(attempt.kind))) {
+        try {
+          sessionStorage.removeItem(draftName(attempt.kind))
+        } catch {
+          /* draft unchanged */
+        }
+        return 'booking/' + result.number
+      }
+    } catch (e) {
+      if (asError(e).status === 401) throw e
+      if (asError(e).status !== 404) break
+    }
+  }
+  return ''
+}
+
 export async function command(
   path: string,
   body: object,
   method = 'POST',
   keepalive = false,
 ): Promise<Receipt> {
+  const account = auth
   const raw = JSON.stringify([auth.account, method, path, body])
-  // A failed photo upload must not retain a second full copy of the picture in the receipt map.
-  const signature =
-    raw.length < 32768 || keepalive || !crypto.subtle
-      ? raw
-      : Array.from(
-          new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))),
-          (x) => x.toString(16).padStart(2, '0'),
-        ).join('')
-  const key = pending.get(signature) || uid()
+  // pagehide sends must reach fetch synchronously. A normal write waits for a stable
+  // fingerprint first, so that a lost response and a reload preserve its operation key.
+  const durable = !keepalive && !!crypto.subtle
+  const signature = durable ? await fingerprint(raw) : raw
+  if (auth !== account) throw new ApiError(401, 'SESSION', 'Сеанс изменился.')
+  const slot = durable ? retryPrefix() + signature : ''
+  const previous = slot ? lookup(slot) : undefined
+  const key = pending.get(signature) || previous?.key || uid()
   pending.set(signature, key)
-  const write = () => request<Receipt>(prefix + path, method, body, key, keepalive)
-  try {
-    let result
+  const kind = path === '/rental/bookings' ? String((body as { kind?: string }).kind) : 'action'
+  if (slot) remember(slot, { key, kind, draft: kind === 'action' ? undefined : await draftStamp(kind) })
+  const remove = () => {
+    pending.delete(signature)
+    if (slot && lookup(slot)?.key === key) remember(slot)
+  }
+  const write = () => {
+    if (auth !== account) throw new ApiError(401, 'SESSION', 'Сеанс изменился.')
+    return request<Receipt>(prefix + path, method, body, key, keepalive)
+  }
+  const confirm = async () => {
+    if (auth !== account) throw new ApiError(401, 'SESSION', 'Сеанс изменился.')
     try {
-      result = await write()
+      return await read<Receipt>('/operations/' + key)
     } catch (e) {
-      if (asError(e).status > 0 && asError(e).status < 500) throw e
+      if (asError(e).status !== 404) throw e
+    }
+  }
+  try {
+    let result = previous ? await confirm() : undefined
+    if (!result) {
       try {
-        result = await read<Receipt>('/operations/' + key)
-      } catch (check) {
-        if (asError(check).status !== 404) throw check
         result = await write()
+      } catch (e) {
+        if (asError(e).status > 0 && asError(e).status < 500) throw e
+        result = (await confirm()) || (await write())
       }
     }
-    pending.delete(signature)
+    remove()
     return result
   } catch (e) {
     const err = asError(e)
-    if (err.status >= 400 && err.status < 500 && err.status !== 401) pending.delete(signature)
+    if (err.status >= 400 && err.status < 500 && err.status !== 401) remove()
     throw err
   }
 }

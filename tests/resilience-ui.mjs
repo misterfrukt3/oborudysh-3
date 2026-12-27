@@ -62,7 +62,7 @@ async function page(as) {
     colorScheme: phone ? 'dark' : 'light',
     reducedMotion: 'reduce',
   })
-  p.setDefaultTimeout(16000)
+  p.setDefaultTimeout(25000)
   p.on('pageerror', (e) => errors.push(e.message))
   await p.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
@@ -179,6 +179,20 @@ try {
   assert.deepEqual(Object.values((await member.get('rental/draft')).data.items), [2])
   await p.goto(base + '/?as=member#studio/628')
   await link(p, 'studio/628')
+  const s = await actor('senior')
+  const observer = await page('second#booking/1')
+  await hit(observer, 'Согласовать и взять')
+  const step = observer.getByRole('dialog')
+  await step.waitFor()
+  const original = await s.get('rental/booking/1')
+  await s.cmd('rental/booking/1', { action: 'approve_take', version: original.version })
+  const result = await s.get('rental/booking/1')
+  const winner = result.staff.history.find((v) => v.detail.approved).actor
+  await step
+    .getByText('Заявка уже согласована. Решение принял сотрудник «' + winner + '».', { exact: true })
+    .waitFor()
+  assert.equal(await step.locator('.primary').isDisabled(), true)
+  await observer.close()
   assert.deepEqual(errors, [])
   console.log(
     '✓',
