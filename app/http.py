@@ -12,7 +12,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import auth, jobs, service
+from . import auth, jobs, safety, service
 from .access import expire
 from .common import ROOT, Problem, bad, hidden, packed
 from .store import Store
@@ -279,7 +279,14 @@ def create_app(
     app[REVIEWER] = reviewer
     if gateway:
         app[GATEWAY] = gateway
-    app[STORE] = Store(Path(path), demo=demo, clock=clock)
+    before = safety.before_start(Path(path)) if demo and not reviewer else None
+    app[STORE] = Store(Path(path), demo=demo, clock=clock, training_inventory=gateway is not None)
+    if before:
+        try:
+            safety.ready(Path(path), before)
+        except Exception:
+            app[STORE].close()
+            raise
     app[SECRET] = secrets.token_urlsafe(48)
     if demo:
         app.router.add_post("/local/launch", api)

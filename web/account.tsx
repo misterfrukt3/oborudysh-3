@@ -48,6 +48,7 @@ import {
 } from './ui'
 import { Status, StatusTag } from './entry'
 import { Editor } from './forms'
+import { Backup } from './backup'
 import { StartBooking, BookingSummary } from './bookingHome'
 
 export function Tile({
@@ -397,6 +398,7 @@ export function Admin() {
                 caption="Регистрация, правила, контакты и сверка"
                 action={() => go('settings')}
               />
+              <Backup />
               <Button onClick={() => go('sync/check')}>
                 <RefreshCcw size={19} />
                 Перепроверить пользователей

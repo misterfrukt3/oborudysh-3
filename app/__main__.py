@@ -6,6 +6,7 @@ import time
 
 from aiohttp import web
 
+from . import safety
 from .common import ROOT, timestamp
 from .http import create_app
 from .store import Store
@@ -38,7 +39,9 @@ def main():
                 c.sql("INSERT INTO maintenance VALUES(1,?,?)", args.maintenance, end)
             c.audit(None, "Технический режим изменён")
 
+        before = safety.before_start(path)
         store = Store(path, demo=True)
+        safety.ready(path, before)
         store.run(maintain)
         store.close()
         return

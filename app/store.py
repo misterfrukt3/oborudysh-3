@@ -22,7 +22,7 @@ def connect(path: Path):
     return db
 
 
-def setup(path: Path, demo: bool, now: int):
+def setup(path: Path, demo: bool, now: int, *, training_inventory=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(path)) as db:
         app_id = db.execute("PRAGMA application_id").fetchone()[0]
@@ -40,7 +40,14 @@ def setup(path: Path, demo: bool, now: int):
                 continue
             if int(path_sql.name.split("_")[0]) != i:
                 raise RuntimeError("Нарушена последовательность миграций.")
-            db.executescript("BEGIN IMMEDIATE;\n" + path_sql.read_text(encoding="utf-8"))
+            sql = path_sql.read_text(encoding="utf-8")
+            if i == 5 and not (demo or training_inventory):
+                # The original migration also contains the local sample data. Its schema and
+                # categories are shared. Do not copy fictional assets to a clean installation.
+                sql, marker, _ = sql.partition("-- Названия для проверки поиска.")
+                if not marker:
+                    raise RuntimeError("Не удалось отделить учебный реестр.")
+            db.executescript("BEGIN IMMEDIATE;\n" + sql)
             if i == 1:
                 db.execute(f"PRAGMA application_id={APP_ID}")
                 seed(db, now, demo)
@@ -116,12 +123,14 @@ def create_user(db, actor, now):
 class Store:
     """One writer. Its entire synchronous transaction runs outside the aiohttp event loop."""
 
-    def __init__(self, path: Path, *, demo: bool, clock: Callable = time.time):
+    def __init__(
+        self, path: Path, *, demo: bool, clock: Callable = time.time, training_inventory=False
+    ):
         self.path = path
         self.clock = clock
         self.demo = demo
         self.writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="foundation")
-        setup(self.path, demo, int(clock()))
+        setup(self.path, demo, int(clock()), training_inventory=training_inventory)
 
     def run(self, func, *params):
         with closing(connect(self.path)) as db:

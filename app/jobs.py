@@ -1,6 +1,6 @@
 """Local-only queue. 'Delivered' means visible in the simulated inbox, never a network call."""
 
-from . import rental, reports, stock, talk, tasks, work
+from . import rental, reports, safety, stock, talk, tasks, work
 from .access import expire, maintenance, rights
 from .directory import summary_tick, sync
 from .registration import reminders
@@ -31,6 +31,7 @@ def deliver(c, *, local_reviewer=None):
 
 def tick(c):
     expire(c)
+    safety.tick(c)
     talk.tick(c)
     if maintenance(c):
         return

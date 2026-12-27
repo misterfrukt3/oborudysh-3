@@ -4,7 +4,7 @@ import json
 import re
 from importlib import import_module
 
-from . import access, auth, directory, people, registration, settings
+from . import access, auth, directory, people, registration, safety, settings
 from .common import KEY_PATTERN, Problem, bad, conflict, digest, hidden, iso, only, packed
 from .store import Context
 
@@ -55,6 +55,8 @@ def read(c: Context, path):
         case ["applications", n]:
             a = registration.get_application(c, number(n))
             return registration.card(c, a, staff=c.uid != a["user_id"])
+        case ["backups"]:
+            return safety.state(c)
         case ["people"]:
             return people.people(c)
         case ["people", uid]:
@@ -77,7 +79,7 @@ def read(c: Context, path):
 def gate_for(path, b):
     if path[0] in EXTENSIONS:
         return extension(path[0]).gate(path[1:], b)
-    if path[0] in ("settings", "people", "sync", "test-table") or (
+    if path[0] in ("settings", "people", "sync", "test-table", "backups") or (
         path[0] == "applications" and b.get("action") != "resubmit"
     ):
         return "senior"
@@ -104,6 +106,8 @@ def command(c, method, path, b):
             return registration.application_action(c, number(n), b)
         case ("POST", ["people", uid, "actions"]):
             return people.manage(c, number(uid), b)
+        case ("POST", ["backups"]):
+            return safety.save(c, b)
         case ("PUT", ["settings"]):
             return settings.update(c, b)
         case ("POST", ["settings", "rules", doc]):
