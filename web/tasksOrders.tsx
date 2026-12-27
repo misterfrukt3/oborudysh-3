@@ -4,7 +4,16 @@ import { TextField, useFilter } from './fields'
 import { Button, Loading, Modal, Notice, Tag, useApp, useLoad, date } from './ui'
 import { SummaryCard } from './bookingHome'
 import { type Brief, type Counters, kinds, period } from './bookingTypes'
-import { Chips, Screen, Select, useQuery, usePosition, type FilterOption, type Person } from './tasksCommon'
+import {
+  Chips,
+  MobileFilters,
+  Screen,
+  Select,
+  useQuery,
+  usePosition,
+  type FilterOption,
+  type Person,
+} from './tasksCommon'
 
 type Filters = Partial<
   Record<
@@ -114,36 +123,95 @@ function FilterPanel({
   )
   return (
     <>
-      <div className="task-controls">
-        <label className="field">
-          Дата
-          <input
-            type="date"
-            aria-label="Дата"
-            value={f.from || ''}
-            onChange={(e) => patch({ from: e.target.value, to: e.target.value })}
+      <MobileFilters title={'Фильтры и сортировка' + (count ? ' · ' + count : '')}>
+        <div className="task-controls">
+          <label className="field">
+            Дата
+            <input
+              type="date"
+              aria-label="Дата"
+              value={f.from || ''}
+              onChange={(e) => patch({ from: e.target.value, to: e.target.value })}
+            />
+          </label>
+          {pick('kind', 'Тип заявки', kinds)}
+          {pick('status', 'Статус', m.status)}
+          <Select
+            label="Ответственный"
+            options={m.staff}
+            value={f.staff || ''}
+            change={(staff) => patch({ staff, mine: false, unclaimed: false })}
           />
-        </label>
-        {pick('kind', 'Тип заявки', kinds)}
-        {pick('status', 'Статус', m.status)}
-        <Select
-          label="Ответственный"
-          options={m.staff}
-          value={f.staff || ''}
-          change={(staff) => patch({ staff, mine: false, unclaimed: false })}
-        />
-      </div>
-      <div className="task-order-flags">
-        {setFlag('mine', 'Только мои')}
-        {setFlag('unclaimed', 'Без ответственного')}
-        <Select
-          label="Сортировка"
-          options={sorts}
-          empty=""
-          value={f.sort || 'nearest'}
-          change={(sort) => patch({ sort })}
-        />
-      </div>
+        </div>
+        <div className="task-order-flags">
+          {setFlag('mine', 'Только мои')}
+          {setFlag('unclaimed', 'Без ответственного')}
+          <Select
+            label="Сортировка"
+            options={sorts}
+            empty=""
+            value={f.sort || 'nearest'}
+            change={(sort) => patch({ sort })}
+          />
+        </div>
+        <details className="task-details">
+          <summary>
+            <span className="toolbar">
+              <SlidersHorizontal size={17} /> Дополнительные фильтры
+            </span>
+          </summary>
+          <div className="stack tight">
+            <Chips
+              label="Отбор по дате"
+              value={f.dates || 'bookings'}
+              options={{ bookings: 'Брони на день', actions: 'Действия за день' }}
+              change={(dates) => patch({ dates })}
+            />
+            <div className="task-controls">
+              <label className="field">
+                С даты
+                <input
+                  type="date"
+                  aria-label="С даты"
+                  value={f.from || ''}
+                  onChange={(e) => patch({ from: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                По дату
+                <input
+                  type="date"
+                  aria-label="По дату"
+                  value={f.to || ''}
+                  onChange={(e) => patch({ to: e.target.value })}
+                />
+              </label>
+              {pick('org', 'Организация мероприятия', options(m.organizations))}
+              {pick('memberOrg', 'Организация заявителя', options(m.organizations))}
+              {pick('department', 'Отдел', options(m.units))}
+              {pick('user', 'Заявитель', m.people)}
+              <Select
+                label="Модель"
+                value={f.model || ''}
+                options={m.models}
+                change={(model) => patch({ model, instance: '' })}
+              />
+              {pick(
+                'instance',
+                'Экземпляр',
+                m.instances.filter((x) => !f.model || x.model === Number(f.model)),
+              )}
+              {pick('approved', 'Кто согласовал', m.staff)}
+              {pick('issued', 'Кто выдал или открыл', m.staff)}
+              {pick('received', 'Кто принял', m.staff)}
+            </div>
+            <div className="toolbar">
+              {setFlag('problem', 'Есть проблемы')}
+              {setFlag('help', 'Нужна помощь Media Tech')}
+            </div>
+          </div>
+        </details>
+      </MobileFilters>
       <div className="toolbar">
         {m.presets.map((p) => (
           <div key={p.id} className="task-saved">
@@ -172,63 +240,6 @@ function FilterPanel({
           </>
         )}
       </div>
-      <details className="task-details">
-        <summary>
-          <span className="toolbar">
-            <SlidersHorizontal size={17} /> Дополнительные фильтры
-          </span>
-        </summary>
-        <div className="stack tight">
-          <Chips
-            label="Отбор по дате"
-            value={f.dates || 'bookings'}
-            options={{ bookings: 'Брони на день', actions: 'Действия за день' }}
-            change={(dates) => patch({ dates })}
-          />
-          <div className="task-controls">
-            <label className="field">
-              С даты
-              <input
-                type="date"
-                aria-label="С даты"
-                value={f.from || ''}
-                onChange={(e) => patch({ from: e.target.value })}
-              />
-            </label>
-            <label className="field">
-              По дату
-              <input
-                type="date"
-                aria-label="По дату"
-                value={f.to || ''}
-                onChange={(e) => patch({ to: e.target.value })}
-              />
-            </label>
-            {pick('org', 'Организация мероприятия', options(m.organizations))}
-            {pick('memberOrg', 'Организация заявителя', options(m.organizations))}
-            {pick('department', 'Отдел', options(m.units))}
-            {pick('user', 'Заявитель', m.people)}
-            <Select
-              label="Модель"
-              value={f.model || ''}
-              options={m.models}
-              change={(model) => patch({ model, instance: '' })}
-            />
-            {pick(
-              'instance',
-              'Экземпляр',
-              m.instances.filter((x) => !f.model || x.model === Number(f.model)),
-            )}
-            {pick('approved', 'Кто согласовал', m.staff)}
-            {pick('issued', 'Кто выдал или открыл', m.staff)}
-            {pick('received', 'Кто принял', m.staff)}
-          </div>
-          <div className="toolbar">
-            {setFlag('problem', 'Есть проблемы')}
-            {setFlag('help', 'Нужна помощь Media Tech')}
-          </div>
-        </div>
-      </details>
       {save && (
         <Modal title="Сохранить фильтры" close={() => !busy && open(false)}>
           <TextField label="Название" value={title} onChange={label} />
@@ -416,7 +427,16 @@ export function Orders({ search, filter }: { search: boolean; filter?: string })
       }
     >
       <section className="panel stack tight">
-        {!search && <Chips label="Раздел заявок" value={group} options={tabs} change={first} />}
+        {!search && (
+          <>
+            <div className="task-desktop-tabs">
+              <Chips label="Раздел заявок" value={group} options={tabs} change={first} />
+            </div>
+            <div className="task-mobile-tabs">
+              <Select label="Раздел заявок" value={group} options={tabs} empty="" change={first} />
+            </div>
+          </>
+        )}
         <form
           className={'task-search' + (search ? ' has-submit' : '')}
           onSubmit={(e) => {

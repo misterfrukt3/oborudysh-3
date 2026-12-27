@@ -116,6 +116,8 @@ def permitted(c, t, d):
     uid = d["recipient"]
     if d["audience"] == "author":
         return uid == t["owner"] and (not t["booking_id"] or access.rights(c, c.user(uid))["member"])
+    if d["event_key"].startswith("transfer:") and t["assigned"] != uid:
+        return False
     return staff_access(c, t, uid)
 
 

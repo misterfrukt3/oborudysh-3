@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3, ListChecks, Search } from 'lucide-react'
-import { addDay, caption, day, kinds, time } from './bookingTypes'
+import { addDay, caption, day, time } from './bookingTypes'
 import { useFilter } from './fields'
 import { openTeamDigest } from './reports-common'
 import { Button, Loading, Modal, Notice, Tag, useApp, date } from './ui'
@@ -11,6 +11,7 @@ import {
   useQuery,
   useClock,
   usePosition,
+  MobileFilters,
   VisitText,
   Warnings,
   type Visit,
@@ -33,6 +34,8 @@ type Summary = { date: string; load: number; issue: number; receive: number; stu
 type Data = {
   now: string
   rows: Task[]
+  total: number
+  more: boolean
   staff: FilterOption[]
   counts: Record<string, number>
   days: Summary[]
@@ -85,7 +88,8 @@ function TaskCard({ r, closest = false, reload }: { r: Task; closest?: boolean; 
       </div>
       <button type="button" className="task-open" onClick={() => go('booking/' + r.number)}>
         <b>
-          {r.label} · {kinds[r.kind]} №{r.number}
+          {r.label}
+          {r.kind === 'equipment' ? '' : ' ' + r.kind} · №{r.number}
         </b>
         <span>{r.title}</span>
         <small>
@@ -109,7 +113,7 @@ function TaskCard({ r, closest = false, reload }: { r: Task; closest?: boolean; 
         )}
         {working && r.status !== 'pending' && !r.confirm && (
           <button type="button" className="textlink" onClick={() => go('work/' + r.number)}>
-            {r.label}
+            К действию
             <ChevronRight size={16} />
           </button>
         )}
@@ -271,11 +275,12 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
     digest = mine && !!selected,
     week = page === 'week'
   const today = day(b.now)
-  const [when, setWhen] = useFilter('tasks.date', selected || today)
+  const [when, setWhen] = useFilter('tasks.date', today)
   const [quick, setQuick] = useFilter('tasks.quick', 'all')
   const [resource, setResource] = useFilter(mine ? 'tasks.my.kind' : 'tasks.kind', 'all')
   const [staff, setStaff] = useFilter('tasks.staff', '')
   const [mode, setMode] = useFilter('tasks.my.mode', 'open')
+  const [history, turn] = useFilter('tasks.history', 0)
   const [override, change] = useState(!!selected)
   const which = override && selected ? selected : when
   const who = override ? uid || '' : staff
@@ -290,13 +295,14 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
       resource: digest ? 'all' : resource,
       staff: mine ? '' : who,
       mode: mine && !digest ? mode : 'open',
+      page: mine && !digest && mode !== 'open' ? history : 0,
     },
     tick,
   )
   const d = query.data
-  usePosition(route, !!d)
+  const top = usePosition(route, !!d)
   const move = (date: string) => {
-    if (!date) return
+    if (!date || date < '2000-01-01' || date > '2099-12-31') return
     if (override) {
       setStaff(who)
       setQuick(filter)
@@ -314,8 +320,16 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
     setStaff('')
     setQuick('all')
     setMode('open')
+    turn(0)
     change(false)
   }
+  if (!Number.isFinite(Date.parse(which)) || addDay(which, 0) !== which)
+    return (
+      <Screen title="Задачи админов">
+        <Notice tone="error">Проверь дату в ссылке.</Notice>
+        <Button onClick={reset}>Сегодня</Button>
+      </Screen>
+    )
   const delta = week ? 7 : 1
   const count =
     Number(resource !== 'all') +
@@ -333,7 +347,7 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
       }
     >
       <div className="task-plan-head stack tight">
-        <div className="toolbar">
+        <div className="toolbar task-links">
           <Chips
             label="Расписание"
             value={page}
@@ -357,7 +371,7 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
               go('digest')
             }}
           >
-            Сводка команды
+            Сводка
           </button>
         </div>
         {!mine && (
@@ -399,17 +413,6 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
                 )}
               </div>
             </div>
-            <Chips
-              label="Назначения"
-              value={filter}
-              options={quicks}
-              counts={d?.counts}
-              change={(k) => {
-                move(which)
-                setQuick(k)
-                if (k === 'mine' || k === 'unclaimed') setStaff('')
-              }}
-            />
           </>
         )}
         {mine && !digest && (
@@ -417,30 +420,62 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
             label="Моя работа"
             value={mode}
             options={{ open: 'Предстоит', done: 'Выполнено', given: 'Передано коллегам' }}
-            change={setMode}
+            change={(v) => {
+              turn(0)
+              setMode(v)
+            }}
           />
         )}
         {!digest && (
-          <div className="task-plan-filter">
-            <Chips label="Ресурсы" value={resource} change={setResource} options={resources} />
+          <MobileFilters
+            title={
+              'Фильтры · ' +
+              (mine ? 'Мои' : quicks[filter as keyof typeof quicks]) +
+              (d ? ' · ' + d.rows.length : '')
+            }
+          >
             {!mine && (
-              <Select
-                label="Сотрудник"
-                options={d?.staff || []}
-                value={who}
-                change={(v) => {
+              <Chips
+                label="Назначения"
+                value={filter}
+                options={quicks}
+                counts={d?.counts}
+                change={(k) => {
                   move(which)
-                  setStaff(v)
-                  setQuick('all')
+                  setQuick(k)
+                  if (k === 'mine' || k === 'unclaimed') setStaff('')
                 }}
               />
             )}
-            {!!count && (
-              <button type="button" className="textlink" onClick={reset}>
-                Сбросить всё · {count}
-              </button>
-            )}
-          </div>
+            <div className="task-plan-filter">
+              <Chips
+                label="Ресурсы"
+                value={resource}
+                change={(v) => {
+                  turn(0)
+                  setResource(v)
+                }}
+                options={resources}
+              />
+              {!mine && (
+                <Select
+                  label="Сотрудник"
+                  options={d?.staff || []}
+                  value={who}
+                  change={(v) => {
+                    move(which)
+                    setStaff(v)
+                    setQuick('all')
+                  }}
+                />
+              )}
+              {!!count && (
+                <button type="button" className="textlink" onClick={reset}>
+                  Сбросить всё · {count}
+                </button>
+              )}
+            </div>
+          </MobileFilters>
         )}
       </div>
       {digest && (
@@ -473,11 +508,36 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
               live={!mine && which === day(d.now)}
               dates={mine}
             />
+            {mine && !digest && mode !== 'open' && (d.more || history > 0) && (
+              <div className="row wrap">
+                <Button
+                  kind="secondary"
+                  disabled={!history}
+                  onClick={() => {
+                    top()
+                    turn(history - 1)
+                  }}
+                >
+                  Назад
+                </Button>
+                <small>Страница {history + 1}</small>
+                <Button
+                  kind="secondary"
+                  disabled={!d.more}
+                  onClick={() => {
+                    top()
+                    turn(history + 1)
+                  }}
+                >
+                  Дальше
+                </Button>
+              </div>
+            )}
           </div>
           <aside className="stack">
             <div className="panel stack tight">
               <h2>
-                {mine ? 'Рабочие задачи' : 'План на день'} · {d.rows.length}
+                {mine ? 'Рабочие задачи' : 'План на день'} · {d.total}
               </h2>
               <small>Время по Москве</small>
               {d.rows.some((r) => r.late) && (

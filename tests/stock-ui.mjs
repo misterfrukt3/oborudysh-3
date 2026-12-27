@@ -23,7 +23,7 @@ if (isolated) {
     outfile: 'tmp/stock-client.js',
     write: false,
     external: ['/art/*'],
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { __LOCAL_ART__: 'false', 'process.env.NODE_ENV': '"production"' },
     plugins: [
       {
         name: 'other-pages-under-development',

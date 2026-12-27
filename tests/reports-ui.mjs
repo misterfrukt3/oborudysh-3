@@ -31,6 +31,36 @@ async function fit(p) {
       .map((x) => [x.className, x.scrollWidth, x.clientWidth]),
   )
   assert.deepEqual(overflow, [], p.url())
+  const nav = await p.evaluate(() => {
+    const header = document.querySelector('.apphead')
+    if (!header) return null
+    const buttons = [...header.querySelectorAll('button')]
+      .map((b) => b.getBoundingClientRect())
+      .filter((r) => r.width && r.height)
+    return {
+      overflow: header.scrollWidth - header.clientWidth,
+      hidden: buttons.filter((r) => r.left < 0 || r.right > innerWidth + 1 || r.top < 0).length,
+      overlap: buttons.filter((r, i) =>
+        buttons
+          .slice(i + 1)
+          .some(
+            (b) =>
+              Math.min(r.right, b.right) - Math.max(r.left, b.left) > 1 &&
+              Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) > 1,
+          ),
+      ).length,
+      current: [...document.querySelectorAll('nav button[aria-current="page"]')]
+        .filter((n) => n.getBoundingClientRect().width)
+        .map((n) => n.innerText.trim()),
+    }
+  })
+  if (nav) {
+    assert(nav.overflow <= 1 && nav.hidden === 0 && nav.overlap === 0, JSON.stringify(nav))
+    if (
+      /^#(reports|digest|scores|reminders|deliveries|broadcasts|talk\/inbox)$/.test(new URL(p.url()).hash)
+    )
+      assert.deepEqual(nav.current, ['Админка'])
+  }
 }
 async function submit(p, name, path) {
   await p.waitForTimeout(460) // Дождаться окончания общей защиты от повторного нажатия после перехода.
@@ -119,6 +149,15 @@ try {
   const checks = await open('senior', 'deliveries', 320)
   await button(checks, 'Повторить обмен').waitFor()
   await fit(checks)
+  await desktop.locator('.apphead .identity-link').click()
+  await desktop.locator('[data-screen="profile"]').waitFor()
+  await desktop.locator('.apphead nav button').filter({ hasText: 'Админка' }).click()
+  await desktop.locator('[data-screen="admin"]').waitFor()
+  await desktop.getByText('Статистика и баллы', { exact: true }).click()
+  await button(desktop, 'Экземпляры').waitFor()
+  await fit(desktop)
+  await desktop.locator('.apphead nav button').filter({ hasText: 'Главная' }).click()
+  await desktop.locator('[data-screen="home"]').waitFor()
   const member = await open('member', 'scores')
   assert.notEqual(new URL(member.url()).hash, '#scores')
   assert.deepEqual(errors, [])

@@ -408,5 +408,5 @@ export default function Talk() {
   if (route === 'broadcasts') return b.rights.senior ? <Broadcast /> : null
   if (route === 'ask' || route.startsWith('ask/'))
     return <Ask key={route} linked={Number(route.split('/')[1] || 0)} />
-  return <Messenger />
+  return <Messenger key={[b.me.id, b.rights.admin, b.rights.senior].join('.')} />
 }

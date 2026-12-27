@@ -10,8 +10,9 @@ const Scores = lazy(() => import('./reports-scores'))
 
 export default function Reports() {
   const { b, route } = useApp()
-  if (route === 'inbox') return <Inbox />
-  if (route === 'digest' && b.rights.admin) return <Personal key={b.me.id} />
+  const identity = [b.me.id, b.rights.admin, b.rights.senior].join('.')
+  if (route === 'inbox') return <Inbox key={identity} />
+  if (route === 'digest' && b.rights.admin) return <Personal key={identity} />
   if (!b.rights.senior) return null
   if (route === 'reminders') return <Reminders />
   if (route === 'deliveries') return <Deliveries />

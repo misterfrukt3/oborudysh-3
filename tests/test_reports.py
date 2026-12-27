@@ -657,3 +657,92 @@ def test_t22_stale_repeat_flag_before_any_approval_is_always_primary(db):
     assert "повторно" not in packed(db.request("admin", f"card/{n}")).lower()
     assert "повторно" not in packed(db.inbox()).lower()
     assert not db.sql("SELECT * FROM report_runs WHERE mode='attention'")
+
+
+def test_live_handoff_then_revocation_removes_staff_notifications_and_destinations(db):
+    from app import jobs, talk
+
+    n = db.booking(curator="admin")
+    t = db.request(
+        "member", "/talk/ask", {"topic": "other", "text": "Учебное обращение", "confirm": True}
+    )["number"]
+    db.request("admin", f"/talk/{t}", {"action": "work", "version": 1})
+
+    def withdraw(who, recipient):
+        target = db.ids[who]
+        profile = db.request("senior", f"/people/{target}")
+        impact = profile["impact"]
+        plan = {
+            "version": impact["version"],
+            "targets": {x["key"]: db.ids[recipient] for x in impact["jobs"]},
+        }
+        db.request(
+            "senior",
+            f"/people/{target}/actions",
+            {
+                "action": "rights",
+                "staff": "none",
+                "head": False,
+                "mediaTech": False,
+                "reason": "Завершение дежурства",
+                "version": profile["version"],
+                "plan": plan,
+            },
+        )
+        db.store.run(talk.tick)
+        db.store.run(jobs.deliver)
+        db.tick()
+
+    withdraw("admin", "tech")
+    assert db.inbox("tech", "Изменения")
+    assert f"booking/{n}" in packed(db.request("tech", "/bootstrap")["inbox"])
+    assert f"talk/{t}" in packed(db.request("tech", "/talk/bot"))
+    db.request("tech", "personal", {"period": "morning"})
+    assert db.inbox("tech", "Ручная сводка")
+    withdraw("tech", "second")
+    for who in ("admin", "tech"):
+        assert f"booking/{n}" not in packed(db.request(who, "/bootstrap")["inbox"])
+        assert f"talk/{t}" not in packed(db.request(who, "/talk/bot"))
+        assert not db.inbox(who)
+        for link in (f"/talk/{t}", f"/rental/booking/{n}", f"/work/{n}"):
+            db.request(who, link, status=404)
+        for link in (f"card/{n}", "personal", "channel"):
+            db.request(who, link, status=403)
+    assert db.inbox("second", "Изменения")
+    assert f"talk/{t}" in packed(db.request("second", "/talk/bot"))
+
+
+def test_arrival_expires_after_booking_moves_and_wont_leak_to_another_time(db):
+    n = db.booking("628", opener="admin")
+    db.request("member", "arrival", {"number": n, "version": 1, "arrival": iso(at(14, 15))})
+    db.change(n, starts=at(15), ends=at(16))
+    db.tick()
+    assert db.request("member", f"arrival/{n}")["arrival"] is None
+    assert "14:15" not in packed(db.request("admin", f"card/{n}"))
+    db.request("admin", "digest", {"period": []}, status=422)
+
+
+def test_risk_warning_accounts_for_preparation_and_suppresses_duplicate_overdue(db):
+    n = db.booking(
+        status="issued",
+        start=at(9),
+        end=at(15),
+        issue_at=at(9),
+        curator="admin",
+        data=packed({"eta": at(15, 35)}),
+    )
+    db.hold(n, 1)
+    next_id = db.booking(who="manual", start=at(16), end=at(18), opener="tech", items='{"1":2}')
+    db.tick(at(15))
+    for who in ("admin", "tech", "manual"):
+        received = packed(db.inbox(who))
+        assert "Возможна задержка" in received and f"№{next_id}" in received
+        assert "Не вернули к сроку" not in received
+    db.tick(at(15, 5))
+    assert packed(db.inbox()).count("Возможна задержка") == 1
+    db.sql(
+        "UPDATE holdings SET received=?,receiver=? WHERE booking_id=?", at(15, 15), db.ids["tech"], n
+    )
+    db.change(n, status="closed", closed_at=at(15, 15))
+    db.tick(at(15, 35))
+    assert "Уточни время возврата" not in packed(db.inbox("member"))

@@ -513,3 +513,158 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+.task-mobile-tabs,
+.task-disclosure {
+  display: none;
+}
+@media (max-width: 759px) {
+  .task-filter-body[data-active='false'],
+  .task-desktop-tabs {
+    display: none;
+  }
+  .task-mobile-tabs {
+    display: block;
+  }
+  .task-disclosure {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    text-align: left;
+    background: var(--field);
+    color: var(--accent);
+    border-radius: 14px;
+    padding: 8px 13px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .task-disclosure span {
+    font-size: 20px;
+    line-height: 1;
+  }
+  .task-screen > .page-title .title-line {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+  }
+  .task-screen > .page-title .title-line h1 {
+    font-size: clamp(20px, 5.5vw, 25px);
+  }
+  .task-screen > .page-title .title-line > .button {
+    font-size: 13px;
+    min-height: 44px;
+    padding: 10px 14px;
+    flex-shrink: 0;
+    max-width: 48%;
+  }
+  .task-screen .task-links {
+    justify-content: space-between;
+    gap: 1px 5px;
+  }
+  .task-links > .chips {
+    width: 100%;
+    margin-bottom: 3px;
+    gap: 5px;
+  }
+  .task-links > .chips button {
+    flex: 1 0 auto;
+    padding-inline: 9px;
+    font-size: 12px;
+  }
+  .task-links button.textlink {
+    font-size: 13px;
+    padding: 0 2px;
+  }
+  .task-plan-head {
+    gap: 6px;
+    padding: 12px;
+  }
+  .task-datebar {
+    gap: 4px;
+    padding-block: 5px;
+  }
+  .task-datebar > b {
+    font-size: 15px;
+  }
+  .task-datebar > .toolbar {
+    flex-wrap: nowrap;
+    gap: 6px;
+    justify-content: space-evenly;
+  }
+  .task-datebar > .toolbar .textlink {
+    padding-inline: 1px;
+    font-size: 13px;
+  }
+  .task-datebar input[type='date'] {
+    font-size: 14px;
+    flex: 0 1 165px;
+    min-width: 122px;
+    padding-inline: 8px;
+  }
+  .task-screen .task-now {
+    margin-top: 0;
+  }
+  .task-rail,
+  .task-now {
+    grid-template-columns: 45px minmax(0, 1fr);
+  }
+  .task-screen.wide {
+    gap: 14px;
+    padding-top: 10px;
+  }
+  .task-screen .task-card {
+    padding: 12px;
+  }
+  .task-screen .task-card .toolbar button {
+    font-size: 14px;
+  }
+}
+@media (max-width: 371px) {
+  .task-links svg,
+  .task-screen > .page-title .title-line > .button svg {
+    display: none;
+  }
+  .task-links button.textlink {
+    font-size: 12px;
+  }
+  .task-links > .chips button {
+    font-size: 11.5px;
+    padding-inline: 7px;
+  }
+}
+.task-screen select {
+  min-height: 46px;
+  line-height: 1.35;
+}
+.task-datebar .textlink {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+@media (min-width: 760px) {
+  .task-datebar > b {
+    flex: 0 1 auto;
+    min-width: 132px;
+    text-align: center;
+  }
+  .task-datebar > .toolbar {
+    flex-wrap: nowrap;
+  }
+  .task-datebar input[type='date'] {
+    width: 165px;
+  }
+}
+@media (max-width: 371px) {
+  .task-datebar > .toolbar {
+    gap: 4px;
+    justify-content: space-between;
+  }
+  .task-datebar input[type='date'] {
+    width: 123px;
+    flex: 0 1 124px;
+    min-width: 103px;
+    padding-inline: 5px;
+  }
+  .task-datebar > .toolbar .textlink {
+    font-size: 12px;
+  }
+}

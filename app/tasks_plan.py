@@ -10,6 +10,7 @@ from .common import bad, iso, only
 from .rental_views import status
 from .reports_config import date_id, options
 from .schedule import DAY, midnight, moscow, parse_day
+from .tasks_orders import PAGE
 
 FILTERS = ("all", "mine", "unclaimed", "review", "issues")
 RESOURCES = ("all", "equipment", "626", "628")
@@ -17,7 +18,7 @@ RESOURCES = ("all", "equipment", "626", "628")
 
 def finished(c, start, end, uid=None):
     """Факт берём из рабочего журнала. Кто назначен сейчас, не влияет на прошлые действия."""
-    for e in c.all(
+    for e in c.sql(
         """SELECT b.*,w.actor,w.event,w.version AS ev,w.at AS actual,w.detail AS details
         FROM work_events w JOIN bookings b ON b.id=w.booking_id
         WHERE w.event IN ('issue','extra','exchange','receive','open','studio') AND w.at>=? AND w.at<?
@@ -73,7 +74,7 @@ def historical(row, uid, action, slot, when, identity, *, label=None, to=None):
 
 
 def transferred(c):
-    for e in c.all(
+    for e in c.sql(
         """SELECT b.*,x.slot,x.previous,x.successor,x.changed,x.id AS transfer_id,x.scheduled
         FROM task_transferred x JOIN bookings b ON x.booking_id=b.id
         WHERE x.previous=? ORDER BY x.changed DESC""",
@@ -115,12 +116,15 @@ def render(c, a, times, desk):
     )
     if take:
         v.update(tasks_desk.conflicts(c, a, times, desk))
-        v["signature"] = tasks_desk.signature(v)
+        v["signature"] = tasks_desk.signature(v, c.uid)
     return v
 
 
 def plan(c, b):
-    only(b, "view", "date", "resource", "quick", "staff", "mode")
+    only(b, "view", "date", "resource", "quick", "staff", "mode", "page")
+    page = b.get("page", 0)
+    if type(page) is not int or not 0 <= page <= 1000000:
+        bad()
     view = b["view"]
     day = parse_day(b["date"]) if b.get("date") else midnight(c.now)
     quick = b.get("quick", "mine" if view in ("tasks", "digest") else "all")
@@ -151,9 +155,9 @@ def plan(c, b):
         extras = [x for x in digest.personal(c, s, c.uid, "morning")["items"] if "action" not in x]
     elif view == "tasks":
         if mode == "given":
-            actions = list(transferred(c))
+            actions = transferred(c)
         elif mode == "done":
-            actions = list(finished(c, 0, c.now + 1, c.uid))
+            actions = finished(c, 0, c.now + 1, c.uid)
         quick = "mine"
     else:
         actions = [a for a in actions if start <= a["at"] < end]
@@ -180,6 +184,10 @@ def plan(c, b):
     chosen.sort(
         key=lambda a: (a["at"], a["row"]["id"], a["key"]), reverse=view == "tasks" and mode != "open"
     )
+    total = len(chosen)
+    history = view == "tasks" and mode != "open"
+    if history:
+        chosen = chosen[page * PAGE : (page + 1) * PAGE]
     rows = [render(c, a, times, desk if tasks_board.active(c, desk) else None) for a in chosen]
     days = []
     if view in ("day", "week"):
@@ -200,6 +208,8 @@ def plan(c, b):
             )
     return {
         "rows": rows,
+        "more": history and total > (page + 1) * PAGE,
+        "total": total,
         "days": days,
         "now": iso(c.now),
         "extra": extras,

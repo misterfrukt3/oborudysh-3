@@ -344,7 +344,7 @@ def support(c, a, b):
     ]
 
 
-def usage(c, rows, a, b):
+def usage(c, rows, a, b, *, include_drafts=True):
     loans = Counter()
     unit_days = defaultdict(set)
     links = defaultdict(set)
@@ -366,7 +366,7 @@ def usage(c, rows, a, b):
             unit_days[h["unit_id"]].update(range(midnight(start), midnight(end - 1) + 1, DAY))
     missing = defaultdict(lambda: [0, 0])
     for d in c.all("SELECT * FROM report_demand WHERE at>=? AND at<?", a, b):
-        if d["booking"] and d["booking"] not in rows:
+        if (not d["booking"] and not include_drafts) or (d["booking"] and d["booking"] not in rows):
             continue
         missing[d["model"]][0] += d["wanted"]
         missing[d["model"]][1] += d["missing"]
@@ -615,7 +615,9 @@ def calculate(c, rows, a, b, section, kind, org, unit):
     if section == "staff":
         data, tables = staff(c, rows, a, b, global_scope)
     elif section == "gear":
-        extra, tables = usage(c, rows, a, b)
+        extra, tables = usage(
+            c, rows, a, b, include_drafts=not org and not unit and kind in ("equipment", "all")
+        )
         data.update(extra)
     elif section == "rooms":
         data, tables = rooms(c, rows, a, b, kind)

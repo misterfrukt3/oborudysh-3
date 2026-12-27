@@ -62,14 +62,13 @@ def read(c, parts):
             r = booking(c, n)
             if r["user_id"] != c.uid:
                 hidden()
-            import json
 
             return {
                 "number": r["id"],
                 "version": r["version"],
                 "starts": iso(r["starts"]),
                 "ends": iso(r["ends"]),
-                "arrival": iso(json.loads(r["data"]).get("arrival")),
+                "arrival": iso(reports_channel.forecast(r)),
                 "available": r["status"] == "approved" and c.now < r["ends"],
             }
         case ["personal"]:
@@ -186,7 +185,11 @@ def arrival(c, b):
     if not when or when % 60 or when <= c.now or when <= row["starts"] or when >= row["ends"]:
         bad("Ожидаемое время должно быть позже начала и раньше конца брони.")
     return commit(
-        c, row, "Прогноз прибытия", changes={"data": {"arrival": when}}, detail={"arrival": when}
+        c,
+        row,
+        "Прогноз прибытия",
+        changes={"data": {"arrival": when, "arrivalFor": [row["kind"], row["starts"], row["ends"]]}},
+        detail={"arrival": when},
     )
 
 

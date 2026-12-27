@@ -446,3 +446,41 @@ def test_message_double_submit_and_hidden_after_revocation(local):
     a.query("UPDATE grants SET staff='none' WHERE user_id=?", a.ids["admin"])
     a.call("admin", path, status=404)
     assert not a.call("admin")["items"]
+
+
+def test_dashboard_only_visits_open_bookings_even_with_one_thousand_archived(local):
+    a = local
+    n = a.booking()
+    a.action("member", f"chat/{n}", "send", text="Актуальный вопрос")
+
+    def archive(c):
+        c.sql(
+            """WITH RECURSIVE seq(v) AS (SELECT 1 UNION ALL SELECT v+1 FROM seq WHERE v<1000)
+          INSERT INTO bookings(user_id,kind,starts,ends,title,org,status,created,updated,closed_at)
+           SELECT ?,'equipment',?,?, 'Архив', 'ССК','closed',?,?,? FROM seq""",
+            a.ids["member"],
+            c.now - 7200,
+            c.now - 3600,
+            c.now - 9000,
+            c.now,
+            c.now,
+        )
+        c.sql(
+            """INSERT INTO talk_threads(owner,booking_id,topic,title,anonymous,origin,created,waiting)
+            SELECT user_id,id,'equipment','Архив',0,'app',?,? FROM bookings WHERE closed_at IS NOT NULL""",
+            c.now,
+            c.now,
+        )
+        c.signed_in(a.ids["admin"])
+        calls = []
+        c.db.set_trace_callback(calls.append)
+        try:
+            result = talk.counters(c)
+        finally:
+            c.db.set_trace_callback(None)
+        return result, len(calls)
+
+    result, num = a.store.run(archive)
+    assert result["bookings"] == {str(n): 1}
+    assert result["waiting"] == result["staffUnread"] == 1
+    assert num < 12

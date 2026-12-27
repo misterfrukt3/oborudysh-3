@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { asError, taskQuery } from './api'
 import { useApp, date, Notice, PageTitle } from './ui'
@@ -158,12 +158,14 @@ export function Chips({
 }) {
   return (
     <div className="chips task-chips" role="group" aria-label={label}>
-      {Object.entries(options).map(([k, v]) => (
-        <button type="button" key={k} aria-pressed={value === k} onClick={() => change(k)}>
-          {v}
-          {counts?.[k] !== undefined && <span>{counts[k]}</span>}
-        </button>
-      ))}
+      {Object.entries(options)
+        .sort(([a], [b]) => Number(/^\d/.test(a)) - Number(/^\d/.test(b)))
+        .map(([k, v]) => (
+          <button type="button" key={k} aria-pressed={value === k} onClick={() => change(k)}>
+            {v}
+            {counts?.[k] !== undefined && <span>{counts[k]}</span>}
+          </button>
+        ))}
     </div>
   )
 }
@@ -197,6 +199,29 @@ export function Warnings({ v, more = [] }: { v: Visit; more?: Appointment[] }) {
           ))}
         </div>
       )}
+    </>
+  )
+}
+
+export function MobileFilters({ title, children }: { title: string; children: ReactNode }) {
+  const { route } = useApp()
+  const id = useId()
+  const [open, toggle] = useFilter(route + '.showFilters', false)
+  return (
+    <>
+      <button
+        type="button"
+        className="task-disclosure"
+        aria-controls={id}
+        aria-expanded={open}
+        onClick={() => toggle(!open)}
+      >
+        {title}
+        <span aria-hidden="true">{open ? '−' : '+'}</span>
+      </button>
+      <div id={id} className="stack tight task-filter-body" data-active={open}>
+        {children}
+      </div>
     </>
   )
 }

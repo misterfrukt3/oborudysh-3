@@ -287,6 +287,8 @@ def preview_schedule(c, s, uid, opt):
 
 
 def common(c, s, period, *, automatic=False, config=None):
+    if not isinstance(period, str):
+        bad("Выбери дату или вид сводки.")
     cfg = config or options(c, "channel")["data"]
     day = midnight(c.now)
     evening = period == "evening"

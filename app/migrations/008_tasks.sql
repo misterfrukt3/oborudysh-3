@@ -54,9 +54,9 @@ CREATE INDEX tasks_former ON task_transferred(previous,changed);
 CREATE TRIGGER tasks_ownership AFTER UPDATE OF opener,receiver,curator ON bookings
 WHEN OLD.closed_at IS NULL BEGIN
  INSERT INTO task_transferred(booking_id,slot,previous,successor,scheduled,changed)
- SELECT NEW.id,'opener',coalesce(OLD.opener,OLD.curator),coalesce(NEW.opener,NEW.curator),OLD.starts,NEW.updated
- WHERE OLD.issue_at IS NULL AND coalesce(OLD.opener,OLD.curator) != coalesce(NEW.opener,NEW.curator);
+ SELECT NEW.id,'opener',coalesce(OLD.opener,CASE WHEN OLD.kind='equipment' THEN OLD.curator END),coalesce(NEW.opener,CASE WHEN NEW.kind='equipment' THEN NEW.curator END),OLD.starts,NEW.updated
+ WHERE OLD.issue_at IS NULL AND coalesce(OLD.opener,CASE WHEN OLD.kind='equipment' THEN OLD.curator END) != coalesce(NEW.opener,CASE WHEN NEW.kind='equipment' THEN NEW.curator END);
  INSERT INTO task_transferred(booking_id,slot,previous,successor,scheduled,changed)
- SELECT NEW.id,'receiver',coalesce(OLD.receiver,OLD.curator),coalesce(NEW.receiver,NEW.curator),OLD.ends,NEW.updated
- WHERE coalesce(OLD.receiver,OLD.curator) != coalesce(NEW.receiver,NEW.curator);
+ SELECT NEW.id,'receiver',coalesce(OLD.receiver,CASE WHEN OLD.kind='equipment' THEN OLD.curator END),coalesce(NEW.receiver,CASE WHEN NEW.kind='equipment' THEN NEW.curator END),OLD.ends,NEW.updated
+ WHERE coalesce(OLD.receiver,CASE WHEN OLD.kind='equipment' THEN OLD.curator END) != coalesce(NEW.receiver,CASE WHEN NEW.kind='equipment' THEN NEW.curator END);
 END;

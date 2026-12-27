@@ -44,6 +44,17 @@ def models(c, items):
     return labels
 
 
+def forecast(row):
+    data = json.loads(row["data"])
+    if row["status"] == "approved" and data.get("arrivalFor") == [
+        row["kind"],
+        row["starts"],
+        row["ends"],
+    ]:
+        return data.get("arrival")
+    return None
+
+
 def card(c, row):
     n = row["id"]
     data = json.loads(row["data"])
@@ -76,7 +87,7 @@ def card(c, row):
         lines.extend(data.get("needs", []))
         if data.get("assistance"):
             lines.append("Помощь · " + data["assistance"])
-    if data.get("arrival") and row["status"] == "approved":
+    if forecast(row):
         lines.append("Ожидается к " + fmt(data["arrival"]))
     if data.get("eta") and row["status"] == "issued":
         lines.append("Обещанный возврат · " + fmt(data["eta"]))

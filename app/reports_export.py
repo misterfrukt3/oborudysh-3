@@ -77,6 +77,14 @@ def analytics(data):
             ["Месяц", "Закрыты", "Отказы", "Отмены", "Истёк срок", "Другие исходы", "В работе"],
             *[m["values"] for m in data["months"]],
         ]
+    if data.get("catalog"):
+        sheets["Каталог"] = [
+            ["Категория", "Модели", "Экземпляры", "В рентале", "Дата среза"],
+            *[
+                [r["label"], r["models"], r["units"], r["rental"], data["updated"]]
+                for r in data["catalog"]
+            ],
+        ]
     return workbook(sheets)
 
 
