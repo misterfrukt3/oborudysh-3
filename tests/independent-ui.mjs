@@ -315,8 +315,22 @@ async function anna(phone, desktop) {
   await focused(p, '#field-unit button')
   await act(p, 'Отправить повторно')
   await p.locator('#err-unit').waitFor()
+  // Move to a second control in the same frame as the validation failure.
+  // An older scheduled focus must not redirect the next Enter back to Видео.
+  await p.evaluate(() => {
+    const form = document.querySelector('#member-form')
+    form.requestSubmit()
+    const other = [...form.querySelectorAll('#field-unit button')].find(
+      (x) => x.textContent.trim() === 'Фото',
+    )
+    other.focus()
+  })
+  await idle(p)
+  assert.equal(await p.evaluate(() => document.activeElement?.textContent?.trim()), 'Фото')
   await act(p, 'Видео')
   await act(p, 'Фото')
+  await pressed(p, 'Фото', true)
+  await pressed(p, 'Видео', false)
   await act(p, 'Отправить повторно')
   await screen(p, 'waiting')
   assert.equal(await p.locator('.number').innerText(), number)

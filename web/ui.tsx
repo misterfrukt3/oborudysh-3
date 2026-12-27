@@ -691,10 +691,43 @@ export function Loading({ error, retry }: { error?: string; retry?: () => void }
     </div>
   )
 }
+let pendingFocus: AbortController | undefined
+
 export function focusField(name: string) {
+  // Validation can render the error just before a user tabs to a different
+  // control. Never move their cursor back on the next animation frame.
+  pendingFocus?.abort()
+  const pending = new AbortController()
+  pendingFocus = pending
+  const options = { capture: true, signal: pending.signal }
+  const cancel = () => pending.abort()
+  document.addEventListener('pointerdown', cancel, options)
+  document.addEventListener('input', cancel, options)
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (!event.repeat) cancel()
+    },
+    options,
+  )
+  document.addEventListener(
+    'focusin',
+    (event) => {
+      if (
+        event.target instanceof Element &&
+        event.target.matches('button,input,textarea,select,a,summary,[contenteditable=true]')
+      )
+        cancel()
+    },
+    options,
+  )
+  const before = document.getElementById('field-' + name)
   requestAnimationFrame(() => {
+    if (pending.signal.aborted) return
+    pending.abort()
+    pendingFocus = undefined
     const target = document.getElementById('field-' + name)
-    if (!target) return
+    if (!target || (before && target !== before)) return
     const input = target.matches('input,textarea,select,button')
       ? target
       : target.querySelector<HTMLElement>('input,textarea,select,button') || target
