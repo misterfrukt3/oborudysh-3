@@ -1,0 +1,587 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Check, CloudCheck, CloudOff, RotateCcw } from 'lucide-react'
+import { asError, command } from './api'
+import type { Application, Diff, Draft, Errors, PersonData, PublicConfig } from './types'
+import { DiffRows, focusField, labels, Loading, Notice, useApp, useLoad, Submit, Button } from './ui'
+
+const MB = 'Media BMSTU',
+  OTHER = 'Другая'
+const empty = (): PersonData => ({
+  last: '',
+  first: '',
+  middle: '',
+  org: [],
+  unit: [],
+  note: '',
+  other: '',
+})
+const trim = (x?: string) => (x || '').normalize('NFC').trim().replace(/\s+/gu, ' ')
+const validName = (v: string) => /\p{L}/u.test(v) && /^[\p{L}\p{M} '’ʼ‐‑-]+$/u.test(v) && v.length <= 80
+const same = (a: unknown, b: unknown) => {
+  if (Array.isArray(a) && Array.isArray(b))
+    return [...new Set(a)].sort().join('\n') === [...new Set(b)].sort().join('\n')
+  return trim(String(a || '')).toLowerCase() === trim(String(b || '')).toLowerCase()
+}
+export function normalized(d: PersonData, change: boolean) {
+  const data: PersonData = { last: trim(d.last), first: trim(d.first), org: d.org }
+  if (trim(d.middle)) data.middle = trim(d.middle)
+  if (d.org.includes(MB)) data.unit = d.unit || []
+  if (d.org.includes(OTHER)) data.other = trim(d.other)
+  if (d.note?.trim()) data.note = d.note.trim()
+  if (!change) data.level = d.level
+  return data
+}
+export function compare(before: PersonData | null, after: PersonData): Diff {
+  const diff: Diff = {}
+  if (!before) return diff
+  for (const key of ['last', 'first', 'middle', 'org', 'unit', 'other'] as const) {
+    if (!same(before[key], after[key])) diff[key] = [before[key] ?? null, after[key] ?? null]
+  }
+  return diff
+}
+
+function validate(
+  data: PersonData,
+  c: PublicConfig,
+  change: boolean,
+  a?: Application,
+  explanation?: string,
+) {
+  const errors: Errors = {}
+  for (const [k, v] of [
+    ['last', 'фамилии'],
+    ['first', 'имени'],
+    ['middle', 'отчества'],
+  ] as const) {
+    const n = data[k]
+    if (!n && k !== 'middle') errors[k] = k === 'last' ? 'Укажи фамилию' : 'Укажи имя'
+    else if (n && !validName(n)) errors[k] = 'Проверь написание ' + v
+  }
+  if (!data.org.length) errors.org = 'Выбери хотя бы одну организацию'
+  else if (data.org.some((s) => !c.organizations.includes(s) || c.disabledOrgs.includes(s)))
+    errors.org = 'Проверь выбор организаций. Регистрация для одной из них закрыта.'
+  if (data.org.includes(OTHER) && !data.other) errors.other = 'Укажи название организации'
+  if (data.org.includes(MB) && !data.unit?.length) errors.unit = 'Выбери хотя бы один отдел Media BMSTU'
+  if (data.unit?.some((s) => !c.departments.includes(s))) errors.unit = 'Проверь выбранные отделы'
+  if (!change && !c.levels.includes(data.level || '')) errors.level = 'Выбери уровень'
+  if (c.requireNote && !data.note) errors.note = 'Оставь комментарий для старшего'
+  if (a?.review && !explanation?.trim())
+    for (const k of a.review.fields as (keyof PersonData)[]) {
+      if (!errors[k] && same(a.data[k], data[k]))
+        errors[k] = 'Ты пока не исправил данные, которые отметил старший'
+    }
+  return errors
+}
+
+export function attrs(name: string, errors: Errors, desc = false) {
+  return {
+    id: 'field-' + name,
+    'aria-invalid': !!errors[name],
+    'aria-describedby':
+      [desc ? 'hint-' + name : '', errors[name] ? 'err-' + name : ''].filter(Boolean).join(' ') ||
+      undefined,
+  }
+}
+export function Field({
+  name,
+  title,
+  errors,
+  children,
+  hint,
+  group = false,
+  remark,
+}: {
+  name: string
+  title: string
+  errors: Errors
+  children: ReactNode
+  hint?: string
+  group?: boolean
+  remark?: string
+}) {
+  const common = (
+    <>
+      {(hint || remark) && (
+        <div id={'hint-' + name} className="hint">
+          {hint}
+          {remark && (
+            <div className="remark">
+              <b>Необходимо исправить</b>
+              {remark}
+            </div>
+          )}
+        </div>
+      )}
+      {children}
+      {errors[name] && (
+        <div className="error" role="alert" id={'err-' + name}>
+          {errors[name]}
+        </div>
+      )}
+    </>
+  )
+  return group ? (
+    <fieldset className="field" {...attrs(name, errors, !!(hint || remark))}>
+      <legend>{title}</legend>
+      {common}
+    </fieldset>
+  ) : (
+    <div className="field">
+      <label htmlFor={'field-' + name}>{title}</label>
+      {common}
+    </div>
+  )
+}
+
+export function Choices({
+  items,
+  value,
+  onChange,
+  disabled = [],
+  short = false,
+}: {
+  items: string[]
+  value: string[]
+  onChange: (v: string[]) => void
+  disabled?: string[]
+  short?: boolean
+}) {
+  return (
+    <div className="chips">
+      {items.map((s) => (
+        <button
+          type="button"
+          aria-pressed={value.includes(s)}
+          disabled={disabled.includes(s) && !value.includes(s)}
+          key={s}
+          onClick={() => onChange(value.includes(s) ? value.filter((k) => k !== s) : [...value, s])}
+        >
+          {value.includes(s) && <Check size={16} />}
+          {short ? ({ Видеоотдел: 'Видео', Фотоотдел: 'Фото' } as Record<string, string>)[s] || s : s}
+        </button>
+      ))}
+    </div>
+  )
+}
+export function Radio({
+  items,
+  value,
+  onChange,
+  name,
+}: {
+  items: string[]
+  value?: string
+  onChange: (v: string) => void
+  name: string
+}) {
+  return (
+    <div className="radios">
+      {items.map((v) => (
+        <label key={v}>
+          <input type="radio" name={name} value={v} checked={value === v} onChange={() => onChange(v)} />
+          {v}
+        </label>
+      ))}
+    </div>
+  )
+}
+
+const draftKey = (data: PersonData | null) => JSON.stringify(data, Object.keys(data || {}).sort())
+type EditProps = { scenario: string; change: boolean; application?: Application; initial: PersonData }
+function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
+  const { b } = useApp()
+  const id = 'draft-' + b.me.id + '-' + scenario + '-' + server.baseVersion
+  const path = '/registration/drafts/' + scenario
+  const [state, setState] = useState<'ready' | 'saved' | 'saving' | 'offline' | 'conflict'>('ready')
+  const version = useRef(server.version),
+    pending = useRef<Promise<void> | null>(null)
+  const active = useRef(true),
+    cleared = useRef(false),
+    dirty = useRef(false)
+  const fallback = useRef<{ version: number; data: PersonData } | null>(null)
+  const [data, setData] = useState<PersonData>(() => {
+    try {
+      fallback.current = JSON.parse(sessionStorage.getItem(id) || 'null')
+    } catch {
+      /* no storage */
+    }
+    const value = { ...empty(), ...(fallback.current?.data || server.data || initial) }
+    if (change) delete value.level
+
+    return value
+  })
+  const current = useRef(data)
+  const conflict = useRef(false)
+  const local = () => {
+    try {
+      sessionStorage.setItem(id, JSON.stringify({ data: current.current, version: version.current }))
+    } catch {
+      /* server copy still available */
+    }
+  }
+  const clear = () => {
+    dirty.current = false
+    cleared.current = true
+    try {
+      sessionStorage.removeItem(id)
+    } catch {
+      /* optional */
+    }
+  }
+  const save = async (keepalive = false) => {
+    if (cleared.current || !dirty.current || conflict.current) return
+    if (pending.current) {
+      await pending.current
+      return
+    }
+    pending.current = (async () => {
+      while (dirty.current && !cleared.current) {
+        const payload = current.current
+        if (active.current) setState('saving')
+        try {
+          const r = await command(
+            path,
+            { version: version.current, baseVersion: server.baseVersion, data: payload },
+            'PUT',
+            keepalive,
+          )
+          version.current = r.version!
+          if (cleared.current) return
+          if (payload === current.current) {
+            dirty.current = false
+            try {
+              sessionStorage.removeItem(id)
+            } catch {
+              /* optional */
+            }
+            if (active.current) setState('saved')
+          } else local()
+        } catch (e) {
+          if (cleared.current) return
+          conflict.current = asError(e).status === 409
+          if (active.current) setState(conflict.current ? 'conflict' : 'offline')
+          return
+        }
+      }
+    })()
+    await pending.current
+    pending.current = null
+  }
+  const set = (v: PersonData) => {
+    setData(v)
+    current.current = v
+    dirty.current = true
+    local()
+    if (!conflict.current) setState('saving')
+  }
+  useEffect(() => {
+    active.current = true
+    if (fallback.current) {
+      if (
+        fallback.current.version !== server.version &&
+        draftKey(fallback.current.data) !== draftKey(server.data)
+      ) {
+        conflict.current = true
+        setState('conflict')
+      } else dirty.current = true
+    }
+    const hide = () => {
+      void save(true)
+    }
+    const resume = () => {
+      void save()
+    }
+    window.addEventListener('pagehide', hide)
+    window.addEventListener('online', resume)
+    return () => {
+      active.current = false
+      window.removeEventListener('pagehide', hide)
+      window.removeEventListener('online', resume)
+      hide()
+    }
+  }, [])
+  useEffect(() => {
+    const t = setTimeout(() => void save(), 240)
+    return () => clearTimeout(t)
+  }, [data])
+  const reset = () => {
+    clear()
+    window.location.reload()
+  }
+  return { data, set, save, state, clear, reset, conflict }
+}
+
+export function Editor({
+  scenario,
+  change = false,
+  application,
+}: {
+  scenario: string
+  change?: boolean
+  application?: Application
+}) {
+  const { b } = useApp()
+  const draft = useLoad<Draft>(
+    '/registration/drafts/' + scenario,
+    scenario + ':' + (application?.version || (change ? b.me.profileVersion : 0)),
+  )
+  const initial =
+    application?.data || (change ? b.me.profile : scenario === 'wrong' ? b.match?.data : null) || empty()
+  if (!draft.data) return <Loading error={draft.error} retry={draft.retry} />
+  return (
+    <EditorForm
+      key={scenario + '-' + draft.data.baseVersion}
+      server={draft.data}
+      scenario={scenario}
+      change={change}
+      application={application}
+      initial={initial}
+    />
+  )
+}
+
+function EditorForm(props: EditProps & { server: Draft }) {
+  const { scenario, change, application: a, server } = props
+  const { b, busy, send } = useApp()
+  const { data: d, set, save, state, clear, reset, conflict } = useDraft(props, server)
+  const [errs, errors] = useState<Errors>({})
+  const [rebased, setRebased] = useState(false)
+  const [lock, setLock] = useState(false)
+  const c = b.config
+  const normalizedData = normalized(d, change)
+  const validation = (v: PersonData) => validate(normalized(v, change), c, change, a, v.explanation)
+  const patch = (k: keyof PersonData, value: string | string[]) => {
+    const v = { ...d, [k]: value }
+    set(v)
+    const fresh = validation(v)
+    errors((last) =>
+      Object.fromEntries(
+        Object.entries(last).filter(
+          ([field]) => !!fresh[field] && !(k === 'org' && ['unit', 'other'].includes(field)),
+        ),
+      ),
+    )
+  }
+  const changeList = compare(b.me.profile, normalizedData)
+  const remark = (k: string) => (a?.review?.fields.includes(k) ? a.review.reason : undefined)
+  const target = a?.review?.fields[0]
+  useLayoutEffect(() => {
+    if (target) focusField(target)
+  }, [target])
+  const bad = (e: Errors) => {
+    errors(e)
+    focusField(Object.keys(e)[0])
+  }
+  const textField = (
+    k: 'last' | 'first' | 'middle' | 'other' | 'note' | 'explanation',
+    title = labels[k],
+    hint?: string,
+  ) => {
+    const common = {
+      ...attrs(k, errs, !!(hint || remark(k))),
+      value: d[k] || '',
+      autoComplete: 'off',
+      name: k,
+    }
+    return (
+      <Field key={k} name={k} errors={errs} title={title} hint={hint} remark={remark(k)}>
+        {k === 'note' || k === 'explanation' ? (
+          <>
+            <textarea {...common} rows={3} maxLength={2000} onChange={(e) => patch(k, e.target.value)} />
+            <small className="counter">{(d[k] || '').length} / 2000</small>
+          </>
+        ) : (
+          <input
+            {...common}
+            maxLength={k === 'other' ? 100 : 80}
+            type="text"
+            onChange={(e) => patch(k, e.target.value)}
+          />
+        )}
+      </Field>
+    )
+  }
+  const submit = async () => {
+    if (lock || busy || state === 'conflict') return
+    const issues = validation(d)
+    if (change && !Object.keys(changeList).length && !Object.keys(issues).length)
+      issues.form = 'Укажи, какие данные должны измениться.'
+    if (a?.stale && !rebased) issues.rebase = 'Сравни новые данные с предложением и подтверди отправку'
+    if (Object.keys(issues).length) {
+      bad(issues)
+      return
+    }
+    setLock(true)
+    try {
+      await save()
+      if (conflict.current) return
+      const body = a
+        ? {
+            action: 'resubmit',
+            data: normalizedData,
+            explanation: d.explanation?.trim() || '',
+            version: a.version,
+            ...(a.stale ? { profileVersion: b.me.profileVersion } : {}),
+          }
+        : change
+          ? { data: normalizedData, version: b.me.profileVersion }
+          : { action: 'submit', scenario, version: b.me.version, data: normalizedData }
+      const outcome = await send(
+        a ? '/applications/' + a.number + '/actions' : change ? '/me/changes' : '/registration/actions',
+        body,
+        {
+          then: change ? 'status' : 'entry',
+          onError: (e) => bad(Object.keys(e.fields).length ? e.fields : { form: e.message }),
+        },
+      )
+      if (outcome) clear()
+    } finally {
+      setLock(false)
+    }
+  }
+  return (
+    <form
+      id="member-form"
+      inert={lock || busy}
+      data-pending={lock || undefined}
+      className="stack member-form"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault()
+        void submit()
+      }}
+    >
+      <div className="readonly">
+        <span>Имя в Telegram</span>
+        <strong>{b.me.username ? '@' + b.me.username : 'Не указано'}</strong>
+      </div>
+      {a?.review?.reason && (
+        <Notice>
+          <strong>{a.status === 'rejected' ? 'Причина отказа' : 'Замечание старшего'}</strong>
+          <p>{a.review.reason}</p>
+        </Notice>
+      )}
+      {change && (
+        <Notice>
+          До решения старшего действуют прежние данные и права. Ник и уровень здесь изменить нельзя.
+        </Notice>
+      )}
+      {errs.form && (
+        <div role="alert" className="error" id="field-form" tabIndex={-1}>
+          {errs.form}
+        </div>
+      )}
+      {textField('last')}
+      {textField('first')}
+      {textField('middle', 'Отчество, если есть')}
+      <Field
+        name="org"
+        title="Организации"
+        errors={errs}
+        group
+        hint="Можно выбрать несколько организаций."
+        remark={remark('org')}
+      >
+        <Choices
+          items={[...new Set([...c.organizations, ...d.org])]}
+          value={d.org}
+          disabled={c.disabledOrgs}
+          onChange={(v) => patch('org', v)}
+        />
+      </Field>
+      {d.org.includes(OTHER) && textField('other')}
+      {d.org.includes(MB) && (
+        <Field
+          name="unit"
+          title={labels.unit}
+          errors={errs}
+          group
+          hint="Можно выбрать несколько отделов."
+          remark={remark('unit')}
+        >
+          <Choices
+            items={[...new Set([...c.departments, ...(d.unit || [])])]}
+            disabled={(d.unit || []).filter((s) => !c.departments.includes(s))}
+            value={d.unit || []}
+            onChange={(v) => patch('unit', v)}
+            short
+          />
+        </Field>
+      )}
+      {!change && (
+        <Field
+          name="level"
+          title="Какой у тебя уровень?"
+          errors={errs}
+          group
+          hint="Уровень доступа подтвердит старший администратор."
+          remark={remark('level')}
+        >
+          <Radio items={c.levels} value={d.level} onChange={(v) => patch('level', v)} name="level" />
+        </Field>
+      )}
+      {textField(
+        'note',
+        labels.note + (c.requireNote ? '' : ' · необязательно'),
+        'Объясни, что не совпало с найденными данными, или расскажи о своей ситуации.',
+      )}
+      {a?.review &&
+        textField(
+          'explanation',
+          labels.explanation,
+          'Если отмеченные сведения верны, объясни почему. Одного пояснения достаточно для всех полей.',
+        )}
+      {change && (
+        <section className="subcard">
+          <h3>Сравнение с профилем</h3>
+          <DiffRows diff={changeList} after="Предлагается" />
+        </section>
+      )}
+      {a?.stale && (
+        <Field group name="rebase" title="Профиль обновился" errors={errs}>
+          <label className="check">
+            <input type="checkbox" checked={rebased} onChange={(e) => setRebased(e.target.checked)} />Я
+            сверил изменения с новым профилем
+          </label>
+        </Field>
+      )}
+      {state === 'conflict' ? (
+        <Notice tone="error">
+          Другую версию черновика уже сохранили. Твой текст остался в этой вкладке. Скопируй нужное перед
+          загрузкой новой версии.
+          <Button kind="secondary" onClick={reset}>
+            <RotateCcw />
+            Загрузить сохранённый
+          </Button>
+        </Notice>
+      ) : (
+        <div className="statusline" role="status">
+          {state === 'offline' ? (
+            <>
+              <CloudOff size={17} />
+              Сохранили ввод на устройстве.{' '}
+              <button type="button" className="textlink" onClick={() => void save()}>
+                Повторить
+              </button>
+            </>
+          ) : (
+            <>
+              <CloudCheck size={17} />
+              {state === 'saving'
+                ? 'Сохраняем…'
+                : state === 'saved'
+                  ? 'Черновик сохранён'
+                  : 'Ввод сохраняется автоматически'}
+            </>
+          )}
+        </div>
+      )}
+      <div className="sticky-action">
+        <Submit disabled={state === 'conflict' || lock}>
+          {a ? 'Отправить повторно' : change ? 'Отправить изменения' : 'Отправить на проверку'}
+        </Submit>
+      </div>
+    </form>
+  )
+}

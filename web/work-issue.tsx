@@ -1,0 +1,474 @@
+import { useEffect, useState } from 'react'
+import { Check, ChevronRight, MapPin, Plus, Trash2 } from 'lucide-react'
+import { Button, Notice, Tag, date, useApp } from './ui'
+import {
+  Compatibility,
+  Note,
+  Surface,
+  label,
+  useDraft,
+  type Props,
+  type Model,
+  type Card,
+  type Blocker,
+} from './work-common'
+import { usePictures } from './work-media'
+
+type Line = { model: number; unit?: number; left?: string; condition?: string; pic?: number }
+function opening(items: Card['items']) {
+  return Object.entries(items || {}).flatMap(([model, qty]) =>
+    Array.from({ length: qty }, (): Line => ({ model: +model })),
+  )
+}
+function counts(lines: Line[]) {
+  const totals: Record<string, number> = {}
+  for (const line of lines) totals[line.model] = (totals[line.model] || 0) + 1
+  return totals
+}
+function lineDiff(models: Model[], before: Card['items'], after: Record<string, number>) {
+  return Array.from(new Set([...Object.keys(before || {}), ...Object.keys(after)]))
+    .filter((id) => before?.[id] !== after[id])
+    .map(
+      (id) =>
+        (models.find((m) => m.id === +id)?.name || 'Модель ' + id) +
+        ' · ' +
+        (before?.[id] || 0) +
+        ' → ' +
+        (after[id] || 0),
+    )
+}
+function Delayed({ blockers }: { blockers: Blocker[] }) {
+  const { go } = useApp()
+  return blockers.length ? (
+    <details className="wk-more">
+      <summary>
+        Занятые номера и подготовка <ChevronRight size={17} />
+      </summary>
+      <div className="stack tight">
+        {blockers.map((x) => (
+          <div className="subcard" key={x.booking + '-' + x.number}>
+            <strong>
+              №{x.number} · {x.owner}
+            </strong>
+            {x.estimated ? (
+              <>
+                <p>Срок возврата · {date(x.end)}</p>
+                {x.submitted ? (
+                  <p>Сдача заявлена · {date(x.submitted)}. Нужна проверка сотрудника.</p>
+                ) : x.eta ? (
+                  <p>Планирует приехать · {date(x.eta)}</p>
+                ) : (
+                  <p>Сдача пока не подтверждена</p>
+                )}
+                <p>Прогноз готовности · {date(x.ready)}</p>
+              </>
+            ) : (
+              <p>Подготовка до {date(x.ready)}</p>
+            )}
+            <Button kind="plain" onClick={() => go('booking/' + x.booking)}>
+              Открыть заявку №{x.booking}
+            </Button>
+            <Button kind="plain" onClick={() => go('chat/' + x.booking)}>
+              Связаться
+            </Button>
+          </div>
+        ))}
+      </div>
+    </details>
+  ) : null
+}
+
+export function Assembly({ card }: { card: Card }) {
+  if (!card.assembly?.length) return null
+  return (
+    <details className="panel wk-more">
+      <summary>
+        Собрать комплект <MapPin size={17} />
+      </summary>
+      <div className="stack tight">
+        <small>Сборка не закрепляет номера. Сверь фактический состав при выдаче.</small>
+        {card.assembly.map((group) => (
+          <div className="subcard stack tight" key={group.place}>
+            {group.place && <strong>{group.place}</strong>}
+            {group.lines.map((line) => (
+              <div key={line.model}>
+                <p>
+                  {line.name} · {line.quantity} шт.
+                </p>
+                {line.missing > 0 && <small>Нужно подобрать ещё · {line.missing} шт.</small>}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </details>
+  )
+}
+export function Issue({
+  card,
+  save,
+  mode,
+  old,
+  close,
+}: Props & { mode: 'issue' | 'extra' | 'exchange'; old?: number; close: () => void }) {
+  const { busy } = useApp()
+  const original = card.held.find((p) => p.unit === old)
+  const exchange = mode === 'exchange',
+    first = mode === 'issue'
+  const before = first ? card.items : original ? { [original.model]: 1 } : {}
+  const models = card.models || []
+  const slot = mode + '-' + (old || 0)
+  const [lines, setLines] = useDraft<Line[]>(card, slot, opening(before))
+  const [query, setQuery] = useState('')
+  const [warning, setWarn] = useState('')
+  const [note, setNote] = useDraft(card, slot + '-note', '')
+  const [damage, setDamage] = useDraft(card, slot + '-damage', '')
+  const [where, setWhere] = useDraft(card, slot + '-where', '')
+  const [damaged, setDamaged] = useState(!!damage)
+  const pictures = usePictures(
+    exchange && damaged ? { ...card, limit: Math.max(2, card.limit) } : card,
+    mode,
+  )
+  const selected = new Set(lines.map((l) => l.unit).filter(Boolean))
+  const changed = lineDiff(models, before, counts(lines))
+  const modelFor = (l: Line) => models.find((m) => m.id === l.model)
+  const ready = lines.every(
+    (l) =>
+      l.unit &&
+      modelFor(l)?.units.some((u) => u.id === l.unit) &&
+      (!l.condition?.trim() || pictures.ids.includes(l.pic || 0)),
+  )
+  const required = exchange ? (damaged ? 2 : 1) : 0
+  const conditionIds = lines.flatMap((l) => (l.condition?.trim() && l.pic ? [l.pic] : []))
+  const availablePics = pictures.ids.filter((id) => !conditionIds.includes(id))
+  const valid =
+    lines.length > 0 &&
+    ready &&
+    selected.size === lines.length &&
+    availablePics.length >= required &&
+    (exchange || !availablePics.length) &&
+    !pictures.uploading &&
+    !(exchange && damaged && (!damage.trim() || !where.trim()))
+  const alter = (index: number, patch: Partial<Line>) =>
+    setLines((list) => list.map((x, i) => (i === index ? { ...x, ...patch } : x)))
+  const replace = (index: number, mid: number) =>
+    setLines((list) => list.map((x, i) => (i === index ? { model: mid } : x)))
+  useEffect(() => {
+    const gone = lines.filter(
+      (l) => l.unit && !models.find((m) => m.id === l.model)?.units.some((u) => u.id === l.unit),
+    )
+    if (gone.length) {
+      setWarn('Выбранный номер уже недоступен. Остальные отметки сохранены. Выбери другой номер.')
+      setLines(lines.map((l) => (gone.includes(l) ? { model: l.model } : l)))
+    }
+  }, [card])
+  const options = models.filter((m) => m.allowed && m.units.length > 0 && m.available > 0)
+  const submit = async () => {
+    if (!valid) return
+    const units = lines.map((l) => {
+      const u = modelFor(l)!.units.find((x) => x.id === l.unit)!
+      return {
+        id: u.id,
+        number: u.number,
+        model: l.model,
+        left: l.left || '',
+        condition: l.condition || '',
+        photo: l.condition?.trim() ? l.pic : undefined,
+      }
+    })
+    const done = await save(
+      mode,
+      {
+        units,
+        photos: pictures.ids,
+        note,
+        ...(exchange ? { old, damage: damaged ? damage : '', location: damaged ? where : '' } : {}),
+      },
+      exchange ? 'Обмен записан' : first ? 'Комплект выдан' : 'Довыдача записана. Нужно согласование',
+    )
+    if (done) close()
+  }
+  return (
+    <div className="panel stack">
+      <div className="row wrap">
+        <h2>{first ? 'Сверь комплект' : exchange ? 'Заменить вещь' : 'Выдать ещё'}</h2>
+        <Button kind="plain" onClick={close}>
+          Отмена
+        </Button>
+      </div>
+      {exchange && original && (
+        <div className="subcard stack tight">
+          <strong>Принимаем · {label(original)}</strong>
+          <div className="wk-choices">
+            {['Исправна', 'Повреждена'].map((s, i) => (
+              <Button
+                key={s}
+                kind={damaged === !!i ? 'primary' : 'secondary'}
+                aria-pressed={damaged === !!i}
+                onClick={() => setDamaged(!!i)}
+              >
+                {s}
+              </Button>
+            ))}
+          </div>
+          {damaged && (
+            <>
+              <Note
+                label="Что повреждено"
+                placeholder="Опиши повреждение"
+                value={damage}
+                onChange={setDamage}
+              />
+              <label className="field">
+                Где оставили вещь
+                <input maxLength={120} value={where} onChange={(e) => setWhere(e.target.value)} />
+              </label>
+            </>
+          )}
+          <p>
+            {damaged ? 'Нужны общий кадр и крупный план повреждения.' : 'Приложи снимок возвращаемой вещи.'}
+          </p>
+        </div>
+      )}
+      {warning && <Notice tone="error">{warning}</Notice>}
+      {lines.map((l, i) => {
+        const m = modelFor(l),
+          u = m?.units.find((p) => p.id === l.unit)
+        const free = m?.units.filter((n) => !selected.has(n.id) || n.id === l.unit) || []
+        const grouped = m && !m.numbered && !exchange
+        if (grouped && lines.findIndex((x) => x.model === l.model) !== i) return null
+        const peers = lines.filter((x) => x.model === l.model)
+        const replaceGroup = (qty: number, checked: boolean) => {
+          if (!m) return
+          const group = Array.from({ length: qty }, (_, j) => ({
+            model: m.id,
+            unit: checked ? m.units[j]?.id : undefined,
+          }))
+          setLines([...lines.filter((x) => x.model !== m.id), ...group])
+        }
+        return (
+          <article className={'wk-line ' + (u ? 'wk-checked' : '')} key={i + '-' + l.model}>
+            <div className="wk-head">
+              <div className="wk-counter">{u ? <Check size={18} /> : i + 1}</div>
+              <strong>
+                {m?.name || 'Позиция ' + l.model}
+                {grouped ? ' × ' + peers.length : ''}
+              </strong>
+              {!exchange && (
+                <button
+                  type="button"
+                  className="round"
+                  aria-label={'Убрать ' + (m?.name || 'позицию')}
+                  onClick={() =>
+                    grouped ? replaceGroup(0, false) : setLines(lines.filter((_, idx) => idx !== i))
+                  }
+                >
+                  <Trash2 size={18} />
+                </button>
+              )}
+            </div>
+            {grouped ? (
+              <>
+                <div className="toolbar">
+                  <Button
+                    kind="secondary"
+                    disabled={peers.length <= 1}
+                    onClick={() => replaceGroup(peers.length - 1, false)}
+                  >
+                    −
+                  </Button>
+                  <strong>{peers.length} шт.</strong>
+                  <Button
+                    kind="secondary"
+                    disabled={peers.length >= Math.min(m.units.length, m.available)}
+                    onClick={() => replaceGroup(peers.length + 1, false)}
+                  >
+                    +
+                  </Button>
+                  <Button
+                    kind={u ? 'primary' : 'secondary'}
+                    disabled={peers.length > m.units.length}
+                    aria-pressed={!!u}
+                    onClick={() => replaceGroup(peers.length, !u)}
+                  >
+                    {u ? 'Сверено' : 'Сверить количество'}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <div className="wk-numbers">
+                {free.map((n) => (
+                  <button
+                    type="button"
+                    key={n.id}
+                    aria-pressed={u?.id === n.id}
+                    onClick={() =>
+                      alter(i, {
+                        unit: l.unit === n.id ? undefined : n.id,
+                        condition: '',
+                        left: '',
+                        pic: undefined,
+                      })
+                    }
+                  >
+                    {m?.numbered ? '№' + n.number : 'Сверить'}
+                    {u?.id === n.id && <Check size={16} />}
+                  </button>
+                ))}
+                {!free.length && <small>{m?.reason || 'Свободных номеров нет. Проверь замену.'}</small>}
+              </div>
+            )}
+            {u && (
+              <div className="wk-record stack compact">
+                <small>
+                  <MapPin size={15} /> {u.place}
+                </small>
+                {u.contents && <p>{u.contents}</p>}
+                {u.pinned && <Notice>{u.pinned}</Notice>}
+                <Surface src={u.pinnedPhoto} />
+                {!grouped && (
+                  <details className="wk-more">
+                    <summary>
+                      Комплектность и состояние <ChevronRight size={16} />
+                    </summary>
+                    <div className="stack tight">
+                      <Note
+                        label="Что оставили в рубке"
+                        value={l.left || ''}
+                        onChange={(left) => alter(i, { left })}
+                      />
+                      <Note
+                        label="Новое замечание о состоянии"
+                        value={l.condition || ''}
+                        onChange={(condition) => alter(i, { condition })}
+                        placeholder="При изменении приложи снимок ниже"
+                      />
+                      {l.condition?.trim() && (
+                        <label className="field">
+                          Снимок этой вещи
+                          <select value={l.pic || ''} onChange={(e) => alter(i, { pic: +e.target.value })}>
+                            <option value="">Выбери после загрузки</option>
+                            {pictures.ids.map((n, j) => (
+                              <option key={n} value={n}>
+                                Кадр {j + 1}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </div>
+                  </details>
+                )}
+              </div>
+            )}
+            <Delayed blockers={card.blockers?.filter((x) => x.model === l.model) || []} />
+            {!grouped && (
+              <label className="field wk-compact">
+                Заменить модель
+                <select
+                  aria-label={'Заменить модель ' + (i + 1)}
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) replace(i, +e.target.value)
+                  }}
+                >
+                  <option value="">Без замены</option>
+                  {options
+                    .filter((x) => x.id !== l.model)
+                    .map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+          </article>
+        )
+      })}
+      {!exchange && (
+        <details className="wk-more" open={!first || undefined}>
+          <summary>
+            <Plus size={18} /> Добавить вещь
+          </summary>
+          <div className="stack tight">
+            <input
+              type="search"
+              aria-label="Поиск техники"
+              maxLength={100}
+              placeholder="Название или категория"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <div className="wk-picker">
+              {options
+                .filter((m) => (m.name + ' ' + m.category).toLowerCase().includes(query.toLowerCase()))
+                .map((m) => {
+                  const left =
+                    Math.min(m.available, m.units.length) - lines.filter((x) => x.model === m.id).length
+                  return (
+                    <button
+                      type="button"
+                      key={m.id}
+                      disabled={left <= 0}
+                      onClick={() => setLines((x) => [...x, { model: m.id }])}
+                    >
+                      <img alt="" src={m.photo} />
+                      <span>
+                        {m.name}
+                        <small>Можно добавить · {Math.max(left, 0)}</small>
+                      </span>
+                      <Plus size={19} />
+                    </button>
+                  )
+                })}
+            </div>
+          </div>
+        </details>
+      )}
+      {(exchange || pictures.ids.length > 0 || lines.some((x) => x.condition?.trim())) && pictures.field}
+      {changed.length > 0 && (
+        <div className="subcard stack compact">
+          <strong>Изменения</strong>
+          {changed.map((line, i) => (
+            <p key={i}>{line}</p>
+          ))}
+          {first && (
+            <Compatibility
+              own={card.own}
+              models={models.filter((m) => lines.some((l) => l.model === m.id))}
+            />
+          )}
+          {!first && <small>После передачи потребуется согласование.</small>}
+          {first &&
+            card.actions.includes('offer') &&
+            Object.keys(before || {}).some((k) => (before?.[k] || 0) > (counts(lines)[k] || 0)) &&
+            lines.some((l) => (counts(lines)[l.model] || 0) > (before?.[l.model] || 0)) && (
+              <Button
+                kind="secondary"
+                disabled={busy}
+                onClick={() => void save('offer', { items: counts(lines) }, 'Предложение отправлено')}
+              >
+                Предложить замену получателю
+              </Button>
+            )}
+        </div>
+      )}
+      <Note label="Заметка о выдаче" value={note} onChange={setNote} />
+      <div className="wk-sticky">
+        <Tag>
+          {selected.size} из {lines.length}
+        </Tag>
+        <Button disabled={!valid || busy} onClick={() => void submit()}>
+          {first
+            ? changed.length
+              ? 'Изменить состав и выдать'
+              : 'Выдать'
+            : exchange
+              ? 'Подтвердить обмен'
+              : 'Выдать ещё'}
+        </Button>
+      </div>
+    </div>
+  )
+}

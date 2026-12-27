@@ -1,0 +1,281 @@
+import { useState } from 'react'
+import { Camera, Cable, BatteryCharging, Lightbulb, Image, Mic2, Clapperboard, Check } from 'lucide-react'
+import { Loading, Modal, Notice, useApp, useLoad } from './ui'
+
+export type Person = { id: number; name: string; username: string; role: string }
+export type Topic = { key: string; title: string }
+export type Sample = { id: number; slot: number; status: string; available: boolean }
+export type Message = {
+  id: number
+  text: string
+  at: string
+  name: string
+  role: string
+  self: boolean
+  private: boolean
+  source: string
+  unread: boolean
+  photos: Sample[]
+  delivery?: string
+  reply?: { id: number; name: string; text: string }
+}
+export type Booking = {
+  number: number
+  title: string
+  kind: string
+  starts: string
+  ends: string
+  status: string
+  opener: Person | null
+  receiver: Person | null
+  linked: number | null
+}
+export type Card = {
+  number: number
+  route: string
+  title: string
+  event?: string
+  status: string
+  source: string
+  anonymous: boolean
+  confidential?: boolean
+  topic: string
+  booking?: number
+  mine: boolean
+  closed?: string
+  author: Person | null
+  handler: Person | null
+  last: string
+  created: string
+  preview: string
+  unread: number
+  waitingAt?: string
+  priority?: number
+  minutes?: number
+  lastPrivate?: boolean
+  match?: string
+}
+export type Conversation = Card & {
+  version: number
+  messages: Message[]
+  earlier: boolean
+  later: boolean
+  about: Booking | null
+  related?: Booking
+  team?: Person[]
+  topics?: Topic[]
+  templates?: string[]
+  subject?: Person
+  rating?: { solved: number; comment: string } | null
+}
+export type TalkList = { items: Card[]; topics: Topic[]; team: Person[] }
+export type BotView = {
+  items: {
+    title: string
+    at: string
+    route?: string
+    photos?: number[]
+    canReply?: boolean
+    number?: number
+  }[]
+}
+export const topicLabel: Record<string, string> = {
+  sent: 'Отправлено',
+  processing: 'В работе',
+  received: 'Получен ответ',
+  closed: 'Закрыто',
+  waiting: 'Ждёт ответа',
+  working: 'В работе',
+  answered: 'Отвечено',
+  none: 'Ответ не требуется',
+}
+export const bookLabel = (kind: string) => (kind === 'equipment' ? 'Техника' : 'Студия ' + kind)
+export const delivery: Record<string, string> = {
+  sent: 'Доставлено на стенде',
+  sending: 'Доставка в очереди',
+  retry: 'Повторим доставку',
+  expired: 'Срок хранения истёк',
+}
+export const textSize = (s: string) => Array.from(s).length
+export const clipped = (s: string, n: number) => Array.from(s).slice(0, n).join('')
+export function readLocal<T>(key: string, fallback: T): T {
+  try {
+    return JSON.parse(sessionStorage.getItem('ob3.talk.' + key) || 'null') ?? fallback
+  } catch {
+    return fallback
+  }
+}
+export function local(key: string, v: unknown) {
+  try {
+    if (v === null) sessionStorage.removeItem('ob3.talk.' + key)
+    else sessionStorage.setItem('ob3.talk.' + key, JSON.stringify(v))
+  } catch {
+    /* optional in restricted WebViews */
+  }
+}
+// Only the author's unsent input and filter selection live in this tab, never server responses.
+export function usePen<T>(name: string, seed: T) {
+  const { b } = useApp()
+  const id = b.me.id + '.' + name
+  const [v, set] = useState<T>(() => readLocal(id, seed))
+  return [
+    v,
+    (value: T) => {
+      set(value)
+      local(id, value)
+    },
+    () => {
+      set(seed)
+      local(id, null)
+    },
+  ] as const
+}
+export function TextBox({
+  title,
+  value,
+  set,
+  limit,
+  disabled = false,
+  placeholder,
+  error,
+  rows = 4,
+}: {
+  title: string
+  value: string
+  set: (s: string) => void
+  limit: number
+  disabled?: boolean
+  placeholder?: string
+  error?: string
+  rows?: number
+}) {
+  return (
+    <label className="field tk-text">
+      <span className="row wrap">
+        <b>{title}</b>
+        <small aria-live="off">
+          {textSize(value)} / {limit}
+        </small>
+      </span>
+      <textarea
+        rows={rows}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => set(clipped(e.target.value, limit))}
+        aria-label={title}
+        aria-invalid={!!error}
+        placeholder={placeholder}
+        maxLength={limit * 2}
+      />
+      {error && (
+        <span className="error" role="alert">
+          {error}
+        </span>
+      )}
+    </label>
+  )
+}
+const samples = ['Кабель', 'Камера', 'Аккумулятор', 'Свет', 'Микрофон', 'Студия']
+const glyphs = [Cable, Camera, BatteryCharging, Lightbulb, Mic2, Clapperboard]
+export function SampleTile({ sample }: { sample: number }) {
+  const Glyph = glyphs[sample - 1] || Image
+  return (
+    <span
+      className={'tk-photo tk-sample-' + sample}
+      role="img"
+      aria-label={'Тестовый снимок · ' + samples[sample - 1]}
+    >
+      <Glyph aria-hidden />
+      <span>{samples[sample - 1]}</span>
+    </span>
+  )
+}
+export function Picker({
+  value,
+  set,
+  disabled = false,
+}: {
+  value: number[]
+  set: (v: number[]) => void
+  disabled?: boolean
+}) {
+  return (
+    <details className="tk-picker">
+      <summary>
+        <Image size={18} />
+        Тестовые фото · {value.length} из 5
+      </summary>
+      <div className="stack tight">
+        <small>Выбери до пяти учебных снимков. Личные файлы не загружаются.</small>
+        <div className="tk-pics">
+          {samples.map((s, i) => {
+            const id = i + 1,
+              on = value.includes(id)
+            return (
+              <button
+                type="button"
+                className="tk-sample"
+                key={s}
+                aria-label={s}
+                aria-pressed={on}
+                disabled={disabled || (!on && value.length === 5)}
+                onClick={() => set(on ? value.filter((k) => k !== id) : [...value, id])}
+              >
+                <SampleTile sample={id} />
+                {on && <Check size={18} />}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    </details>
+  )
+}
+export function Photo({ item }: { item: Sample }) {
+  const { b } = useApp()
+  const [open, show] = useState(false)
+  const path = '/talk/photo/' + item.id
+  const snap = useLoad<{ sample: number; expires: string | null }>(item.available ? path : null, b.revision)
+  return (
+    <div className="tk-attachment">
+      <button
+        type="button"
+        className="tk-sample"
+        disabled={!snap.data || !item.available}
+        onClick={() => show(true)}
+        aria-label={'Открыть фото ' + item.slot}
+      >
+        {snap.data && item.available ? <SampleTile sample={snap.data.sample} /> : <Image size={22} />}
+      </button>
+      <small>
+        {item.slot} · {snap.error ? 'Недоступно' : delivery[item.status]}
+      </small>
+      {open && item.available && (
+        <Modal title={'Снимок ' + item.slot} close={() => show(false)}>
+          <FullPhoto key={item.id} id={item.id} />
+        </Modal>
+      )}
+    </div>
+  )
+}
+function FullPhoto({ id }: { id: number }) {
+  const { b } = useApp()
+  const snap = useLoad<{ sample: number }>('/talk/photo/' + id, b.revision)
+  if (!snap.data) return <Loading error={snap.error} retry={snap.retry} />
+  return (
+    <div className="tk-expanded">
+      <SampleTile sample={snap.data.sample} />
+      <Notice>Учебная фотография из переписки. Для сдачи техники или студии нужен отдельный снимок.</Notice>
+    </div>
+  )
+}
+
+// Один переход из реестра. Данные не сохраняются в URL или общем хранилище.
+let pendingAudience: { ids: number[]; uid?: number } | undefined
+export function offerAudience(ids: number[], uid?: number) {
+  const valid = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))]
+  pendingAudience = valid.length ? { ids: valid, uid } : undefined
+}
+export function proposedAudience(uid: number) {
+  return pendingAudience && (!pendingAudience.uid || pendingAudience.uid === uid) ? pendingAudience.ids : []
+}

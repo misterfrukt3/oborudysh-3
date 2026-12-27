@@ -1,0 +1,515 @@
+.task-screen,
+.task-screen button,
+.task-screen :where(div, section, span, article, aside, details, label, small, input, select) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.task-screen.wide {
+  max-width: 1160px;
+}
+.task-screen.narrow {
+  max-width: 680px;
+}
+.task-screen input[type='date'] {
+  min-height: 46px;
+  text-align: left;
+}
+.task-screen:where(.wide, .narrow) .textlink {
+  text-align: left;
+}
+.task-screen .button {
+  flex-wrap: wrap;
+}
+.task-screen .task-chips button > span {
+  font-variant-numeric: tabular-nums;
+  margin-left: 3px;
+  opacity: 0.86;
+}
+.task-day,
+.task-desk,
+.task-stock,
+.task-controls,
+.task-pair,
+.task-order-flags,
+.task-search {
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.task-controls,
+.task-pair,
+.task-order-flags,
+.task-search {
+  align-items: end;
+  gap: 12px;
+}
+.task-plan-head {
+  background: var(--paper);
+  border-radius: var(--r);
+  padding: var(--pad);
+  box-shadow: var(--shadow);
+}
+.task-datebar,
+.task-plan-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.task-datebar {
+  padding-block: 8px;
+  border-block: 1px solid var(--edge);
+}
+.task-datebar > b {
+  flex: 1;
+  text-align: center;
+  font-size: 17px;
+}
+.task-datebar > .toolbar {
+  width: 100%;
+}
+.task-datebar input[type='date'] {
+  width: 100%;
+  flex: 1 1 152px;
+}
+.task-plan-filter .field {
+  flex: 1 1 190px;
+}
+.task-empty {
+  background: var(--paper);
+  border-radius: var(--r);
+  padding: var(--pad);
+  color: var(--muted);
+  text-align: center;
+}
+.task-open {
+  display: flex;
+  flex-flow: column;
+  gap: 5px;
+  width: 100%;
+  text-align: left;
+  padding: 0;
+  align-items: flex-start;
+}
+.task-open span {
+  color: var(--text);
+  font-size: 14px;
+}
+.task-open:is(:hover, :focus-visible) b {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.task-now,
+.task-rail {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+.task-rail > time,
+.task-now > b,
+.task-week-zone {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 740;
+}
+.task-rail > time {
+  text-align: center;
+  padding-top: 18px;
+}
+.task-now {
+  align-items: center;
+  color: var(--accent);
+  text-align: center;
+}
+.task-now > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 720;
+}
+.task-now > span::after {
+  content: '';
+  flex: 1;
+  height: 2px;
+  background: var(--accent);
+  opacity: 0.5;
+}
+.task-card {
+  position: relative;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  padding: 15px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.task-card > .tags:empty,
+.task-card > .toolbar:empty {
+  display: none;
+}
+.task-card.is-next {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--soft);
+}
+.task-card.is-done {
+  background: var(--field);
+  color: var(--muted);
+  box-shadow: none;
+}
+.task-timeline .task-card::before {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: 21px;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: var(--border);
+}
+.task-timeline .task-card.is-next::before {
+  background: var(--accent);
+}
+.task-card .textlink {
+  padding-inline: 0;
+}
+.task-week-grid,
+.task-register {
+  display: none;
+}
+.task-week-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border-radius: 15px;
+  text-align: left;
+}
+.task-week-summary.peak {
+  background: var(--soft);
+  color: var(--accent);
+}
+.task-week-summary small {
+  font-size: 12px;
+}
+.task-details {
+  border-block-start: 1px solid var(--edge);
+}
+.task-details summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 46px;
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--accent);
+  list-style: none;
+}
+.task-details summary::after {
+  content: '+';
+  text-align: center;
+  font-weight: 500;
+  font-size: 22px;
+  flex: none;
+  width: 24px;
+}
+.task-details[open] summary::after {
+  content: '−';
+}
+.task-details summary::-webkit-details-marker {
+  display: none;
+}
+.task-details[open] summary {
+  margin-bottom: 12px;
+}
+.task-details > .task-open {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--edge);
+}
+.task-details > .button {
+  margin-top: 12px;
+}
+.task-person {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  text-align: left;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.task-person > span:first-child {
+  flex: 1 1 124px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.task-person + .task-person {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+}
+.task-clash {
+  padding: 14px;
+  background: var(--sand);
+  color: var(--amber);
+  border-radius: 14px;
+}
+.task-clash small {
+  color: inherit;
+}
+.task-check {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  cursor: pointer;
+}
+.task-check input {
+  width: 21px;
+  height: 21px;
+  accent-color: var(--solid);
+  margin: 0;
+}
+.task-visit-text span {
+  font-size: 14px;
+}
+.task-saved {
+  display: flex;
+  align-items: center;
+  border-radius: 22px;
+  padding-left: 8px;
+  background: var(--soft);
+}
+.task-order-flags .check {
+  margin: 0;
+}
+.task-media {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+.task-media img {
+  border-radius: 16px;
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  background: var(--field);
+}
+.task-media h2 {
+  font-size: 18px;
+  margin-block: 3px;
+}
+.task-numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 8px;
+}
+.task-numbers button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 6px;
+  padding: 12px;
+  background: var(--field);
+  border-radius: 15px;
+  border: 1px solid transparent;
+}
+.task-numbers button:hover {
+  border-color: var(--accent);
+}
+.task-numbers .tag {
+  white-space: normal;
+  text-align: left;
+}
+@media (min-width: 420px) {
+  .task-pair,
+  .task-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .task-search.has-submit {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+@media (min-width: 620px) {
+  .task-datebar {
+    justify-content: flex-start;
+  }
+  .task-datebar > .toolbar {
+    width: auto;
+    margin-left: auto;
+  }
+  .task-datebar input[type='date'] {
+    flex: 0 1 165px;
+  }
+  .task-plan-filter .field {
+    max-width: 300px;
+  }
+  .task-order-flags {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .task-day,
+  .task-desk,
+  .task-stock {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .task-day {
+    grid-template-columns: minmax(0, 1fr) minmax(235px, 32%);
+  }
+  .task-day > aside {
+    position: sticky;
+    top: 12px;
+  }
+  .task-rail,
+  .task-now {
+    grid-template-columns: 66px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .task-card {
+    padding: 20px;
+  }
+}
+@media (min-width: 860px) {
+  .task-controls {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .task-orders-mobile {
+    display: none;
+  }
+  .task-register {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(305px, 32%);
+    gap: var(--gap);
+    align-items: start;
+  }
+  .task-register table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    background: var(--paper);
+    overflow: hidden;
+    border-radius: var(--r);
+  }
+  .task-register tr + tr {
+    border-top: 1px solid var(--edge);
+  }
+  .task-register tr.chosen {
+    background: var(--soft);
+  }
+  .task-register th,
+  .task-register td {
+    font-size: 13px;
+    text-align: left;
+    padding: 14px;
+    vertical-align: top;
+    color: var(--text);
+  }
+  .task-register th {
+    color: var(--muted);
+  }
+  .task-register th:first-child {
+    width: 42%;
+  }
+  .task-register td button {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    text-align: left;
+    padding: 0;
+    width: 100%;
+  }
+  .task-register td button b {
+    color: var(--accent);
+  }
+  .task-register td small {
+    display: block;
+    font-size: 12px;
+  }
+  .task-register aside {
+    position: sticky;
+    top: 12px;
+  }
+  .task-stock .panel {
+    padding: 20px;
+  }
+}
+@media (min-width: 1000px) {
+  .task-week-mobile {
+    display: none;
+  }
+  .task-week-grid {
+    display: grid;
+    grid-template-columns: 44px repeat(7, minmax(0, 1fr));
+    gap: 5px;
+    padding: 12px;
+    align-items: start;
+  }
+  .task-week-line {
+    display: contents;
+  }
+  .task-week-line > small,
+  .task-week-zone {
+    padding-top: 12px;
+    font-size: 12px;
+  }
+  .task-week-summary {
+    padding: 7px;
+    font-size: 13px;
+  }
+  .task-week-summary small {
+    font-size: 11.5px;
+  }
+  .task-week-grid > button {
+    padding: 0;
+    align-self: stretch;
+  }
+  .task-week-grid > button:hover {
+    background: var(--field);
+    border-radius: 15px;
+  }
+  .task-week-cell {
+    display: grid;
+    align-content: start;
+    align-self: stretch;
+    min-height: 70px;
+    padding-top: 5px;
+    border-top: 1px solid var(--edge);
+    gap: 5px;
+  }
+  .task-week-event {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    text-align: left;
+    border-radius: 12px;
+    padding: 9px;
+    background: var(--soft);
+    color: var(--accent);
+    font-size: 12px;
+  }
+  .task-week-event small {
+    font-size: 11.5px;
+  }
+  .task-week-event.late {
+    color: var(--red);
+    background: var(--pink);
+  }
+  .task-week-event.done {
+    color: var(--muted);
+    background: var(--field);
+  }
+  .task-week-grid > .task-empty {
+    grid-column: 1/-1;
+  }
+  .task-datebar > b {
+    text-align: left;
+  }
+  .task-stock {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

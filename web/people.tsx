@@ -1,0 +1,722 @@
+import { Responsibilities, TransferPlan, type Selection } from './handoff'
+import { useFilter } from './fields'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronRight, Filter, RefreshCw, Users } from 'lucide-react'
+import type { Audit, Diff, Errors, Person, Restriction, Staff } from './types'
+import { attrs, Choices, Field, Radio } from './forms'
+import {
+  Avatar,
+  Button,
+  date,
+  DiffRows,
+  display,
+  Facts,
+  focusField,
+  fullName,
+  Loading,
+  Modal,
+  Notice,
+  PageTitle,
+  scopes,
+  staffName,
+  Submit,
+  Tag,
+  useApp,
+  useLoad,
+} from './ui'
+
+const actions: Record<string, string> = {
+  rights: 'Изменить административные права',
+  restrict: 'Ограничить доступ',
+  lift: 'Снять ограничение',
+  level: 'Изменить уровень',
+  bind: 'Привязать запись',
+  manual: 'Подтвердить вручную',
+  archive: 'В архив',
+  restore: 'Восстановить',
+}
+const terms: Record<number, string> = { 24: '24 часа', 72: '3 дня', 168: 'Неделя', 720: '30 дней' }
+const grants = (d: Record<string, unknown>) =>
+  [
+    d.head ? 'Глава' : '',
+    d.staff && d.staff !== 'none' ? staffName[d.staff as Staff] : '',
+    d.mediaTech ? 'Админ Media Tech' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ') || 'Без дополнительных прав'
+const types: Record<string, string> = {
+  contacts: 'Контакты',
+  fallback: 'Резервная связь',
+  levels: 'Уровни',
+  departments: 'Отделы',
+  organizations: 'Организации',
+  disabledOrgs: 'Регистрация',
+  terms: 'Сроки',
+  restrictionReasons: 'Ограничения',
+  reminderText: 'Текст напоминания',
+  reminderMinutes: 'Частота напоминаний',
+  sync: 'Сверка',
+  modes: 'Режимы работы',
+  help: 'Помощь',
+  reasons: 'Шаблоны',
+  requireNote: 'Поля анкеты',
+  first: 'Имя',
+  last: 'Фамилия',
+  middle: 'Отчество',
+  unit: 'Отделы',
+  org: 'Организации',
+  level: 'Уровень',
+  note: 'Комментарий',
+}
+export function Log({ items }: { items: Audit[] }) {
+  return (
+    <details className="question">
+      <summary>
+        История изменений
+        <ChevronRight size={18} />
+      </summary>
+      {!items.length && <p>История пока пуста</p>}
+      {items.map(({ at, event, actor, detail: d }, i) => (
+        <div className="log" key={i}>
+          <b>{event}</b>
+          <small>
+            {date(at, true)} · {actor}
+          </small>
+          {d.number != null && <p>Анкета №{display(d.number)}</p>}
+          {!!d.document && (
+            <p>
+              {display(d.document)} · редакция {display(d.version)}
+            </p>
+          )}
+          {!!d.reason && <p>{display(d.reason)}</p>}
+          {!!d.scope && (
+            <p>
+              {scopes[String(d.scope)]} · {d.until ? date(String(d.until), true) : 'Без срока'}
+            </p>
+          )}
+          {!!d.before && (
+            <p>
+              {typeof d.before === 'object'
+                ? grants(d.before as Record<string, unknown>)
+                : display(d.before)}{' '}
+              →{' '}
+              {typeof d.after === 'object' ? grants(d.after as Record<string, unknown>) : display(d.after)}
+            </p>
+          )}
+          {Array.isArray(d.fields) && d.fields.length > 0 && (
+            <p>{d.fields.map((k) => types[k] || k).join(', ')}</p>
+          )}
+          {!!d.diff && <DiffRows diff={d.diff as Diff} />}
+        </div>
+      ))}
+    </details>
+  )
+}
+
+type Mode = { name: string; restriction?: Restriction; token?: string }
+function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close: () => void }) {
+  const { b, send, busy } = useApp()
+  const action = mode.name
+  const [staff, setStaff] = useState(u.staff),
+    [tech, setTech] = useState(u.mediaTech),
+    [head, setHead] = useState(u.head)
+  const [level, setLevel] = useState('')
+  const [reason, setReason] = useState(''),
+    [errs, setErrors] = useState<Errors>({})
+  const [sel, setSel] = useState<string[]>(mode.restriction ? [mode.restriction.scope] : [])
+  const [term, setTerm] = useState(''),
+    [when, setWhen] = useState('')
+  const [version] = useState(u.version)
+  const [stamp] = useState(u.impact.version)
+  const [selection, setSelection] = useState<Selection>({ urgent: false, targets: {}, cancel: [] })
+  const personal = ['restrict', 'archive'].includes(action)
+  const release =
+    u.staff !== 'none' &&
+    (action === 'archive' ||
+      (action === 'rights' && staff === 'none') ||
+      (action === 'restrict' && sel.includes('account')))
+  const partial = u.staff === 'senior' && action === 'rights' && staff === 'admin'
+  const changed =
+    version !== u.version ||
+    ((release || partial || personal) &&
+      stamp !== u.impact.version &&
+      !(selection.urgent && !selection.cancel.length))
+  const title = mode.restriction && action === 'restrict' ? 'Изменить ограничение' : actions[action]
+  const showError = (e: Errors) => {
+    setErrors(e)
+    focusField(Object.keys(e)[0])
+  }
+  const expiry =
+    term === 'when'
+      ? when
+        ? Date.parse(when + ':00+03:00')
+        : NaN
+      : term === 'none'
+        ? null
+        : Date.now() + Number(term) * 3600000
+  const submit = () => {
+    const errors: Errors = {}
+    if (!reason.trim()) errors.reason = 'Укажи основание действия'
+    if (action === 'restrict') {
+      if (!sel.length) errors.scopes = 'Выбери область ограничения'
+      if (!term || (expiry !== null && (!Number.isFinite(expiry) || expiry <= Date.now())))
+        errors.until = 'Укажи будущую дату и время по Москве'
+    }
+    if (action === 'level' && !level) errors.level = 'Выбери уровень'
+    if (Object.keys(errors).length) {
+      showError(errors)
+      return
+    }
+    const data = {
+      action,
+      version,
+      reason,
+      ...(personal ? { cancel: selection.cancel } : {}),
+      ...(personal || release || partial
+        ? {
+            plan: {
+              version: stamp,
+              urgent: selection.urgent && (release || partial),
+              targets: release
+                ? selection.targets
+                : partial
+                  ? Object.fromEntries(
+                      Object.entries(selection.targets).filter(([k]) =>
+                        u.impact.jobs.some((j) => j.key === k && j.private),
+                      ),
+                    )
+                  : {},
+            },
+          }
+        : {}),
+      ...(action === 'rights' ? { staff, mediaTech: staff !== 'none' && tech, head } : {}),
+      ...(action === 'restrict'
+        ? {
+            scopes: sel,
+            until: expiry === null ? null : new Date(expiry).toISOString(),
+            replace: mode.restriction?.id,
+          }
+        : {}),
+      ...(action === 'lift' ? { restriction: mode.restriction?.id } : {}),
+      ...(action === 'level' ? { level } : {}),
+      ...(action === 'bind' ? { token: mode.token } : {}),
+    }
+    void send('/people/' + u.id + '/actions', data, {
+      message: 'Изменения сохранены',
+      onError: (e) => showError(Object.keys(e.fields).length ? e.fields : { general: e.message }),
+    }).then((r) => {
+      if (r) close()
+    })
+  }
+  return (
+    <Modal
+      title={title}
+      close={() => {
+        if (!busy) close()
+      }}
+    >
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        {u.profile ? (
+          <Facts data={u.profile} username={u.username} label={u.label} photo={u.photo} />
+        ) : (
+          <b>@{u.username}</b>
+        )}
+        {changed && (
+          <Notice tone="error">Карточка изменилась. Закрой окно и проверь актуальные данные.</Notice>
+        )}
+        {action === 'rights' && (
+          <>
+            <label className="field">
+              Полномочия
+              <select
+                value={staff}
+                onChange={(e) => {
+                  setStaff(e.target.value as Staff)
+                  if (e.target.value === 'none') setTech(false)
+                }}
+              >
+                {Object.entries(staffName).map(([v, n]) => (
+                  <option key={v} value={v}>
+                    {v === 'none' ? 'Без административных прав' : n}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={head} onChange={(e) => setHead(e.target.checked)} />
+              Глава
+            </label>
+            {staff !== 'none' && (
+              <label className="check">
+                <input type="checkbox" checked={tech} onChange={(e) => setTech(e.target.checked)} />
+                Администратор Media Tech
+              </label>
+            )}
+            <div className="subcard">
+              <b>После изменения</b>
+              <p>{grants({ staff, head, mediaTech: tech })}</p>
+              <p>
+                {head || tech ? 'Есть право на специальную технику.' : 'Нет права на специальную технику.'}{' '}
+                Ограничения сохраняются.
+              </p>
+            </div>
+          </>
+        )}
+        {action === 'level' && (
+          <Field name="level" title="Уровень" group errors={errs}>
+            <Radio items={b.config.levels} value={level} name="level" onChange={setLevel} />
+          </Field>
+        )}
+        {action === 'restrict' && (
+          <>
+            <Field name="scopes" errors={errs} group title="Область ограничения">
+              <Choices
+                items={Object.values(scopes)}
+                value={sel.map((k) => scopes[k])}
+                onChange={(items) => {
+                  const keys = items.map((x) => Object.keys(scopes).find((k) => scopes[k] === x)!)
+                  const last = keys.at(-1)
+                  setSel(
+                    last === 'account' || last === 'all'
+                      ? [last]
+                      : keys.filter((k) => !['account', 'all'].includes(k)),
+                  )
+                }}
+              />
+            </Field>
+            <Field name="until" errors={errs} title="Срок ограничения">
+              <select {...attrs('until', errs)} value={term} onChange={(e) => setTerm(e.target.value)}>
+                <option value="">Выбери срок</option>
+                {u.terms.map((t) => (
+                  <option key={t} value={t}>
+                    {terms[t] || t + ' ч'}
+                  </option>
+                ))}
+                <option value="when">До даты и времени</option>
+                <option value="none">Бессрочно</option>
+              </select>
+            </Field>
+            {term === 'when' && (
+              <label className="field">
+                Окончание по Москве
+                <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+              </label>
+            )}
+            <label className="field">
+              Шаблон причины
+              <select
+                value={u.reasons.includes(reason) ? reason : ''}
+                onChange={(e) => setReason(e.target.value)}
+              >
+                <option value="">Свой текст</option>
+                {u.reasons.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+        {action === 'lift' && mode.restriction && (
+          <Notice>
+            {scopes[mode.restriction.scope]} · {mode.restriction.reason}. Остальные ограничения сохранятся.
+          </Notice>
+        )}
+        {(release || partial || personal) && (
+          <TransferPlan
+            view={u.impact}
+            partial={partial}
+            release={release}
+            personal={personal}
+            selection={selection}
+            change={setSelection}
+          />
+        )}
+        {action === 'archive' && (
+          <Notice>Карточка и история сохранятся в архиве. Служебные полномочия будут сняты.</Notice>
+        )}
+        {action === 'bind' && (
+          <Notice>
+            Профиль обновится по выбранной записи с подтверждённым Telegram ID. Проверь личность и
+            расхождения перед привязкой.
+          </Notice>
+        )}
+        {action === 'manual' && (
+          <Notice>Профиль сохранится. Изменения из таблицы перестанут применяться автоматически.</Notice>
+        )}
+        <Field name="reason" title="Основание" errors={errs}>
+          <textarea
+            {...attrs('reason', errs)}
+            value={reason}
+            maxLength={1000}
+            rows={2}
+            onChange={(e) => {
+              setReason(e.target.value)
+              setErrors({})
+            }}
+          />
+        </Field>
+        {errs.general && <Notice tone="error">{errs.general}</Notice>}
+        <div className="dialog-actions">
+          <Submit disabled={changed}>{action === 'rights' ? 'Сохранить права' : title}</Submit>
+          <Button kind="plain" disabled={busy} onClick={close}>
+            Отмена
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function Details({ id }: { id: number }) {
+  const { b, send, go } = useApp()
+  const { data: u, error, retry } = useLoad<Person>('/people/' + id, b.revision)
+  const [mode, setMode] = useState<Mode>()
+  if (!u) return <Loading error={error} retry={retry} />
+  const action = (key: string, kind = 'secondary') => (
+    <Button kind={kind} onClick={() => setMode({ name: key })}>
+      {actions[key]}
+    </Button>
+  )
+  const senior = b.rights.senior
+  const check = async () => {
+    const r = await send('/people/' + u.id + '/actions', { version: u.version, action: 'sync' })
+    if (r) retry()
+  }
+  return (
+    <div className="stack detail">
+      <div className="row">
+        <h2 tabIndex={-1}>Карточка участника</h2>
+        {u.archived && <Tag>Архив</Tag>}
+      </div>
+      {u.profile ? (
+        <Facts data={u.profile} username={u.username} label={u.label} photo={u.photo} />
+      ) : (
+        <Notice>Профиль ещё не подтверждён. {u.username ? '@' + u.username : ''}</Notice>
+      )}
+      {u.verified && (
+        <>
+          <Button kind="secondary" onClick={() => go('search/person/' + u.id)}>
+            Брони и встречи участника
+          </Button>
+          <div className="tags">
+            <Tag>{staffName[u.staff]}</Tag>
+            {u.mediaTech && <Tag>Админ Media Tech</Tag>}
+          </div>
+          <small>
+            Регистрация · {date(u.registeredAt, true)}
+            <br />
+            {u.source === 'sheet' ? 'Общая таблица' : 'Ручная проверка'}
+          </small>
+        </>
+      )}
+      {senior && (
+        <>
+          <Responsibilities u={u} />
+          {u.applications.length > 0 && (
+            <div className="toolbar">
+              {u.applications.map((a) => (
+                <Button kind="plain" key={a.number} onClick={() => go('review/' + a.number)}>
+                  Анкета №{a.number}
+                  <ChevronRight />
+                </Button>
+              ))}
+            </div>
+          )}
+          {u.archived ? (
+            action('restore')
+          ) : (
+            <>
+              {u.verified && (
+                <>
+                  {u.staff !== 'none' && (
+                    <div className="subcard">
+                      <b>Назначение</b>
+                      <p>
+                        {u.grantBy} · {date(u.grantAt)}
+                      </p>
+                      <p>{u.grantReason}</p>
+                    </div>
+                  )}
+                  {action('rights', 'primary')}
+                  {u.source === 'manual' && action('level')}
+                  <div className="stack tight">
+                    <h3>Сверка данных</h3>
+                    <small>
+                      {u.lastSync ? 'Проверено ' + date(u.lastSync) : 'Сверка ещё не проводилась'}
+                    </small>
+                    {u.issueText && <Notice tone="error">{u.issueText}</Notice>}
+                    <Button kind="secondary" onClick={() => void check()}>
+                      <RefreshCw />
+                      Перепроверить профиль
+                    </Button>
+                    {u.sync?.error && <Notice>{u.sync.error}</Notice>}
+                    {u.sync?.items
+                      .filter((x) => x.eligible)
+                      .map((r) => (
+                        <details key={r.key} className="question">
+                          <summary>
+                            {r.relation}
+                            <ChevronRight />
+                          </summary>
+                          <Facts data={r.data} username={r.username} label={u.head ? 'Глава' : undefined} />
+                          <DiffRows diff={r.diff} before="Профиль" after="Таблица" />
+                          {(u.issue || u.source !== 'sheet') && (
+                            <Button
+                              kind="secondary"
+                              onClick={() => setMode({ name: 'bind', token: r.token })}
+                            >
+                              Привязать запись
+                            </Button>
+                          )}
+                        </details>
+                      ))}
+                    {u.source === 'sheet' && action('manual', 'plain')}
+                  </div>
+                </>
+              )}
+              <h3>Ограничения</h3>
+              {u.restrictions.map((r) => (
+                <div key={r.id} className="subcard stack tight">
+                  <b>
+                    {scopes[r.scope]} · {r.until ? 'до ' + date(r.until, true) : 'бессрочно'}
+                  </b>
+                  <p>{r.reason}</p>
+                  <small>
+                    {r.actor} · {date(r.from, true)}
+                    {r.until &&
+                      ' · осталось ' + Math.ceil((Date.parse(r.until) - Date.now()) / 60000) + ' мин'}
+                  </small>
+                  <div className="toolbar">
+                    <Button kind="plain" onClick={() => setMode({ name: 'restrict', restriction: r })}>
+                      Изменить
+                    </Button>
+                    <Button kind="secondary" onClick={() => setMode({ name: 'lift', restriction: r })}>
+                      Снять
+                    </Button>
+                  </div>
+                </div>
+              ))}
+              {action('restrict', 'danger')}
+              {u.verified && action('archive', 'plain')}
+            </>
+          )}
+          <Log items={u.history} />
+          {mode && <Manage person={u} mode={mode} close={() => setMode(undefined)} />}
+        </>
+      )}
+    </div>
+  )
+}
+
+export default function People() {
+  const { b, route, go } = useApp()
+  const { data, error, retry } = useLoad<{ items: Person[] }>('/people', b.revision)
+  const [q, setQ] = useFilter('people.query', ''),
+    [tag, setTag] = useFilter('people.tag', 'Все'),
+    [filter, setFilter] = useFilter<Record<string, string>>('people.filter', {})
+  const [more, setMore] = useFilter('people.more', false)
+  const id = Number(route.split('/')[1] || 0)
+  const pane = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (pane.current) pane.current.scrollTop = 0
+  }, [id])
+  const senior = b.rights.senior
+  const tags = [
+    'Все',
+    'Администраторы',
+    ...(senior ? ['На проверке', 'Требуют проверки', 'Ограничены', 'Проверить каналы', 'Архив'] : []),
+  ]
+  const inDates = (value: string | null | undefined, key: string) => {
+    const from = filter[key + 'From'],
+      until = filter[key + 'Until']
+    if (!from && !until) return true
+    if (!value) return false
+    const t = Date.parse(value)
+    return (
+      (!from || t >= Date.parse(from + 'T00:00:00+03:00')) &&
+      (!until || t < Date.parse(until + 'T00:00:00+03:00') + 86400000)
+    )
+  }
+  const items = data?.items.filter((u) => {
+    const d = u.profile
+    const text = [fullName(d), u.username, ...(d?.org || []), ...(d?.unit || [])].join(' ').toLowerCase()
+    return (
+      (tag === 'Архив' ? u.archived : tag === 'Проверить каналы' ? u.channelCheck : !u.archived) &&
+      text.includes(q.toLowerCase().trim().replace(/^@/, '')) &&
+      (tag !== 'Администраторы' || u.staff !== 'none') &&
+      (tag !== 'На проверке' || !u.verified) &&
+      (tag !== 'Ограничены' || u.restricted) &&
+      (tag !== 'Требуют проверки' || u.issue) &&
+      (!filter.org || d?.org?.includes(filter.org)) &&
+      (!filter.unit || d?.unit?.includes(filter.unit)) &&
+      (!filter.level || u.label === filter.level) &&
+      (!filter.source ||
+        (u.verified && filter.source === (u.source === 'sheet' ? 'Таблица' : 'Вручную'))) &&
+      inDates(u.registeredAt, 'reg') &&
+      (!senior || inDates(u.lastSeen, 'seen'))
+    )
+  })
+  return (
+    <div className="wide stack workspace">
+      <PageTitle title="Пользователи" back>
+        <Tag>{items?.length || 0}</Tag>
+      </PageTitle>
+      <div className={'split ' + (id ? 'selected' : '')}>
+        <div className="list-pane panel">
+          <div className="filters">
+            <div className="row">
+              <input
+                aria-label="Поиск пользователей"
+                type="search"
+                maxLength={100}
+                placeholder="Имя, ник или отдел"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+              <button
+                type="button"
+                className="round"
+                aria-label="Фильтры"
+                aria-pressed={more}
+                onClick={() => setMore(!more)}
+              >
+                <Filter size={17} />
+              </button>
+            </div>
+            <div className="chips">
+              {tags.map((t) => (
+                <button type="button" aria-pressed={tag === t} key={t} onClick={() => setTag(t)}>
+                  {t}
+                </button>
+              ))}
+            </div>
+            {more && (
+              <div className="stack tight">
+                {Object.entries({
+                  org: b.config.organizations,
+                  unit: b.config.departments,
+                  level: [...b.config.levels, 'Глава'],
+                  source: ['Таблица', 'Вручную'],
+                }).map(([k, all]) => {
+                  const title = (
+                    {
+                      org: 'Организация',
+                      unit: 'Отдел',
+                      level: 'Уровень',
+                      source: 'Подтверждение',
+                    } as Record<string, string>
+                  )[k]
+                  return (
+                    <select
+                      key={k}
+                      aria-label={title}
+                      value={filter[k] || ''}
+                      onChange={(e) => setFilter({ ...filter, [k]: e.target.value })}
+                    >
+                      <option value="">{title}</option>
+                      {all.map((x) => (
+                        <option key={x}>{x}</option>
+                      ))}
+                    </select>
+                  )
+                })}
+                {Object.entries({ reg: 'Регистрация', ...(senior ? { seen: 'Последний вход' } : {}) }).map(
+                  ([k, label]) => (
+                    <fieldset className="field" key={k}>
+                      <legend>{label} · мск</legend>
+                      <div className="dates">
+                        {[
+                          ['From', 'С'],
+                          ['Until', 'По'],
+                        ].map(([suffix, title]) => (
+                          <label key={suffix}>
+                            {title}
+                            <input
+                              type="date"
+                              aria-label={label + ' ' + title.toLowerCase()}
+                              value={filter[k + suffix] || ''}
+                              onChange={(e) => setFilter({ ...filter, [k + suffix]: e.target.value })}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  ),
+                )}
+                <Button
+                  kind="plain"
+                  onClick={() => {
+                    setTag('Все')
+                    setQ('')
+                    setFilter({})
+                    setMore(false)
+                  }}
+                >
+                  Сбросить
+                </Button>
+              </div>
+            )}
+          </div>
+          <div className="list-scroll">
+            {!items ? (
+              <Loading retry={retry} error={error} />
+            ) : !items.length ? (
+              <div className="empty small">
+                <Users />
+                Никого не нашли
+              </div>
+            ) : (
+              items.map((u) => (
+                <button
+                  className="list-item"
+                  type="button"
+                  key={u.id}
+                  aria-current={id === u.id}
+                  onClick={() => go('people/' + u.id, !!id)}
+                >
+                  <Avatar data={u.profile} fallback={u.firstName} photo={u.photo} />
+                  <div>
+                    <b>{fullName(u.profile) || '@' + u.username}</b>
+                    <small>
+                      {[
+                        u.label || 'На проверке',
+                        u.staff !== 'none' ? (u.mediaTech ? 'Админ Media Tech' : staffName[u.staff]) : '',
+                        u.restricted ? 'Ограничен' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </small>
+                    {u.staff !== 'none' && (
+                      <small>
+                        Встречи сегодня · {u.visitsToday} · Активные заявки · {u.activeJobs}
+                      </small>
+                    )}
+                    {u.channelCheck && <small>Проверить каналы</small>}
+                  </div>
+                  <ChevronRight size={18} />
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+        <div className="panel detail-scroll" ref={pane}>
+          {id ? (
+            <Details key={id} id={id} />
+          ) : (
+            <div className="empty">
+              <Users size={42} />
+              <h2>Выбери участника</h2>
+              <p>Здесь появятся данные профиля и текущий доступ.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

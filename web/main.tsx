@@ -1,0 +1,833 @@
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ArrowRight,
+  ChevronRight,
+  Home as HomeIcon,
+  LayoutGrid,
+  CalendarDays,
+  Moon,
+  Sun,
+  RefreshCw,
+  ArrowUpRight,
+  FlaskConical,
+} from 'lucide-react'
+import { actor, asError, command, connect, demo, read, tg, ApiError } from './api'
+import { Avatar, Brand, Button, Ctx, Loading, Mascot, Modal, ThemeSwitch } from './ui'
+import { Admin, Home, OtherAccount } from './account'
+import { Entry } from './entry'
+import type { Boot, Command, Shell } from './types'
+import { HelpDialog } from './ui'
+import './style.css'
+import './rental.css'
+import { clearFilters, useInputLimits } from './fields'
+const Rental = lazy(() => import('./rental'))
+const Inventory = lazy(() => import('./inventory'))
+const Talk = lazy(() => import('./talk'))
+const Work = lazy(() => import('./work'))
+const Tasks = lazy(() => import('./tasks'))
+const Reports = lazy(() => import('./reports'))
+const talkPath = /^(ask(\/\d+)?|talk(\/(\d+|mine|inbox))?|chat\/\d+|broadcasts)$/
+const workPath = /^(work\/\d+|problems(\/\d+)?|work-settings)$/
+const taskPath =
+  /^(day(\/\d{4}-\d\d-\d\d(\/\d+)?)?|tasks(\/\d{4}-\d\d-\d\d)?|desk|week|state|orders(\/(first|repeat|check|priority|unclaimed))?|search(\/person\/\d+)?|board)$/
+const reportPath = /^(reports|scores|digest|deliveries|reminders|inbox)$/
+const rentPath =
+  /^(catalog|gear-time|gear-cart|gear-details|kits|model\/\d+|studio\/(626|628)(\/details)?|mine|archive|booking\/\d+|amend\/\d+|schedule)$/
+const publicTalk = /^(ask|talk(\/(mine|\d+))?)$/
+const staffArea =
+  /^(queue|review|people|settings|sync|schedule|admin|inventory|reports|scores|tasks|orders|desk|day|deliveries|reminders|digest|week|state|search|problems|work-settings|broadcasts)(\/|$)/
+function extra(route: string) {
+  if (talkPath.test(route)) return <Talk />
+  if (workPath.test(route)) return <Work key={route} />
+  if (taskPath.test(route)) return <Tasks />
+  if (reportPath.test(route)) return <Reports />
+  if (route.startsWith('inventory')) return <Inventory />
+  if (rentPath.test(route)) return <Rental />
+  return null
+}
+
+const Queue = lazy(() => import('./review').then((m) => ({ default: m.Queue })))
+const People = lazy(() => import('./people'))
+const Settings = lazy(() => import('./settings'))
+const Sync = lazy(() => import('./sync'))
+
+// Guard physical repeats at the *same* location, never a global cooldown between different controls.
+const previous = { at: -1000, x: 0, y: 0, element: null as Element | null, action: '' }
+function guard(e: MouseEvent) {
+  if (e.type === 'click' && e.detail === 0) return
+  const hit = (e.target as Element)?.closest('button,a,label,input,textarea,select,summary,[role=button]')
+  // A native label click also dispatches a second click on its associated control.
+  // Both belong to the same user action, even in a touch WebView where detail is 1.
+  const target = hit instanceof HTMLLabelElement && hit.control ? hit.control : hit
+  if (!target) return
+  const action = target.getAttribute('aria-label') || target.textContent || ''
+  const time = performance.now()
+  if (
+    time - previous.at < 420 &&
+    Math.hypot(previous.x - e.clientX, previous.y - e.clientY) < 24 &&
+    (target !== previous.element || action !== previous.action)
+  ) {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (document.activeElement === target)
+      document.querySelector<HTMLElement>('dialog[open] h2,main h1')?.focus({ preventScroll: true })
+    return
+  }
+  if (e.type === 'click')
+    Object.assign(previous, { at: time, x: e.clientX, y: e.clientY, element: target, action })
+}
+document.addEventListener('pointerdown', guard, true)
+document.addEventListener('mousedown', guard, true)
+document.addEventListener('click', guard, true)
+// Count from the actual transition, even if a slow server took longer than the guard window.
+new MutationObserver((changes) => {
+  if (
+    previous.element &&
+    changes.some(
+      (m) =>
+        (m.type === 'attributes' &&
+          (m.attributeName === 'data-screen' || m.target instanceof HTMLDialogElement)) ||
+        Array.from(m.addedNodes).some(
+          (n) =>
+            n instanceof Element &&
+            (n.matches('dialog[open],[data-screen]') || !!n.querySelector('dialog[open],[data-screen]')),
+        ),
+    )
+  )
+    previous.at = performance.now()
+}).observe(document.body, {
+  subtree: true,
+  attributes: true,
+  attributeFilter: ['data-screen', 'open'],
+  childList: true,
+})
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (!e.repeat) {
+      previous.element = null
+      previous.at = -1000
+    }
+    if (
+      e.repeat &&
+      (e.key === 'Enter' || e.key === ' ') &&
+      !(e.target instanceof HTMLTextAreaElement) &&
+      !(e.target instanceof HTMLInputElement && e.key === ' ')
+    ) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+  },
+  true,
+)
+
+function readTheme() {
+  try {
+    return localStorage.getItem('ob3.theme') || 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+function applyTheme(v: string) {
+  const theme =
+    v === 'auto'
+      ? tg?.colorScheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      : v
+  document.documentElement.dataset.theme = theme
+  document.documentElement.style.colorScheme = theme
+}
+applyTheme(readTheme())
+function useTheme() {
+  const [theme, set] = useState(readTheme)
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)')
+    const update = () => applyTheme(theme)
+    update()
+    media.addEventListener('change', update)
+    tg?.onEvent?.('themeChanged', update)
+    return () => {
+      media.removeEventListener('change', update)
+      tg?.offEvent?.('themeChanged', update)
+    }
+  }, [theme])
+  const setTheme = (value: string) => {
+    applyTheme(value)
+    set(value)
+    try {
+      localStorage.setItem('ob3.theme', value)
+    } catch {
+      /* per-view only */
+    }
+  }
+  return { theme, setTheme }
+}
+function viewport() {
+  const v = window.visualViewport
+  const root = document.documentElement
+  const el = document.activeElement
+  const editing = el?.matches('input:not([type=radio]):not([type=checkbox]),textarea,select')
+  const h = Math.round(
+    Math.min(window.innerHeight, v?.height || Infinity, tg?.viewportStableHeight || Infinity),
+  )
+  root.style.setProperty('--vh', h + 'px')
+  root.style.setProperty('--offset', (v?.offsetTop || 0) + 'px')
+  for (const d of ['top', 'right', 'bottom', 'left'])
+    root.style.setProperty(
+      '--tg-' + d,
+      (tg?.safeAreaInset?.[d] || 0) + (tg?.contentSafeAreaInset?.[d] || 0) + 'px',
+    )
+  root.classList.toggle('typing', !!editing)
+  if (editing && el instanceof HTMLElement)
+    requestAnimationFrame(() => {
+      if (document.activeElement !== el) return
+      const box = el.getBoundingClientRect()
+      if (box.bottom > h - 80 || box.top < 65) el.scrollIntoView({ block: 'center', behavior: 'instant' })
+    })
+}
+for (const ev of ['resize', 'orientationchange', 'focusin', 'focusout'])
+  window.addEventListener(ev, () => requestAnimationFrame(viewport))
+for (const ev of ['viewportChanged', 'safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged'])
+  tg?.onEvent?.(ev, viewport)
+window.visualViewport?.addEventListener('resize', viewport)
+window.visualViewport?.addEventListener('scroll', viewport)
+viewport()
+
+function Landing({ toggle }: { toggle: () => void }) {
+  const roles = [
+    ['anna', 'Анна', 'Первый вход и спорная анкета', 'А'],
+    ['senior', 'Ирина', 'Старший · проверка анкет', 'И'],
+    ['second', 'Максим', 'Второй старший · отзыв прав', 'М'],
+    ['auto', 'Юрий', 'Надёжное совпадение', 'Ю'],
+    ['nick', 'Полина', 'Совпал только ник', 'П'],
+    ['new', 'Илья', 'Ручная регистрация', 'И'],
+    ['duplicate', 'Лев', 'Две строки с одним ID', 'Л'],
+    ['missing', 'Яна', 'Нет имени пользователя', 'Я'],
+    ['member', 'София', 'Активист · отдел Media Tech', 'С'],
+    ['head', 'Саша', 'Глава', 'С'],
+    ['admin', 'Ольга', 'Администратор', 'О'],
+    ['tech', 'Марк', 'Админ Media Tech', 'М'],
+    ['manual', 'Марта', 'Подтверждена вручную', 'М'],
+    ['expired', 'Просроченный вход', 'Проверка срока подписи', '!'],
+  ]
+  const url = (name: string) =>
+    '/?as=' + name + (location.hash || (['senior', 'second'].includes(name) ? '#queue' : ''))
+  return (
+    <main className="landing">
+      <div className="landing-inner">
+        <header className="row">
+          <Brand />
+          <button className="round" aria-label="Сменить тему" onClick={toggle}>
+            {document.documentElement.dataset.theme === 'dark' ? <Sun /> : <Moon />}
+          </button>
+        </header>
+        <div className="landing-hero">
+          <div>
+            <span className="overline">
+              <FlaskConical size={16} />
+              Локальный стенд · 3.0
+            </span>
+            <h1>
+              Съёмка
+              <br />в Media BMSTU
+            </h1>
+            <p>
+              Подбери комплект, забронируй студию и проверь путь заявки с двух сторон. Для регистрации с
+              нуля выбери Анну.
+            </p>
+            <div className="toolbar">
+              <a className="button white" href={url('member')}>
+                Открыть как участник
+                <ArrowRight size={19} />
+              </a>
+              <a className="button ghost" href="/?as=senior#admin" target="_blank" rel="noopener">
+                Открыть у старшего
+                <ArrowUpRight size={17} />
+              </a>
+            </div>
+          </div>
+          <div className="landing-scene">
+            <Mascot />
+          </div>
+        </div>
+        <div className="row wrap">
+          <h2>Тестовые аккаунты</h2>
+          <p className="muted">Данные вымышлены. Отправки в Telegram отключены.</p>
+        </div>
+        <div className="role-list">
+          {roles.map(([id, n, label, avatar]) => (
+            <a href={url(id)} key={id} className="tile">
+              <span className="avatar">{avatar}</span>
+              <span>
+                <b>{n}</b>
+                <small>{label}</small>
+              </span>
+              <ChevronRight size={19} />
+            </a>
+          ))}
+        </div>
+      </div>
+    </main>
+  )
+}
+
+function Splash({ error, retry }: { error?: ApiError; retry: () => void }) {
+  const bot = document.documentElement.dataset.bot || ''
+  const botLink = /^[a-zA-Z0-9_]{5,32}$/.test(bot) ? 'https://t.me/' + bot : ''
+  return (
+    <main className="splash">
+      <Brand />
+      <Mascot pose={error ? 'down' : 'focus'} />
+      {error ? (
+        <>
+          <h1>Вход не выполнен</h1>
+          <p>{error.message}</p>
+          <small>
+            Код {error.code} {error.requestId}
+          </small>
+          <Button onClick={retry}>
+            <RefreshCw size={18} />
+            Попробовать снова
+          </Button>
+          {demo ? (
+            <a href="/" className="textlink">
+              К тестовым аккаунтам
+            </a>
+          ) : !tg?.initData && botLink ? (
+            <a className="button secondary" href={botLink} rel="noreferrer">
+              Перейти в чат бота
+            </a>
+          ) : (
+            <Button kind="secondary" onClick={() => tg?.close?.()}>
+              Вернуться в чат бота
+            </Button>
+          )}
+        </>
+      ) : (
+        <p role="status">Проверяем вход…</p>
+      )}
+    </main>
+  )
+}
+
+function safeRoute(b: Boot, want: string): string {
+  const a = b.application
+  if (publicTalk.test(want)) return want
+  if (/^work\/\d+$/.test(want) && b.stage !== 'maintenance' && b.me.verified) return want
+  if (b.stage !== 'member')
+    return b.stage === 'waiting' && want === 'correct' && a?.status !== 'approved' ? 'correct' : 'entry'
+  if (!want || want === 'entry') return b.me.start
+  if (/^(schedule|work-settings|broadcasts|reports|scores|deliveries|reminders)$/.test(want))
+    return b.rights.senior ? want : 'home'
+  if (
+    b.rights.admin &&
+    (taskPath.test(want) ||
+      /^inventory(\/\d+){0,2}$/.test(want) ||
+      workPath.test(want) ||
+      want === 'talk/inbox' ||
+      want === 'digest')
+  )
+    return want
+  if (
+    want === 'board' ||
+    want === 'inbox' ||
+    rentPath.test(want) ||
+    (talkPath.test(want) && want !== 'talk/inbox')
+  )
+    return want
+  if (want === 'correct' && (!a || a.status === 'approved')) return 'profile'
+  if (want === 'edit' && a && ['pending', 'correction'].includes(a.status)) return 'status'
+  if (['home', 'rules', 'profile', 'mine', 'notification', 'edit', 'status', 'correct'].includes(want))
+    return want
+  if (want === 'application/' + a?.number && a) return 'status'
+  if ((want === 'admin' || /^people(\/\d+)?$/.test(want)) && b.rights.admin) return want
+  if (
+    /^(queue(\/(registration|change))?|review\/\d+|settings|settings\/sync|sync|sync\/check)$/.test(want) &&
+    b.rights.senior
+  )
+    return want
+  return 'home'
+}
+function parent(r: string) {
+  if (/^(chat|work|amend)\/\d+$/.test(r)) return 'booking/' + r.split('/')[1]
+  if (/^studio\/\d+\/details$/.test(r)) return r.replace('/details', '')
+  if (r.startsWith('booking/')) return 'mine'
+  if (r.startsWith('talk/') || r.startsWith('ask/')) return 'talk'
+  if (r.startsWith('inventory/')) return r.slice(0, r.lastIndexOf('/'))
+  if (r === 'gear-details') return 'gear-cart'
+  if (/^(gear-|model\/|kits)/.test(r)) return 'catalog'
+  if (staffArea.test(r) && !/^(settings|sync|people|review|admin)/.test(r)) return 'admin'
+  if (r === 'settings/sync' || r === 'sync/check') return 'sync'
+  if (r.startsWith('review/')) return 'queue'
+  if (r.startsWith('people/')) return 'people'
+  if (['people', 'queue', 'sync', 'sync/check', 'settings'].includes(r)) return 'admin'
+  if (['status', 'edit'].includes(r)) return 'profile'
+  if (r === 'correct') return 'status'
+  return 'home'
+}
+// Telegram adds launch parameters to the fragment, including after a Mini App destination.
+const hash = () =>
+  location.hash
+    .replace(/^#\/?/, '')
+    .split(/[?&]/, 1)[0]
+    .replace(/^tgWebApp.*$/, '')
+function put(r: string, replace = false) {
+  const target = location.pathname + location.search + (r && r !== 'entry' ? '#' + r : '')
+  if (target !== location.pathname + location.search + location.hash)
+    history[replace ? 'replaceState' : 'pushState']({ ob: true }, '', target)
+}
+
+function Member({ s }: { s: Shell }) {
+  const { route, go, b } = s
+  const me = b.me
+  const staff = staffArea.test(route) || route === 'talk/inbox'
+  const nav = (
+    <nav aria-label="Основное меню">
+      {[
+        ...([
+          ['home', 'Главная', HomeIcon],
+          ['mine', 'Мои брони', CalendarDays],
+        ] as const),
+        ...(b.rights.admin ? [['admin', 'Админка', LayoutGrid] as const] : []),
+      ].map(([key, title, Icon]) => (
+        <button
+          key={key}
+          type="button"
+          aria-current={(staff ? key === 'admin' : key === route) ? 'page' : undefined}
+          onClick={() => go(key)}
+        >
+          <Icon size={20} />
+          {title}
+        </button>
+      ))}
+    </nav>
+  )
+  return (
+    <div className="app-shell" data-screen={route}>
+      <header className="apphead">
+        <div className="wrap-head">
+          <button type="button" className="brand-link" onClick={() => go('home')}>
+            <Brand />
+          </button>
+          {nav}
+          <div className="user-tools">
+            <ThemeSwitch mini />
+            <button
+              type="button"
+              className="identity-link"
+              aria-label={'Профиль · ' + me.profile?.first}
+              onClick={() => go('profile')}
+            >
+              <span>{me.profile?.first}</span>
+              <Avatar data={me.profile} photo={me.photo} />
+            </button>
+          </div>
+        </div>
+      </header>
+      <main className={'work ' + (staff ? 'staff' : '')}>
+        <Suspense fallback={<Loading />}>
+          {route === 'home' ? (
+            <Home />
+          ) : route === 'admin' ? (
+            <Admin />
+          ) : route.startsWith('people') ? (
+            <People />
+          ) : route.startsWith('queue') || route.startsWith('review/') ? (
+            <Queue />
+          ) : route.startsWith('sync') ? (
+            <Sync />
+          ) : route.startsWith('settings') ? (
+            <Settings />
+          ) : (
+            extra(route) || <OtherAccount />
+          )}
+        </Suspense>
+      </main>
+      <div className="footnav">{nav}</div>
+    </div>
+  )
+}
+
+function App() {
+  const themes = useTheme()
+  const [b, setBoot] = useState<Boot | null>(null),
+    [want, setRoute] = useState(hash)
+  const [busy, setBusy] = useState(false),
+    [help, showHelp] = useState(false),
+    [expired, expire] = useState(false)
+  const [error, setError] = useState<ApiError>(),
+    [offline, setOffline] = useState(false),
+    [hint, setHint] = useState('')
+  const isLanding = demo && !actor && !tg?.initData
+  const gate = useRef(false),
+    timer = useRef(0),
+    hasSession = useRef(false),
+    ticket = useRef(0),
+    bootRef = useRef<Boot | null>(null)
+  const anchor = useRef(new Map<string, number>())
+  const toast = useCallback((text: string) => {
+    setHint(text)
+    clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setHint(''), 4100)
+  }, [])
+  useInputLimits(toast)
+  const trail = useRef<string[]>([])
+  const [leaving, leave] = useState('')
+  const apply = useCallback(
+    (data: Boot) => {
+      setOffline(false)
+      setError(undefined)
+      expire(false)
+      hasSession.current = true
+      const old = bootRef.current
+      if ((old?.rights.senior && !data.rights.senior) || (old?.rights.admin && !data.rights.admin)) {
+        showHelp(false)
+        trail.current = []
+        clearFilters()
+        leave('')
+        setRoute('home')
+        put('home', true)
+        toast('Доступ изменился. Открыта главная.')
+      }
+      if (old?.stage === 'waiting' && data.stage === 'member') {
+        setRoute('home')
+        put('home', true)
+        toast('Профиль подтверждён')
+      }
+      bootRef.current = data
+      setBoot(data)
+    },
+    [toast],
+  )
+  const refresh = useCallback(async () => {
+    const n = ++ticket.current
+    try {
+      const data = await read<Boot>('/bootstrap')
+      if (n === ticket.current) apply(data)
+    } catch (e) {
+      if (n === ticket.current) {
+        if (asError(e).status === 401) expire(true)
+        else setOffline(true)
+      }
+    }
+  }, [apply])
+  const login = useCallback(
+    async (found = false, retry = true) => {
+      setError(undefined)
+      try {
+        ++ticket.current
+        const data = await connect(found, retry)
+        const target = hash()
+        apply(data)
+        const start =
+          data.stage === 'waiting' && !publicTalk.test(target) ? 'entry' : safeRoute(data, target)
+        if (target && start === 'home' && target !== 'home' && data.stage === 'member')
+          toast('Страница недоступна')
+        setRoute(start)
+        put(start, true)
+      } catch (e) {
+        const reason = asError(e)
+        if (!hasSession.current) setError(reason)
+        else if (['BAD_INIT', 'EXPIRED_INIT', 'SESSION'].includes(reason.code)) expire(true)
+        else toast(reason.message)
+      }
+    },
+    [apply, toast],
+  )
+  const go = useCallback((target: string, replace = false, force = false) => {
+    const data = bootRef.current
+    if (!data) return
+    const dest = safeRoute(data, target)
+    const from = hash() || (data.stage === 'member' ? 'home' : 'entry')
+    if (
+      !force &&
+      from !== dest &&
+      !replace &&
+      (gate.current || document.querySelector('[data-pending=true]'))
+    )
+      return
+    if (!force && from !== dest && document.querySelector('[data-unsaved=true]')) {
+      leave(dest)
+      return
+    }
+    const area = document.querySelector<HTMLElement>('.work')
+    if (area) anchor.current.set(from, area.scrollTop)
+    if (from !== dest && !replace && !['home', 'admin', 'mine'].includes(dest)) {
+      if (trail.current.at(-1) === dest) trail.current.pop()
+      else trail.current = [...trail.current.slice(-15), from]
+    }
+    if (replace && /^booking\/\d+$/.test(dest) && /^(gear-|amend\/|studio\/)/.test(from)) {
+      while (
+        trail.current.length &&
+        /^(gear-|amend\/|studio\/|model\/|catalog$|kits$|booking\/)/.test(trail.current.at(-1)!)
+      )
+        trail.current.pop()
+      if (trail.current.length === 0) trail.current = ['mine']
+    }
+    if (['home', 'admin', 'mine'].includes(dest)) trail.current = []
+    setRoute(dest)
+    put(dest, replace)
+  }, [])
+  const route = b ? safeRoute(b, want) : 'entry'
+  const send: Command = async (path, data, opts = {}) => {
+    if (gate.current) return
+    gate.current = true
+    setBusy(true)
+    try {
+      const r = await command(path, data, opts.method)
+      await refresh()
+      if (opts.then) go(opts.then, true)
+      if (opts.message) toast(opts.message)
+      return r
+    } catch (e) {
+      const x = asError(e)
+      if (x.status === 0) setOffline(true)
+      if ([403, 404, 409].includes(x.status)) await refresh()
+      if (opts.onError) opts.onError(x)
+      else toast(x.message)
+      return
+    } finally {
+      setBusy(false)
+      gate.current = false
+    }
+  }
+  const back = () => {
+    if (help) {
+      showHelp(false)
+      return
+    }
+    if (document.querySelector('dialog[open]')) {
+      document.querySelector<HTMLButtonElement>('dialog[open] [aria-label="Закрыть"]')?.click()
+      return
+    }
+    if (!b || busy || document.querySelector('[data-pending=true]')) return
+    if (b.stage !== 'member' && extra(route)) go('entry', true)
+    else if (b.stage !== 'member') {
+      if (route === 'correct') go('entry', true)
+      else if (!['intro', 'waiting', 'maintenance', 'locked', 'paused'].includes(b.stage) && !b.me.verified)
+        void send('/registration/actions', { action: 'back', version: b.me.version }, { then: 'entry' })
+      else tg?.close?.()
+    } else if (route === 'home') tg?.close?.()
+    else go(trail.current.pop() || parent(route), true)
+  }
+  useEffect(() => {
+    if (isLanding) return
+    const onExpire = () => {
+      if (hasSession.current) expire(true)
+    }
+    const pop = () => {
+      const v = bootRef.current
+      if (!v) return
+      showHelp(false)
+      const current = safeRoute(v, hash())
+      const prior = document.querySelector<HTMLElement>('[data-screen]')?.dataset.screen
+      if (
+        prior &&
+        prior !== current &&
+        (document.querySelector('[data-unsaved=true]') ||
+          document.querySelector('[data-pending=true]') ||
+          gate.current)
+      ) {
+        put(prior)
+        if (document.querySelector('[data-unsaved=true]') && !gate.current) leave(current)
+        return
+      }
+      if (trail.current.at(-1) === current) trail.current.pop()
+      setRoute(current)
+      put(current, true)
+      void refresh()
+    }
+    window.addEventListener('expired', onExpire)
+    window.addEventListener('popstate', pop)
+    tg?.ready?.()
+    tg?.expand?.()
+    void login(false, false)
+    return () => {
+      window.removeEventListener('expired', onExpire)
+      window.removeEventListener('popstate', pop)
+    }
+  }, [isLanding, login, refresh])
+  useEffect(() => {
+    if (!b || expired) return
+    const period = demo ? 1450 : 4500
+    let lastCheck = Date.now()
+    let active = true,
+      reading = false
+    const poll = async (force = false) => {
+      if (!active || gate.current || reading) return
+      // A visible Telegram tab on macOS may still report document.hidden.
+      if (!force && document.hidden && tg?.isActive !== true) return
+      reading = true
+      lastCheck = Date.now()
+      try {
+        if (force) {
+          await refresh()
+          return
+        }
+        const r = await read<{ uid: number; revision: number; stage: string; mode: string; now: string }>(
+          '/changes',
+        )
+        if (active && !gate.current) {
+          if (r.uid !== b.me.id) {
+            expire(true)
+            return
+          }
+          if (
+            r.revision !== b.revision ||
+            r.stage !== b.stage ||
+            r.mode !== b.config.service.mode ||
+            offline ||
+            (b.application?.status === 'pending' &&
+              !b.application.late &&
+              Date.parse(r.now) >= Date.parse(b.application.dueAt))
+          )
+            await refresh()
+        }
+      } catch (e) {
+        if (active && asError(e).status !== 401) setOffline(true)
+      } finally {
+        reading = false
+      }
+    }
+    const resume = () => void poll(true)
+    const visible = () => {
+      if (!document.hidden) resume()
+    }
+    // Cover older WebViews that suspend timers and never emit a visibility event.
+    const catchUp = () => {
+      if (Date.now() - lastCheck >= period) resume()
+    }
+    const lost = () => setOffline(true)
+    const id = setInterval(() => void poll(), period)
+    window.addEventListener('online', resume)
+    window.addEventListener('pageshow', resume)
+    window.addEventListener('offline', lost)
+    document.addEventListener('visibilitychange', visible)
+    if (!demo) {
+      tg?.onEvent?.('activated', resume)
+      window.addEventListener('focus', resume)
+      window.addEventListener('click', catchUp, true)
+      window.addEventListener('keydown', catchUp, true)
+    }
+    return () => {
+      active = false
+      clearInterval(id)
+      window.removeEventListener('online', resume)
+      window.removeEventListener('pageshow', resume)
+      window.removeEventListener('offline', lost)
+      document.removeEventListener('visibilitychange', visible)
+      if (!demo) {
+        tg?.offEvent?.('activated', resume)
+        window.removeEventListener('focus', resume)
+        window.removeEventListener('click', catchUp, true)
+        window.removeEventListener('keydown', catchUp, true)
+      }
+    }
+  }, [b, expired, offline, refresh])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]') && !e.defaultPrevented) {
+        e.preventDefault()
+        back()
+      }
+    }
+    window.addEventListener('keydown', key)
+    const button = tg?.BackButton
+    if (button) {
+      if (
+        help ||
+        !['entry', 'home'].includes(route) ||
+        !['intro', 'member', 'waiting'].includes(b?.stage || '')
+      )
+        button.show()
+      else button.hide()
+      button.onClick(back)
+    }
+    return () => {
+      window.removeEventListener('keydown', key)
+      button?.offClick(back)
+    }
+  })
+  useLayoutEffect(() => {
+    if (!b) return
+    const el = document.querySelector<HTMLElement>('.work')
+    if (el) el.scrollTop = anchor.current.get(route) || 0
+    const heading = document.querySelector<HTMLElement>('main h1')
+    heading?.focus({ preventScroll: true })
+    if (want !== route) {
+      setRoute(route)
+      put(route, true)
+    }
+  }, [route, b?.stage])
+  if (isLanding)
+    return (
+      <Landing
+        toggle={() => themes.setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')}
+      />
+    )
+  if (!b) return <Splash error={error} retry={() => void login()} />
+  const shell: Shell = {
+    b,
+    route,
+    go,
+    back,
+    send,
+    busy,
+    refresh,
+    toast,
+    openHelp: () => showHelp(true),
+    reauth: login,
+    actor,
+    ...themes,
+  }
+  return (
+    <Ctx.Provider value={shell}>
+      {b.stage === 'member' ? (
+        <Member s={shell} />
+      ) : extra(route) ? (
+        <main className="work limited-work" data-screen={route}>
+          <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
+        </main>
+      ) : (
+        <Entry />
+      )}
+      {leaving && (
+        <Modal title="Выйти без сохранения?" close={() => leave('')}>
+          <p>Изменения настроек останутся только на этом экране.</p>
+          <Button kind="secondary" onClick={() => leave('')}>
+            Остаться
+          </Button>
+          <Button
+            kind="danger"
+            onClick={() => {
+              go(leaving, true, true)
+              leave('')
+            }}
+          >
+            Выйти без сохранения
+          </Button>
+        </Modal>
+      )}
+      {help && <HelpDialog close={() => showHelp(false)} />}
+      {offline && (
+        <div className="offline" role="status">
+          Нет связи. Данные могут устареть.<button onClick={() => void refresh()}>Обновить</button>
+        </div>
+      )}
+      {hint && (
+        <div className="toast" role="status" onClick={() => setHint('')}>
+          {hint}
+        </div>
+      )}
+      {expired && (
+        <Modal title="Сеанс истёк" close={() => {}}>
+          <p>Ввод сохранён. Открой приложение заново, чтобы продолжить.</p>
+          <Button onClick={() => (demo ? void login() : tg?.close?.())}>
+            {demo ? 'Войти снова' : 'Вернуться в Telegram'}
+          </Button>
+        </Modal>
+      )}
+    </Ctx.Provider>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

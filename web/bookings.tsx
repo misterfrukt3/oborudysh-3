@@ -1,0 +1,931 @@
+import { useState } from 'react'
+import {
+  CalendarPlus,
+  Camera,
+  ChevronRight,
+  ClipboardCheck,
+  Clock3,
+  Layers3,
+  MessageCircle,
+  Repeat2,
+} from 'lucide-react'
+import { Button, Loading, Modal, Notice, PageTitle, Tag, useApp, useLoad, date, fullName } from './ui'
+import { ReadMore, TextField, useFilter } from './fields'
+import {
+  type Booking,
+  type Brief,
+  type CartSnapshot,
+  type Counters,
+  type Kind,
+  type Period,
+  type Visit,
+  type PolicyResponse,
+  kinds,
+  period,
+  titleSlot,
+} from './bookingTypes'
+import { SummaryCard } from './bookingHome'
+import { When, initialCart, usePlanning } from './planning'
+import { SaveKit } from './gearParts'
+
+type Result = { items: Brief[]; next: number | null }
+export function Mine() {
+  const { route, go, b } = useApp()
+  const history = route === 'archive'
+  const [q, setQ] = useFilter('mine.q', ''),
+    [type, kind] = useFilter('mine.kind', ''),
+    [status, mark] = useFilter('mine.status', ''),
+    [after, start] = useFilter('mine.after', ''),
+    [before, end] = useFilter('mine.before', '')
+  const [filtering, filter] = useFilter('mine.filters', false)
+  const context = JSON.stringify({ history, q, type, status, after, before })
+  const [cursor, page] = useState<{ key: string; value: number } | null>(null)
+  const [previous, append] = useState<Brief[]>([])
+  const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
+  const model = usePlanning<Result>({
+    view: 'mine',
+    history,
+    q,
+    kind: type,
+    state: status,
+    after,
+    before,
+    cursor: cursor?.key === context ? cursor.value : undefined,
+  })
+  const rows = [...(cursor?.key === context ? previous : []), ...(model.data?.items || [])]
+  const labels: Record<string, string> = history
+    ? { closed: 'Завершены', cancelled: 'Отменены', declined: 'Отказ', expired: 'Срок доработки истёк' }
+    : {
+        pending: 'На проверке',
+        approved: 'Согласованы',
+        correction: 'На доработке',
+        issued: 'Переданы',
+        returned: 'Ждут приёма',
+        problem: 'Проблема',
+      }
+  const ordered: Brief[] = []
+  for (const item of rows) {
+    if (ordered.includes(item)) continue
+    const other = rows.find((x) => x.linked === item.number || x.number === item.linked)
+    if (other && !ordered.includes(other) && item.linked) ordered.push(other)
+    ordered.push(item)
+    if (other && !ordered.includes(other)) ordered.push(other)
+  }
+  return (
+    <div className="wide stack">
+      <PageTitle title="Мои брони" />
+      <div className="tab-strip">
+        <button
+          aria-pressed={!history}
+          onClick={() => {
+            mark('')
+            go('mine', true)
+          }}
+        >
+          Активные
+        </button>
+        <button
+          aria-pressed={history}
+          onClick={() => {
+            mark('')
+            go('archive', true)
+          }}
+        >
+          История
+        </button>
+      </div>
+      <div className="panel stack">
+        <div className="rent-search">
+          <TextField
+            label="Поиск по броням"
+            search
+            value={q}
+            onChange={setQ}
+            placeholder="Номер, оборудование или мероприятие"
+          />
+          <Button kind="secondary" aria-expanded={filtering} onClick={() => filter(!filtering)}>
+            Фильтры
+          </Button>
+        </div>
+        {filtering && (
+          <div className="rent-filter">
+            <label className="field">
+              Раздел
+              <select value={type} onChange={(e) => kind(e.target.value)}>
+                <option value="">Все</option>
+                {Object.entries(kinds).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Состояние
+              <select value={status} onChange={(e) => mark(e.target.value)}>
+                <option value="">Все</option>
+                {Object.entries(labels).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              С<input type="date" value={after} onChange={(e) => start(e.target.value)} />
+            </label>
+            <label className="field">
+              По
+              <input type="date" value={before} onChange={(e) => end(e.target.value)} />
+            </label>
+            <button
+              className="textlink"
+              onClick={() => {
+                start('')
+                end('')
+                kind('')
+                mark('')
+                setQ('')
+              }}
+            >
+              Сбросить
+            </button>
+          </div>
+        )}
+      </div>
+      {model.pending || model.error ? (
+        <Loading error={model.error} retry={model.retry} />
+      ) : (
+        <>
+          {ordered.length ? (
+            <div className="my-grid">
+              {ordered.map((r) => (
+                <SummaryCard key={r.number} row={r} unread={counts?.bookings[r.number]} />
+              ))}
+            </div>
+          ) : (
+            <div className="panel stack">
+              <h2>{history ? 'Здесь пока нет завершённых броней' : 'Нет подходящих заявок'}</h2>
+              <p>Проверь фильтры или подбери технику для съёмки.</p>
+              <Button onClick={() => go('catalog')}>Подобрать технику</Button>
+            </div>
+          )}
+          {model.data?.next && (
+            <Button
+              kind="secondary"
+              onClick={() => {
+                append(rows)
+                page({ key: context, value: model.data!.next! })
+              }}
+            >
+              Показать ещё
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function saveEvent(row: Booking, start: string, end: string, what: string) {
+  const key = (s: string) => new Date(s).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z'
+  const escape = (s: string) =>
+    s.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll(',', '\\,').replaceAll(';', '\\;')
+  const url = location.origin + location.pathname + location.search + '#booking/' + row.number
+  const data = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Media BMSTU//Rental Test//RU',
+    'BEGIN:VEVENT',
+    'UID:booking-' + row.number + '-' + key(start) + '@media.local',
+    'DTSTAMP:' + key(new Date().toISOString()),
+    'DTSTART:' + key(start),
+    'DTEND:' + key(end),
+    'SUMMARY:' + escape(what + ' №' + row.number + ' · ' + row.title),
+    'DESCRIPTION:' + escape(period(row) + ' мск'),
+    'URL:' + url,
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n')
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([data], { type: 'text/calendar;charset=utf-8' }))
+  link.download = 'booking-' + row.number + '.ics'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+function CalendarLinks({ r }: { r: Booking }) {
+  return (
+    <details className="rent-details">
+      <summary>
+        <CalendarPlus size={18} />В календарь
+      </summary>
+      <p>Разовая запись. При переносе добавь новое время, при отмене удали событие вручную.</p>
+      {r.kind === 'equipment' ? (
+        (['opener', 'receiver'] as const).map((slot) => {
+          const t = slot === 'opener' ? r.start : r.end
+          return (
+            <Button
+              key={slot}
+              kind="plain"
+              onClick={() =>
+                saveEvent(r, t, new Date(Date.parse(t) + 900000).toISOString(), titleSlot(r.kind, slot))
+              }
+            >
+              {titleSlot(r.kind, slot)} · {date(t)}
+            </Button>
+          )
+        })
+      ) : (
+        <Button kind="plain" onClick={() => saveEvent(r, r.start, r.end, kinds[r.kind])}>
+          Добавить время съёмки
+        </Button>
+      )}
+    </details>
+  )
+}
+type Action = (action: string, data?: object) => Promise<boolean>
+const labels: Record<string, string> = {
+  decline: 'Отказать',
+  cancel: 'Отменить заявку',
+  cancel_staff: 'Отменить бронь',
+  correct: 'Вернуть на доработку',
+  propose: 'Предложить перенос',
+  transfer: 'Передать коллеге',
+  assign: 'Назначить',
+  release: 'Освободить',
+  approve: 'Согласовать',
+  approve_take: 'Согласовать и взять',
+  take: 'Взять задачу',
+}
+function BookingDialog({
+  r,
+  action,
+  act,
+  close,
+  slot,
+}: {
+  r: Booking
+  action: string
+  act: Action
+  close: () => void
+  slot: string
+}) {
+  const { busy, b } = useApp()
+  const [reason, set] = useState('')
+  const [target, pick] = useState('')
+  const [options, change] = useState<(Period & { kind: Kind })[]>([
+    { start: r.start, end: r.end, kind: r.kind },
+  ])
+  const staff = r.staff
+  const person = action === 'assign' || action === 'transfer'
+  const reasonRequired = ['propose', 'correct', 'decline', 'cancel_staff'].includes(action)
+  const [err, warning] = useState('')
+  const suggestions = action === 'propose'
+  const { data: cfg } = useLoad<{ data: { refusals: string[] } }>(
+    action === 'decline' ? '/rental/refusals' : null,
+    b.revision,
+  )
+  const submit = async () => {
+    if (reasonRequired && !reason.trim()) {
+      warning('Укажи причину.')
+      return
+    }
+    if (person && !target) {
+      warning('Выбери сотрудника.')
+      return
+    }
+    const values = {
+      ...(reasonRequired ? { reason } : {}),
+      ...(suggestions ? { options } : {}),
+      ...(person ? { target: +target, slot } : action === 'release' || action === 'take' ? { slot } : {}),
+    }
+    if (await act(action, values)) close()
+  }
+  const cancel = action.startsWith('cancel')
+  return (
+    <Modal title={labels[action] + ' №' + r.number + '?'} close={() => !busy && close()}>
+      <b>{r.title}</b>
+      <p>{period(r)}</p>
+      {cancel && (
+        <Notice>Резерв освободится.{r.links.length ? ' Связанная заявка сохранится.' : ''}</Notice>
+      )}
+      {action === 'decline' && (
+        <div className="chips">
+          {cfg?.data.refusals.map((x) => (
+            <button key={x} onClick={() => set(x)}>
+              {x}
+            </button>
+          ))}
+        </div>
+      )}
+      {action === 'correct' && (
+        <Notice>
+          На исправление будет 8 часов. Затем резерв освободится.{' '}
+          {Date.parse(r.start) - Date.parse(b.now) < 28800000 &&
+            'До встречи осталось меньше 8 часов. Обсуди перенос с автором.'}
+        </Notice>
+      )}
+      {suggestions && (
+        <>
+          <Notice>До принятия нового времени исходный резерв остаётся за автором.</Notice>
+          {options.map((option, i) => {
+            const patch = (patch: Partial<Period & { kind: Kind }>) =>
+              change(options.map((v, k) => (k === i ? { ...v, ...patch } : v)))
+            return (
+              <div key={i} className="stack subcard">
+                {r.kind !== 'equipment' && (
+                  <label className="field">
+                    Студия
+                    <select value={option.kind} onChange={(e) => patch({ kind: e.target.value as Kind })}>
+                      <option>626</option>
+                      <option>628</option>
+                    </select>
+                  </label>
+                )}
+                <When
+                  value={option.start}
+                  label="Начало"
+                  id={'try-start' + i}
+                  set={(start) => patch({ start })}
+                />
+                <When value={option.end} label="Конец" id={'try-end' + i} set={(end) => patch({ end })} />
+                {options.length > 1 && (
+                  <button className="textlink" onClick={() => change(options.filter((_, k) => k !== i))}>
+                    Убрать окно
+                  </button>
+                )}
+              </div>
+            )
+          })}
+          {options.length < 10 && (
+            <Button
+              kind="secondary"
+              onClick={() => change([...options, { start: '', end: '', kind: r.kind }])}
+            >
+              Ещё вариант
+            </Button>
+          )}
+        </>
+      )}
+      {reasonRequired && (
+        <TextField
+          label={action === 'correct' ? 'Что исправить' : 'Причина'}
+          value={reason}
+          onChange={set}
+          rows={3}
+          limit={400}
+        />
+      )}
+      {person && staff && (
+        <label className="field">
+          Сотрудник
+          <select value={target} onChange={(e) => pick(e.target.value)}>
+            <option value="">Выбери</option>
+            {staff.team
+              .filter((x) => action === 'assign' || x.id !== b.me.id)
+              .map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+      {err && <Notice tone="error">{err}</Notice>}
+      <Button kind="secondary" disabled={busy} onClick={close}>
+        {cancel ? 'Оставить' : 'Назад'}
+      </Button>
+      <Button
+        disabled={busy}
+        kind={cancel || action === 'decline' ? 'danger' : 'primary'}
+        onClick={() => void submit()}
+      >
+        {labels[action]}
+      </Button>
+    </Modal>
+  )
+}
+
+function ComposeCopy({ r, close, path }: { r: Booking; close: () => void; path: string }) {
+  const { send, go, b, busy } = useApp()
+  const { data: d, error, retry } = useLoad<CartSnapshot>('/rental/draft', b.revision)
+  const [warning, warn] = useState('')
+  const repeat = r.kind === 'equipment'
+  const write = async (keep: boolean) => {
+    if (!d) return
+    const cart = repeat
+      ? { ...initialCart(), items: r.items }
+      : {
+          ...(keep && d.data ? d.data : initialCart()),
+          title: r.title,
+          org: r.org,
+          start: r.start,
+          end: r.end,
+          linked: r.number,
+        }
+    const ok = await send(
+      '/rental/draft',
+      { version: d.version, data: cart },
+      { method: 'PUT', onError: (e) => warn(e.message) },
+    )
+    if (ok) {
+      close()
+      go(path)
+    }
+  }
+  return (
+    <Modal title={repeat ? 'Повторить состав?' : 'Подготовить комплект?'} close={() => !busy && close()}>
+      {!d ? (
+        <Loading error={error} retry={retry} />
+      ) : (
+        <>
+          {d.data && <Notice>Уже есть черновик. Выбери, что с ним сделать.</Notice>}
+          <p>
+            {repeat
+              ? 'Скопируем только модели и количество. Условия и номера останутся в прежней заявке.'
+              : 'Перенесём название, организацию и время студии. Оборудование резервируется отдельно при отправке.'}
+          </p>
+          {!repeat && d.data && (
+            <Button disabled={busy} onClick={() => void write(true)}>
+              Сохранить текущий состав
+            </Button>
+          )}
+          <Button disabled={busy} kind={d.data ? 'secondary' : 'primary'} onClick={() => void write(false)}>
+            {d.data ? 'Заменить черновик' : 'Продолжить'}
+          </Button>
+          <Button disabled={busy} kind="plain" onClick={close}>
+            Не менять
+          </Button>
+          {warning && <Notice tone="error">{warning}</Notice>}
+        </>
+      )}
+    </Modal>
+  )
+}
+
+function TeamActions({
+  r,
+  open,
+  act,
+}: {
+  r: Booking
+  open: (action: string, slot?: string) => void
+  act: Action
+}) {
+  const { b, go, busy } = useApp()
+  const s = r.staff!
+  const gear = r.kind === 'equipment'
+  const unassigned = !s.opener && !s.receiver
+  return (
+    <div className="panel stack">
+      <h2>Работа команды</h2>
+      <button className="row" onClick={() => go('people/' + s.owner.id)}>
+        <div>
+          <b>{fullName(s.owner.profile)}</b>
+          <small>
+            {s.owner.label} · {s.owner.profile.org.join(', ')}
+          </small>
+        </div>
+        <ChevronRight />
+      </button>
+      <div className="tags">
+        {s.shortNotice && <Tag>Менее 48 ч до начала</Tag>}
+        {s.saturday && <Tag>Суббота</Tag>}
+        {r.needs.includes('Помощь Media Tech') && <Tag>Помощь Media Tech</Tag>}
+      </div>
+      {s.canDecide && r.status === 'pending' && !r.offer && (
+        <>
+          <Button onClick={() => open('approve')}>Согласовать</Button>
+          {unassigned && (
+            <Button kind="secondary" onClick={() => open('approve_take')}>
+              Согласовать и взять
+            </Button>
+          )}
+        </>
+      )}
+      {s.canPropose && r.status !== 'correction' && (
+        <Button kind="secondary" onClick={() => open('propose')}>
+          Предложить перенос
+        </Button>
+      )}
+      {s.canDecide && r.status !== 'correction' && !r.offer && (
+        <Button kind="secondary" onClick={() => open('correct')}>
+          Вернуть на доработку
+        </Button>
+      )}
+      {s.canDecline && (
+        <Button kind="danger" onClick={() => open('decline')}>
+          Отказать
+        </Button>
+      )}
+      {s.canCancel && !r.mine && (
+        <Button kind="danger" onClick={() => open('cancel_staff')}>
+          Отменить бронь
+        </Button>
+      )}
+      {!r.closed && (
+        <>
+          {unassigned && ['approved', 'issued', 'returned', 'problem'].includes(r.status) && (
+            <Button onClick={() => open('take')}>Взять задачу</Button>
+          )}
+          {b.rights.senior && (
+            <Button kind="secondary" onClick={() => open('assign')}>
+              Назначить куратора
+            </Button>
+          )}
+          {s.curator === b.me.id && (
+            <div className="chips">
+              <button onClick={() => open('transfer')}>Передать коллеге</button>
+              <button onClick={() => open('release')}>Освободить</button>
+            </div>
+          )}
+          {(['opener', 'receiver'] as Visit[])
+            .filter((slot) => slot === 'receiver' || !r.issued)
+            .map((slot) => (
+              <section className="subcard stack tight" key={slot}>
+                <h3>
+                  {titleSlot(r.kind, slot)} ·{' '}
+                  {slot === 'opener' ? r.opener || 'Свободно' : r.receiver || 'Свободно'}
+                </h3>
+                {s[slot] === b.me.id && r.reconfirm.includes(slot) && (
+                  <>
+                    <p>Подтверди новое время.</p>
+                    <div className="chips">
+                      <button disabled={busy} onClick={() => void act('confirm', { slot, accept: true })}>
+                        Подтверждаю
+                      </button>
+                      <button disabled={busy} onClick={() => void act('confirm', { slot, accept: false })}>
+                        Не могу
+                      </button>
+                    </div>
+                  </>
+                )}
+                <div className="chips">
+                  {s[slot] === b.me.id && (
+                    <>
+                      <button onClick={() => open('transfer', slot)}>Передать</button>
+                      <button onClick={() => open('release', slot)}>Освободить</button>
+                    </>
+                  )}
+                  {!s[slot] && ['approved', 'issued', 'returned', 'problem'].includes(r.status) && (
+                    <button onClick={() => open('take', slot)}>Взять</button>
+                  )}
+                  {b.rights.senior && <button onClick={() => open('assign', slot)}>Назначить</button>}
+                </div>
+              </section>
+            ))}
+          {s.invitations.map((x) => (
+            <div key={x.id} className="stack tight">
+              <small>
+                {x.sender} предлагает передачу ·{' '}
+                {x.slot === 'both' ? 'Обе встречи' : titleSlot(r.kind, x.slot as Visit)}
+              </small>
+              {x.recipient === b.me.id && (
+                <div className="chips">
+                  <button
+                    disabled={busy}
+                    onClick={() => void act('answer_transfer', { accept: true, invite: x.id })}
+                  >
+                    Принять
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() => void act('answer_transfer', { accept: false, invite: x.id })}
+                  >
+                    Отклонить
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+      <details className="rent-details">
+        <summary>Хронология · {s.history.length}</summary>
+        {s.history.map((h) => (
+          <div className="stack tight timeline-item" key={h.version}>
+            <small>
+              {date(h.at)} · {h.actor || 'Система'}
+            </small>
+            <b>{h.event}</b>
+            {typeof h.detail.reason === 'string' && <ReadMore text={h.detail.reason} />}
+            {Object.entries(h.detail.changes || {})
+              .filter(([k]) =>
+                [
+                  'starts',
+                  'ends',
+                  'note',
+                  'purpose',
+                  'items',
+                  'kind',
+                  'status',
+                  'opener',
+                  'receiver',
+                ].includes(k),
+              )
+              .map(([k, vals]) => {
+                const fields: Record<string, string> = {
+                  starts: 'Начало',
+                  ends: 'Конец',
+                  note: 'Комментарий',
+                  purpose: 'Цель',
+                  items: 'Состав',
+                  kind: 'Раздел',
+                  status: 'Состояние',
+                  opener: gear ? 'Выдача' : 'Открытие',
+                  receiver: 'Приём',
+                }
+                const display = (v: unknown) => {
+                  if (!v) return '—'
+                  if (k === 'starts' || k === 'ends') return date(new Date(Number(v) * 1000).toISOString())
+                  if (k === 'opener' || k === 'receiver')
+                    return s.team.find((t) => t.id === v)?.name || 'Сотрудник №' + v
+                  if (k === 'items')
+                    return (
+                      Object.entries(JSON.parse(String(v)))
+                        .map(([id, q]) => (r.models[id] || 'Модель №' + id) + ' × ' + q)
+                        .join(', ') || '—'
+                    )
+                  if (k === 'kind') return kinds[v as Kind]
+                  if (k === 'status')
+                    return (
+                      (
+                        {
+                          pending: 'На проверке',
+                          correction: 'Доработка',
+                          approved: 'Согласована',
+                          issued: 'Передано',
+                          returned: 'Ожидает приёма',
+                          problem: 'Расхождение',
+                          declined: 'Отказ',
+                          cancelled: 'Отмена',
+                          closed: 'Завершена',
+                          expired: 'Срок истёк',
+                        } as Record<string, string>
+                      )[String(v)] || 'Изменено'
+                    )
+                  return String(v)
+                }
+                return (
+                  <small key={k}>
+                    {fields[k]} · {(vals as unknown[]).map(display).join(' → ')}
+                  </small>
+                )
+              })}
+          </div>
+        ))}
+      </details>
+    </div>
+  )
+}
+
+export default function BookingCard({ id }: { id: number }) {
+  const { b, busy, go, send, toast } = useApp()
+  const info = useLoad<Booking>('/rental/booking/' + id, b.revision)
+  const { data: policy } = useLoad<PolicyResponse>('/rental/policy', b.revision)
+  const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
+  const [dialog, show] = useState<{ action: string; slot: string; version: number }>()
+  const [copy, setCopy] = useState(''),
+    [kit, setKit] = useState(false),
+    [error, warn] = useState('')
+  const r = info.data
+  if (!r)
+    return (
+      <div className="narrow stack">
+        <PageTitle title="Заявка" back />
+        <Loading error={info.error} retry={info.retry} />
+      </div>
+    )
+  const gear = r.kind === 'equipment'
+  const open = (action: string, slot = 'both') => {
+    show({ action, slot, version: r.version })
+    warn('')
+  }
+  const act: Action = async (action, opts = {}) => {
+    const result = await send(
+      '/rental/booking/' + id,
+      { action, version: dialog?.version ?? r.version, ...opts },
+      {
+        onError: (e) => {
+          warn(Object.values(e.fields)[0] || e.message)
+          toast(e.message)
+          info.retry()
+        },
+      },
+    )
+    if (result) {
+      warn('')
+      info.retry()
+      return true
+    }
+    return false
+  }
+  return (
+    <div className="wide stack rent-page">
+      <PageTitle title={kinds[r.kind] + ' №' + id} back>
+        <Tag tone={r.status === 'approved' || r.status === 'closed' ? 'good' : 'accent'}>{r.label}</Tag>
+      </PageTitle>
+      <div className="cols">
+        <div className="stack">
+          <div className="panel stack">
+            <div>
+              <h2>{r.title}</h2>
+              <small>
+                {r.org}
+                {r.purpose ? ' · ' + r.purpose : ''}
+              </small>
+            </div>
+            <div className="time-box">
+              <Clock3 size={22} />
+              <div>
+                <b>{period(r)}</b>
+                <small>Москва · {Math.round((Date.parse(r.end) - Date.parse(r.start)) / 60000)} мин</small>
+              </div>
+            </div>
+            <Notice tone={r.approved ? 'success' : 'info'}>{r.next}</Notice>
+            {r.reason && !r.closed && <ReadMore text={r.reason} />}
+            {r.approved && <small>Согласована {date(r.approved)}</small>}
+            {!r.closed &&
+              (['opener', 'receiver'] as const).map((slot) => {
+                const contact = slot === 'opener' ? r.opening : r.receiving
+                return (
+                  <div key={slot} className="visit-contact">
+                    <span>{titleSlot(r.kind, slot)}</span>
+                    <div>
+                      <b>{contact?.name || 'Ожидается назначение'}</b>
+                      {!!contact?.username && <small>@{contact.username}</small>}
+                    </div>
+                  </div>
+                )
+              })}
+            {r.note && (
+              <>
+                <b>Комментарий</b>
+                <ReadMore text={r.note} />
+              </>
+            )}
+            {r.responsible && <Tag>Ответственный за медиа</Tag>}
+            {r.offer && (
+              <div className="subcard stack">
+                <h3>Предложен перенос</h3>
+                <ReadMore text={r.offer.reason} />
+                {r.offer.options.map((o, i) => {
+                  const same = o.kind === r.kind,
+                    rule = o.kind === 'equipment' ? null : policy?.data[o.kind]
+                  const needs = rule ? r.needs.filter((x) => rule.needs.includes(x)) : r.needs
+                  return (
+                    <div key={i} className="stack tight">
+                      <b>
+                        {kinds[o.kind]} · {period(o)}
+                      </b>
+                      {!same && rule && (
+                        <>
+                          <p>{rule.equipment}</p>
+                          {needs.length !== r.needs.length && (
+                            <p>Без опций · {r.needs.filter((x) => !needs.includes(x)).join(', ')}</p>
+                          )}
+                        </>
+                      )}
+                      {r.mine && (
+                        <Button
+                          disabled={busy}
+                          onClick={() => void act('accept_offer', { index: i, ...(gear ? {} : { needs }) })}
+                        >
+                          Принять время
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {error && <Notice tone="error">{error}</Notice>}
+            {r.canEdit && (
+              <Button kind="secondary" arrow onClick={() => go('amend/' + id)}>
+                {r.status === 'correction' ? 'Исправить заявку' : 'Изменить заявку'}
+              </Button>
+            )}
+            {!r.closed && ['issued', 'approved', 'returned', 'problem'].includes(r.status) && (
+              <Button arrow onClick={() => go('work/' + id)}>
+                <ClipboardCheck size={18} />
+                {r.staff
+                  ? gear && r.status === 'approved'
+                    ? 'Собрать комплект и выдать'
+                    : 'Выдача и приём'
+                  : r.canReturn
+                    ? gear
+                      ? 'Вернуть оборудование'
+                      : 'Сдать студию'
+                    : 'Передача и возврат'}
+              </Button>
+            )}
+            <Button kind="secondary" onClick={() => go('chat/' + id)}>
+              <MessageCircle size={18} />
+              Чат заявки {counts?.bookings?.[r.number] ? '· ' + counts.bookings[r.number] : ''}
+            </Button>
+            {r.approved && !r.closed && <CalendarLinks r={r} />}
+            {r.canCancel && (
+              <Button kind="danger" onClick={() => open('cancel')}>
+                Отменить заявку
+              </Button>
+            )}
+          </div>
+          {r.staff && <TeamActions r={r} open={open} act={act} />}
+        </div>
+        <div className="stack">
+          <div className="panel stack">
+            <h2>{gear ? 'Состав' : 'Подготовка студии'}</h2>
+            {gear ? (
+              <>
+                {Object.entries(r.items).map(([k, v]) => (
+                  <div key={k} className="row">
+                    <b>{r.models[k] || 'Модель №' + k}</b>
+                    <Tag>{v} шт.</Tag>
+                  </div>
+                ))}
+                {r.mine && (
+                  <>
+                    <Button kind="secondary" onClick={() => setKit(true)}>
+                      <Layers3 size={18} />
+                      Сохранить как набор
+                    </Button>
+                    {r.closed && (
+                      <Button onClick={() => setCopy('gear-cart')}>
+                        <Repeat2 size={18} />
+                        Повторить состав
+                      </Button>
+                    )}
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="tags">
+                  {r.needs.length ? (
+                    r.needs.map((x) => <Tag key={x}>{x}</Tag>)
+                  ) : (
+                    <p>Без дополнительных пожеланий</p>
+                  )}
+                </div>
+                {r.assistance && <ReadMore text={r.assistance} />}
+                {r.mine && !r.closed && (
+                  <>
+                    <Button onClick={() => setCopy('catalog')}>
+                      <Camera size={19} />
+                      Подобрать оборудование
+                    </Button>
+                    <Button kind="secondary" onClick={() => setCopy('kits')}>
+                      Готовые наборы
+                    </Button>
+                  </>
+                )}
+                {r.actualOpener && <p>Открыл · {r.actualOpener}</p>}
+                {r.actualReceiver && <p>Принял · {r.actualReceiver}</p>}
+              </>
+            )}
+            {r.movements.map((m, i) => (
+              <div className="subcard" key={i}>
+                <b>
+                  {m.model}
+                  {m.number ? ' №' + m.number : ''}
+                </b>
+                <small>
+                  Выдача · {date(m.issued)} · {m.issuer}
+                </small>
+                <small>
+                  {m.received ? 'Приём · ' + date(m.received) + ' · ' + m.receiver : 'На руках'}
+                </small>
+              </div>
+            ))}
+            {r.submitted && <p>Сдача заявлена {date(r.submitted)}</p>}
+            {r.closed && <p>Закрыта {date(r.closed)}</p>}
+          </div>
+          {r.links.length > 0 && (
+            <div className="panel stack">
+              <h2>Та же съёмка</h2>
+              <small>У каждой заявки своё решение. Перенос или отмена не меняют вторую бронь.</small>
+              {r.links.map((x) => (
+                <SummaryCard key={x.number} row={x} />
+              ))}
+            </div>
+          )}
+          <Button kind="plain" onClick={() => go('ask/' + r.number)}>
+            Вопрос по заявке
+          </Button>
+        </div>
+      </div>
+      {kit && <SaveKit items={r.items} close={() => setKit(false)} />}
+      {copy && <ComposeCopy r={r} close={() => setCopy('')} path={copy} />}
+      {dialog && (
+        <BookingDialog
+          r={r}
+          action={dialog.action}
+          slot={dialog.slot}
+          act={act}
+          close={() => show(undefined)}
+        />
+      )}
+    </div>
+  )
+}

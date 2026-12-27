@@ -1,0 +1,13 @@
+<svg width="320" height="210" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 210">
+<defs>
+ <linearGradient id="top" x1="0" x2="0.9" y1="0" y2="1"><stop stop-color="#bdb6da"/><stop offset="1" stop-color="#52476c"/></linearGradient>
+ <linearGradient id="case" x1="0" x2="1" y1=".1" y2=".6"><stop stop-color="#575277"/><stop offset=".58" stop-color="#302944"/><stop offset="1" stop-color="#1b1730"/></linearGradient>
+ <linearGradient id="metal" x1=".1" x2=".8" y1=".3" y2=".9"><stop stop-color="#aaa7c8"/><stop offset=".27" stop-color="#46425d"/><stop offset=".67" stop-color="#141327"/><stop offset="1" stop-color="#554e6a"/></linearGradient>
+ <linearGradient id="light"><stop stop-color="#faf5ff"/><stop offset=".4" stop-color="#e0b4ff"/><stop offset="1" stop-color="#8f6dff"/></linearGradient>
+ <radialGradient id="glass" cx=".62" cy=".36" r=".75"><stop stop-color="#7edcf4"/><stop offset=".18" stop-color="#7557ce"/><stop offset=".59" stop-color="#271660"/><stop offset="1" stop-color="#141326"/></radialGradient>
+ <radialGradient id="shadow"><stop stop-color="#412078" stop-opacity=".38"/><stop offset="1" stop-color="#442378" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="153" cy="183" rx="125" ry="17" fill="url(#shadow)"/>
+<g fill="url(#case)" stroke="#211938" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"><path d="M160 65 V120 M160 91 L90 170 M160 91 L221 177 M160 91 L150 180" stroke-width="10"/>
+    <path d="M161 65 V100 M160 91 L92 170 M160 91 L223 177 M160 91 L152 180" stroke="#766e96" stroke-width="3"/>
+    <path d="M120 133 l7 5 M191 144 l9 -5 M149 134 h9" stroke="#bf8cff" stroke-width="6"/><rect x="136" y="47" width="49" height="48" rx="12"/><rect x="120" y="34" width="79" height="16" rx="7"/><path d="M167 65L237 37" stroke-width="9"/><path d="M216 45 L240 35" stroke="#a27bf6" stroke-width="12"/></g></svg>

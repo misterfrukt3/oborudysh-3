@@ -1,0 +1,690 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRight, CalendarDays, Camera, Check, ChevronRight, Layers3, ShoppingBag } from 'lucide-react'
+import { date, Button, Loading, Notice, PageTitle, Tag, useApp, useLoad, focusField } from './ui'
+import {
+  type Booking,
+  type Cart,
+  type CartSnapshot,
+  type Kit,
+  type Model,
+  caption,
+  day,
+  iso,
+  matchText,
+  qty,
+  time,
+} from './bookingTypes'
+import { TextField, useFilter } from './fields'
+import { Availability, CartList, Compatibility, KitList, Quantity, SaveKit } from './gearParts'
+import { command } from './api'
+import { useCart } from './cart'
+import {
+  EventFields,
+  firstCell,
+  firstOfMonth,
+  MonthGrid,
+  PeriodInputs,
+  PlanNotices,
+  ReviewChange,
+  ReviewPeriod,
+  usePlanning,
+} from './planning'
+
+const purposes = ['Интервью', 'Видео', 'Фото', 'Подкаст', 'Трансляция', 'Другое']
+const empty = { version: 0, data: null, updated: null }
+export default function Gear({ original }: { original?: Booking }) {
+  const { b } = useApp()
+  const server = useLoad<CartSnapshot>(original ? null : '/rental/draft', b.revision)
+  if (!original && !server.data) return <Loading error={server.error} retry={server.retry} />
+  return <GearForm key={original?.number || b.me.id} server={server.data || empty} original={original} />
+}
+
+function GearForm({ original, server }: { original?: Booking; server: CartSnapshot }) {
+  const { route, go, b, send, busy, back, toast } = useApp()
+  const [step, stage] = useState('gear-cart')
+  const page = original ? step : route
+  const kitList = useLoad<{ items: Kit[] }>(page === 'kits' ? '/rental/kits' : null, b.revision)
+  const [kit, saveKit] = useState(false)
+  const [sort, setSort] = useFilter('catalog.order', 'gear')
+  const [cat, filter] = useFilter('catalog.category', '')
+  const [q, search] = useFilter('catalog.query', '')
+  const [error, warn] = useState('')
+  const [errs, errors] = useState<Record<string, string>>({})
+  const [locked, lock] = useState(false)
+  const guard = useRef(false)
+  const state = useCart(server, original)
+  const { value: d } = state
+  const hasTime = !!(d.start && d.end)
+  const validTime = hasTime && Date.parse(d.end) > Date.parse(d.start)
+  const [from, pickStart] = useState(true)
+  const [month, move] = useState(firstOfMonth(day(d.start || b.now)))
+  const [highlight, highlightModel] = useState<number>()
+  const model = page.startsWith('model/') ? Number(page.split('/')[1]) : undefined
+  const selected = model || highlight
+  const calendar = page === 'gear-time' || !!model
+  const query = usePlanning({
+    kind: 'equipment',
+    items: { ...d.items, ...(selected && !d.items[selected] ? { [selected]: 1 } : {}) },
+    responsible: d.responsible,
+    ...(validTime ? { start: d.start, end: d.end } : {}),
+    exclude: original?.number,
+    ...(calendar ? { month: firstCell(month), model: selected } : {}),
+  })
+  const data = query.data
+  const models = data?.models || []
+  const active = models.find((x) => x.id === model)
+  const counts = Object.entries(d.items)
+  const amount = qty(d.items)
+  const bad = counts.some(([k, v]) => {
+    const m = models.find((x) => String(x.id) === k)
+    return !m?.allowed || v > m.available
+  })
+  const patch = (v: Partial<Cart>) => {
+    state.change(v)
+    errors({})
+    warn('')
+  }
+  const navigate = (path: string, replace = false) => {
+    warn('')
+    errors({})
+    if (original) {
+      stage(path)
+      document.querySelector('.work')?.scrollTo(0, 0)
+    } else go(path, replace)
+  }
+  const shortage =
+    validTime && !query.pending
+      ? (m: Model, n: number) => {
+          toast(
+            'На весь срок свободно ' +
+              m.available +
+              ' из ' +
+              n +
+              '. Выбери другое время или уменьши количество.',
+          )
+          void command('/reports/demand', {
+            model: m.id,
+            quantity: n,
+            starts: d.start,
+            ends: d.end,
+            booking: original?.number,
+          }).catch(() => toast('Не удалось передать сведения о нехватке. Состав сохранён.'))
+        }
+      : undefined
+  const add = (k: string, n: number) => {
+    const items = { ...d.items }
+    if (n > 0) items[k] = n
+    else delete items[k]
+    patch({ items })
+  }
+  const open = (m: Model) => navigate('model/' + m.id)
+  const toTime = (id?: number) => {
+    highlightModel(id)
+    pickStart(true)
+    move(firstOfMonth(day(d.start || b.now)))
+    navigate('gear-time')
+  }
+  const next = (current: string) => {
+    if (current === 'gear-time') {
+      if (!validTime) {
+        warn('Укажи выдачу и возврат. Возврат должен быть позже выдачи.')
+        return
+      }
+      if (highlight) {
+        const id = highlight
+        highlightModel(undefined)
+        navigate('model/' + id, true)
+        return
+      }
+      navigate(amount ? 'gear-cart' : 'catalog', true)
+    } else if (!hasTime) toTime()
+    else navigate('gear-details')
+  }
+  function pick(date: string) {
+    if (from || !d.start || date < day(d.start)) {
+      const start = iso(date, time(d.start) || '10:00')
+      patch({ start, end: date > day(d.end) ? '' : d.end })
+      pickStart(false)
+    } else {
+      patch({ end: iso(date, time(d.end) || '18:00') })
+      pickStart(true)
+    }
+  }
+  const list = models.filter((m) => (!cat || m.category === cat) && matchText(m.search, q))
+  const responsibility = (
+    <label className="check">
+      <input
+        type="checkbox"
+        checked={d.responsible}
+        disabled={!!original}
+        onChange={(e) => patch({ responsible: e.target.checked })}
+      />
+      <span>
+        Ответственный за медиа<small>Только для этой съёмки. Не открывает специальную технику.</small>
+      </span>
+    </label>
+  )
+  const message = (
+    <>
+      {state.state === 'conflict' && (
+        <Notice tone="error">
+          <p>Комплект изменили на другом устройстве. Текущий ввод сохранён отдельно.</p>
+          <Button kind="secondary" onClick={state.reset}>
+            Загрузить актуальную версию
+          </Button>
+        </Notice>
+      )}
+      {(state.state === 'offline' || state.state === 'invalid') && (
+        <Notice tone="error">
+          <p>{state.message} Ввод остался в этой вкладке.</p>
+          <Button kind="plain" onClick={() => void state.flush()}>
+            Повторить сохранение
+          </Button>
+        </Notice>
+      )}
+      {query.error && (
+        <Notice tone="error">
+          {query.error}
+          <Button kind="secondary" onClick={query.retry}>
+            Обновить
+          </Button>
+        </Notice>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+    </>
+  )
+  const commit = async () => {
+    if (guard.current || busy || locked || state.state === 'conflict') return
+    if (!validTime || !amount || bad || query.pending || query.error || data?.error) {
+      warn('Проверь время и доступность комплекта.')
+      return
+    }
+    const missing = !d.title.trim() ? 'title' : !d.org ? 'org' : ''
+    if (missing) {
+      errors({ [missing]: 'Заполни поле' })
+      focusField(missing)
+      return
+    }
+    guard.current = true
+    lock(true)
+    try {
+      if (!(await state.flush())) return
+      const body = original
+        ? {
+            action: 'edit',
+            items: d.items,
+            note: d.note,
+            own: d.own,
+            purpose: d.purpose,
+            start: d.start,
+            end: d.end,
+            version: original.version,
+          }
+        : { ...d, kind: 'equipment', draftVersion: state.version.current }
+      const result = await send(
+        original ? '/rental/booking/' + original.number : '/rental/bookings',
+        body,
+        {
+          onError: (e) => {
+            warn(e.message)
+            errors(e.fields)
+            query.retry()
+            focusField(Object.keys(e.fields)[0] || 'form')
+          },
+        },
+      )
+      if (result) {
+        state.clear()
+        go('booking/' + result.number, true)
+      }
+    } finally {
+      guard.current = false
+      lock(false)
+    }
+  }
+  useEffect(() => {
+    if (!model && page !== 'gear-time') highlightModel(undefined)
+  }, [page, model])
+  if (!data)
+    return (
+      <div className="wide stack">
+        <PageTitle title="Техника" back />
+        <Loading error={query.error} retry={query.retry} />
+      </div>
+    )
+  const inCart = <CartList d={d} models={models} change={add} open={open} shortage={shortage} />
+  const status = (
+    <small className="cart-status">
+      {original
+        ? 'Правка заявки №' + original.number
+        : state.state === 'saving'
+          ? 'Сохраняем состав…'
+          : state.state === 'saved'
+            ? 'Черновик сохранён'
+            : server.updated
+              ? 'Изменён ' + date(server.updated)
+              : 'Без резерва до отправки'}
+    </small>
+  )
+  const cartCta = (
+    <button type="button" className="button primary wide-btn" onClick={() => navigate('gear-cart')}>
+      <ShoppingBag size={21} />
+      Корзина · {amount}
+      <ArrowRight size={19} />
+    </button>
+  )
+  const title =
+    page === 'catalog'
+      ? 'Техника'
+      : page === 'gear-cart'
+        ? 'Корзина'
+        : page === 'gear-time'
+          ? 'Срок выдачи'
+          : page === 'kits'
+            ? 'Готовые наборы'
+            : model
+              ? 'Карточка модели'
+              : original
+                ? 'Изменить заявку'
+                : 'Детали и отправка'
+  return (
+    <div
+      className={'wide stack rent-page ' + (page === 'catalog' ? 'catalog-view' : '')}
+      data-pending={locked || undefined}
+    >
+      <PageTitle title={title} back={!original}>
+        {original ? (
+          <button className="textlink" onClick={() => (step === 'gear-cart' ? back() : stage('gear-cart'))}>
+            Назад
+          </button>
+        ) : null}
+      </PageTitle>
+      <div className="stack" inert={locked || busy}>
+        {message}
+        {original &&
+          original.version !== server.version &&
+          original.status === 'correction' &&
+          original.reason && <Notice>{original.reason}</Notice>}
+        {page === 'catalog' ? (
+          <>
+            <div className="rent-split">
+              <div className="stack">
+                <div className="tabs-order">
+                  <button
+                    aria-pressed={sort === 'time'}
+                    onClick={() => {
+                      setSort('time')
+                      toTime()
+                    }}
+                  >
+                    <CalendarDays size={18} />
+                    Сначала время
+                  </button>
+                  <button aria-pressed={sort === 'gear'} onClick={() => setSort('gear')}>
+                    <Camera size={18} />
+                    Сначала техника
+                  </button>
+                </div>
+                <div className="panel stack">
+                  <button className="row kit-shortcut" onClick={() => navigate('kits')}>
+                    <span>
+                      <Layers3 size={21} /> Готовые наборы
+                    </span>
+                    <ChevronRight size={19} />
+                  </button>
+                  <ReviewPeriod
+                    value={d}
+                    label={hasTime ? 'Изменить' : 'Выбрать срок'}
+                    choose={() => toTime()}
+                  />
+                  <TextField
+                    search
+                    label="Поиск по технике"
+                    value={q}
+                    placeholder="Модель, характеристика или синоним"
+                    onChange={search}
+                  />
+                  <div className="chips">
+                    <button aria-pressed={!cat} onClick={() => filter('')}>
+                      Все
+                    </button>
+                    {[...new Set(models.map((m) => m.category))].map((k) => (
+                      <button key={k} aria-pressed={cat === k} onClick={() => filter(k)}>
+                        {k}
+                      </button>
+                    ))}
+                  </div>
+                  {responsibility}
+                </div>
+                <div className="row">
+                  <h2>{cat || 'Все позиции'}</h2>
+                  <Tag>{list.length}</Tag>
+                </div>
+                {!list.length && (
+                  <div className="panel stack">
+                    <p>Ничего не нашлось.</p>
+                    {cat && (
+                      <Button kind="secondary" onClick={() => filter('')}>
+                        Искать во всех категориях
+                      </Button>
+                    )}
+                    <Button
+                      kind="plain"
+                      onClick={() => {
+                        search('')
+                        filter('')
+                      }}
+                    >
+                      Сбросить
+                    </Button>
+                  </div>
+                )}
+                <div className="model-grid">
+                  {list.map((m) => (
+                    <article key={m.id} className="model-tile panel">
+                      <button
+                        className="model-open"
+                        aria-label={'Открыть · ' + m.name}
+                        onClick={() => open(m)}
+                      >
+                        <div className="model-art">
+                          <img alt="" loading="lazy" decoding="async" src={m.photo} />
+                        </div>
+                        <b>{m.name}</b>
+                      </button>
+                      <Availability model={m} timed={validTime} asked={d.items[m.id]} />
+                      <Quantity
+                        model={m}
+                        amount={d.items[m.id] || 0}
+                        onChange={(n) => add(String(m.id), n)}
+                        onShortage={shortage ? (n) => shortage(m, n) : undefined}
+                      />
+                    </article>
+                  ))}
+                </div>
+              </div>
+              <aside className="panel stack side-cart">
+                <div className="row">
+                  <h2>Корзина</h2>
+                  <Tag>{amount} шт.</Tag>
+                </div>
+                {amount ? inCart : <p>Добавь нужные позиции. Количество можно изменить перед отправкой.</p>}
+                {status}
+                {cartCta}
+              </aside>
+            </div>
+            <div className="mobile-cart">{cartCta}</div>
+          </>
+        ) : page === 'gear-cart' ? (
+          <div className="cols">
+            <div className="panel stack">
+              <div className="row">
+                <h2>Состав</h2>
+                <Tag>
+                  {counts.length} поз. · {amount} шт.
+                </Tag>
+              </div>
+              {amount ? inCart : <p>В корзине пока пусто. Выбери технику или начни с набора.</p>}
+              <Button kind="secondary" onClick={() => navigate('catalog')}>
+                Подобрать технику
+              </Button>
+              {!amount && (
+                <Button kind="plain" onClick={() => navigate('kits')}>
+                  Готовые наборы
+                </Button>
+              )}
+              {amount > 0 && (
+                <Button kind="plain" onClick={() => saveKit(true)}>
+                  <Layers3 size={18} />
+                  Сохранить как набор
+                </Button>
+              )}
+              <Compatibility models={models} d={d} change={add} patch={patch} />
+            </div>
+            <div className="panel stack">
+              <h2>Срок и доступ</h2>
+              <ReviewPeriod
+                value={d}
+                choose={() => toTime()}
+                label={hasTime ? 'Изменить время' : 'Выбрать время'}
+              />
+              {hasTime && (
+                <Button kind="plain" onClick={() => patch({ start: '', end: '' })}>
+                  Убрать срок
+                </Button>
+              )}
+              {responsibility}
+              {hasTime && <PlanNotices plan={data} />}
+              {bad && (
+                <Notice tone="error">Часть комплекта недоступна. Остальные позиции сохранены.</Notice>
+              )}
+              {status}
+              <Button
+                disabled={!amount || (hasTime && (bad || !validTime || !!data.error))}
+                onClick={() => next(page)}
+                arrow
+              >
+                {hasTime ? 'Перейти к оформлению' : 'Указать срок'}
+              </Button>
+            </div>
+          </div>
+        ) : page === 'gear-time' ? (
+          <div className="cols">
+            <section className="panel stack">
+              <div className="tab-strip">
+                <button aria-pressed={from} onClick={() => pickStart(true)}>
+                  Выдача
+                </button>
+                <button aria-pressed={!from} onClick={() => pickStart(false)}>
+                  Возврат
+                </button>
+              </div>
+              <MonthGrid
+                month={month}
+                move={move}
+                from={day(d.start)}
+                to={day(d.end)}
+                days={data.days}
+                onPick={pick}
+              />
+              <small>
+                {hasTime
+                  ? 'Доступность для выбранной длительности'
+                  : 'Выбери начало и конец срока. Без точного времени показываем только график.'}
+              </small>
+            </section>
+            <div className="panel stack">
+              <h2>{selected ? models.find((m) => m.id === selected)?.name : 'Весь комплект'}</h2>
+              <PeriodInputs d={d} patch={patch} errors={{ ...data.fields, ...errs }} />
+              {d.start && data.days?.[day(d.start)] && (
+                <small>
+                  Выдача ·{' '}
+                  {data.days[day(d.start)].issue.map(([a, z]) => time(a) + '–' + time(z)).join(', ') ||
+                    'закрыта'}
+                </small>
+              )}
+              {model && <small>{caption(month)}</small>}
+              {hasTime && !validTime && <Notice tone="error">Выбери возврат позже выдачи.</Notice>}
+              <PlanNotices plan={data} pick={patch} />
+              {validTime && !data.error && !bad && !query.pending && (
+                <Notice tone="success">
+                  {amount || selected ? 'На этот срок всё доступно' : 'Передача разрешена. Выбери состав.'}
+                </Notice>
+              )}
+              {amount > 0 && inCart}
+              <Button arrow disabled={!validTime || query.pending} onClick={() => next(page)}>
+                Применить срок
+              </Button>
+              <Button
+                kind="plain"
+                onClick={() => {
+                  patch({ start: '', end: '' })
+                  navigate('catalog')
+                }}
+              >
+                Без срока
+              </Button>
+            </div>
+          </div>
+        ) : page === 'kits' ? (
+          kitList.data ? (
+            <KitList
+              d={d}
+              models={models}
+              kits={kitList.data.items}
+              patch={patch}
+              done={() => navigate('gear-cart')}
+            />
+          ) : (
+            <Loading error={kitList.error} retry={kitList.retry} />
+          )
+        ) : model ? (
+          active ? (
+            <div className="cols">
+              <div className="panel stack">
+                <div className="model-art big">
+                  <img alt="" src={active.photo} />
+                </div>
+                <Tag>{active.category}</Tag>
+                <h2>{active.name}</h2>
+                <p>{active.description}</p>
+                {active.specs && Object.keys(active.specs).length > 0 && (
+                  <dl className="spec-list">
+                    {Object.entries(active.specs).map(([field, value]) => (
+                      <div key={field}>
+                        <dt>{field}</dt>
+                        <dd>{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                <b>В комплекте</b>
+                <p>{active.contents}</p>
+                {active.guide && (
+                  <details>
+                    <summary>Как пользоваться</summary>
+                    <p>{active.guide}</p>
+                    {active.guideUrl && /^https:\/\//.test(active.guideUrl) && (
+                      <a rel="noopener noreferrer" target="_blank" href={active.guideUrl}>
+                        Открыть инструкцию
+                      </a>
+                    )}
+                  </details>
+                )}
+              </div>
+              <div className="panel stack">
+                <Availability model={active} timed={hasTime} asked={d.items[active.id]} />
+                <ReviewPeriod value={d} choose={() => toTime(active.id)} label="Выбрать время" />
+                <h3>Доступность модели</h3>
+                <MonthGrid
+                  month={month}
+                  move={move}
+                  from={day(d.start)}
+                  to={day(d.end)}
+                  days={data.days}
+                  onPick={(v) => {
+                    pick(v)
+                    highlightModel(active.id)
+                    navigate('gear-time')
+                  }}
+                />
+                {d.start &&
+                  data.timeline
+                    ?.filter((v) => day(v.end) >= day(d.start) && day(v.start) <= day(d.start))
+                    .map((v) => (
+                      <small key={v.start}>
+                        {day(v.start) < day(d.start) ? '00:00' : time(v.start)} –{' '}
+                        {day(v.end) > day(d.start) ? '24:00' : time(v.end)} · {v.available} шт.
+                      </small>
+                    ))}
+                <Quantity
+                  model={active}
+                  amount={d.items[active.id] || 0}
+                  onChange={(n) => add(String(active.id), n)}
+                  onShortage={shortage ? (n) => shortage(active, n) : undefined}
+                />
+                {cartCta}
+              </div>
+            </div>
+          ) : (
+            <Notice>Модель недоступна.</Notice>
+          )
+        ) : (
+          <div className="cols">
+            <div className="panel stack">
+              <h2>Детали съёмки</h2>
+              <EventFields data={d} patch={patch} locked={!!original} errors={errs} />
+              <div className="field">
+                <b>Цель съёмки · необязательно</b>
+                <div className="chips">
+                  {purposes.map((x) => (
+                    <button
+                      key={x}
+                      aria-pressed={d.purpose === x}
+                      onClick={() => patch({ purpose: d.purpose === x ? '' : x })}
+                    >
+                      {x}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {responsibility}
+            </div>
+            <div className="panel stack">
+              <h2>Проверь комплект</h2>
+              <ReviewPeriod value={d} choose={() => toTime()} />
+              {inCart}
+              <Button kind="secondary" onClick={() => navigate('gear-cart')}>
+                Изменить состав
+              </Button>
+              {original && (
+                <>
+                  <ReviewChange
+                    value={d}
+                    original={original}
+                    added={counts.some(([k, n]) => n > (original.items[k] || 0))}
+                  />
+                  <ul>
+                    {[...new Set([...Object.keys(original.items), ...Object.keys(d.items)])]
+                      .filter((k) => original.items[k] !== d.items[k])
+                      .map((k) => (
+                        <li key={k}>
+                          {original.models[k] || models.find((m) => m.id === +k)?.name} ·{' '}
+                          {original.items[k] || 0} → {d.items[k] || 0}
+                        </li>
+                      ))}
+                  </ul>
+                </>
+              )}
+              <PlanNotices plan={data} />
+              {status}
+              <p>Резерв появится после отправки. Решение администратора придёт отдельно.</p>
+              {error && (
+                <span className="error" role="alert" id="field-form" tabIndex={-1}>
+                  {error}
+                </span>
+              )}
+              <Button
+                disabled={
+                  busy ||
+                  locked ||
+                  !amount ||
+                  bad ||
+                  !!data.error ||
+                  query.pending ||
+                  !validTime ||
+                  state.state === 'conflict'
+                }
+                onClick={() => void commit()}
+              >
+                {locked ? 'Отправляем…' : original ? 'Сохранить изменения' : 'Отправить заявку'}
+                <Check size={18} />
+              </Button>
+            </div>
+          </div>
+        )}
+        {kit && <SaveKit items={d.items} close={() => saveKit(false)} />}
+      </div>
+    </div>
+  )
+}

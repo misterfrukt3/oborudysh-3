@@ -1,0 +1,395 @@
+import { useEffect, useRef, useState } from 'react'
+import { CalendarDays, ChevronLeft, ChevronRight, Clock3 } from 'lucide-react'
+import { asError, preview } from './api'
+import {
+  type Booking,
+  type Cart,
+  type GearDay,
+  type Period,
+  type Plan,
+  addDay,
+  caption,
+  day,
+  iso,
+  local,
+  period,
+  time,
+} from './bookingTypes'
+import { Button, Notice, Tag, useApp } from './ui'
+import { TextField } from './fields'
+
+export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
+  const { b } = useApp()
+  const request = body ? JSON.stringify(body) : ''
+  const [result, set] = useState<{ data?: T; error?: string; key: string }>({ key: '' })
+  const [turn, retry] = useState(0)
+  const key = request + '!' + b.revision + ':' + turn + ':' + refresh
+  useEffect(() => {
+    let active = true
+    if (!request) return
+    const timeout = setTimeout(
+      () =>
+        void preview<T>(JSON.parse(request))
+          .then((data) => {
+            if (active) set({ data, key })
+          })
+          .catch((e) => {
+            if (active) set({ error: asError(e).message, key })
+          }),
+      70,
+    )
+    return () => {
+      active = false
+      clearTimeout(timeout)
+    }
+  }, [key])
+  return { ...result, pending: key !== result.key, retry: () => retry((v) => v + 1) }
+}
+export function stash(key: string, value: unknown) {
+  try {
+    if (value === null) sessionStorage.removeItem(key)
+    else sessionStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    /* Disabled in some Telegram clients. The server still owns saved drafts. */
+  }
+}
+export function retrieve<T>(key: string): T | undefined {
+  try {
+    return JSON.parse(sessionStorage.getItem(key) || 'null') ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+export const initialCart = (org = '', source?: Booking): Cart => ({
+  title: source?.title || '',
+  org: source?.org || org,
+  note: source?.note || '',
+  items: source?.items || {},
+  responsible: source?.responsible || false,
+  start: source?.start || '',
+  end: source?.end || '',
+  purpose: source?.purpose || '',
+  own: source?.own || [],
+})
+export const firstOfMonth = (d: string) => d.slice(0, 7) + '-01'
+export const firstCell = (d: string) =>
+  addDay(firstOfMonth(d), -((new Date(firstOfMonth(d)).getUTCDay() + 6) % 7))
+export function MonthGrid({
+  month,
+  move,
+  from,
+  to,
+  onPick,
+  days,
+  room = false,
+}: {
+  month: string
+  move: (d: string) => void
+  from: string
+  to?: string
+  onPick: (d: string) => void
+  days?: Record<string, GearDay>
+  room?: boolean
+}) {
+  const { b } = useApp()
+  const now = day(b.now)
+  const first = firstCell(month)
+  const names = {
+    closed: 'Передача закрыта',
+    free: 'Комплект доступен',
+    busy: 'Ничего не доступно',
+    some: 'Доступна часть',
+    schedule: 'Открыто',
+  }
+  const step = (delta: number) => {
+    const date = new Date(firstOfMonth(month))
+    date.setUTCMonth(date.getUTCMonth() + delta)
+    move(date.toISOString().slice(0, 10))
+  }
+  return (
+    <div className="rent-month stack tight">
+      <div className="row">
+        <button
+          type="button"
+          className="round"
+          disabled={firstOfMonth(month) <= firstOfMonth(now)}
+          aria-label="Предыдущий месяц"
+          onClick={() => step(-1)}
+        >
+          <ChevronLeft />
+        </button>
+        <h3>{caption(month, { month: 'long', year: 'numeric' })}</h3>
+        <button type="button" className="round" aria-label="Следующий месяц" onClick={() => step(1)}>
+          <ChevronRight />
+        </button>
+      </div>
+      <div className="calendar-grid">
+        {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => (
+          <small key={d}>{d}</small>
+        ))}
+        {Array.from({ length: 42 }, (_, i) => {
+          const d = addDay(first, i)
+          const endpoint = d === from || d === to,
+            inside = from && to && d >= from && d <= to
+          const code = days?.[d]?.state
+          return (
+            <button
+              type="button"
+              key={d}
+              disabled={d < now}
+              aria-label={caption(d) + (code ? ', ' + names[code] : '')}
+              title={code ? names[code] : undefined}
+              aria-pressed={endpoint}
+              data-day={d}
+              data-mark={code}
+              className={[
+                d.slice(5, 7) !== month.slice(5, 7) ? 'other' : '',
+                endpoint ? 'edge' : '',
+                inside ? 'inside' : '',
+                d === from ? 'from' : '',
+                d === to ? 'to' : '',
+                d === now ? 'today' : '',
+              ].join(' ')}
+              onClick={() => onPick(d)}
+            >
+              <span>{Number(d.slice(8))}</span>
+            </button>
+          )
+        })}
+      </div>
+      {!room && (
+        <div className="legend-dots">
+          <small data-mark="free">Всё свободно</small>
+          <small data-mark="some">Часть</small>
+          <small data-mark="busy">Занято</small>
+          <small data-mark="closed">Закрыто</small>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function When({
+  value,
+  set,
+  label,
+  id,
+  onlyTime = false,
+  date: knownDate,
+  error,
+}: {
+  value: string
+  set: (v: string) => void
+  label: string
+  id: string
+  onlyTime?: boolean
+  date?: string
+  error?: string
+}) {
+  const [date, setDate] = useState(knownDate || day(value)),
+    [clock, setClock] = useState(time(value))
+  const own = useRef(false)
+  useEffect(() => {
+    if (!own.current || value) {
+      setDate(knownDate || day(value))
+      setClock(time(value))
+    }
+    own.current = false
+  }, [value, knownDate])
+  const update = (d: string, t: string) => {
+    own.current = true
+    setDate(d)
+    setClock(t)
+    set(iso(d, t))
+  }
+  return (
+    <fieldset className="field exact-time" id={'field-' + id}>
+      <legend>{label}</legend>
+      <div>
+        {!onlyTime && (
+          <input
+            type="date"
+            aria-label={'Дата · ' + label}
+            value={date}
+            onChange={(e) => update(e.target.value, clock)}
+          />
+        )}
+        <input
+          type="time"
+          step="60"
+          aria-label={'Время · ' + label}
+          value={clock}
+          onChange={(e) => update(knownDate || date, e.target.value)}
+        />
+      </div>
+      {error && <span className="error">{error}</span>}
+    </fieldset>
+  )
+}
+
+export function PeriodInputs({
+  d,
+  patch,
+  errors = {},
+}: {
+  d: Period
+  patch: (v: Partial<Period>) => void
+  errors?: Record<string, string>
+}) {
+  return (
+    <div className="stack tight">
+      <When
+        label="Выдача"
+        id="start"
+        value={d.start}
+        set={(v) => patch({ start: v })}
+        error={errors.start}
+      />
+      <When label="Возврат" id="end" value={d.end} set={(v) => patch({ end: v })} error={errors.end} />
+      <small>Точное время по Москве. Подготовка после приёма занимает 30 минут.</small>
+    </div>
+  )
+}
+
+export function PlanNotices({
+  plan,
+  error,
+  pick,
+}: {
+  plan?: Plan
+  error?: string
+  pick?: (v: Period) => void
+}) {
+  const message = error || plan?.error
+  return (
+    <>
+      {message && <Notice tone="error">{message}</Notice>}
+      {plan?.warnings?.length ? <Notice>{plan.warnings.join(' ')}</Notice> : null}
+      {pick && message && !!plan?.suggestions?.length && (
+        <div className="stack tight">
+          <b>Другие окна той же длительности</b>
+          {plan.suggestions.map((x) => (
+            <Button kind="secondary" key={x.start} onClick={() => pick(x)}>
+              <Clock3 size={18} />
+              {period(x)}
+            </Button>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+export function EventFields({
+  data,
+  patch,
+  locked = false,
+  errors = {},
+}: {
+  data: { title: string; org: string; note: string }
+  patch: (changes: { title?: string; org?: string; note?: string }) => void
+  locked?: boolean
+  errors?: Record<string, string>
+}) {
+  const { b } = useApp()
+  const orgs = b.me.profile?.org || []
+  return (
+    <div className="stack">
+      {locked ? (
+        <div className="subcard">
+          <strong>{data.title}</strong>
+          <p>{data.org}</p>
+          <small>После отправки название и организация зафиксированы.</small>
+        </div>
+      ) : (
+        <>
+          <TextField
+            id="title"
+            label="Мероприятие"
+            required
+            value={data.title}
+            onChange={(title) => patch({ title })}
+            placeholder="Например, интервью с командой"
+            error={errors.title}
+          />
+          <label className="field">
+            Организация мероприятия
+            <select id="field-org" value={data.org} onChange={(e) => patch({ org: e.target.value })}>
+              <option value="">Выбери организацию</option>
+              {orgs.map((k) => (
+                <option key={k} value={k}>
+                  {k === 'Другая' ? b.me.profile?.other || k : k}
+                </option>
+              ))}
+            </select>
+            {errors.org && <span className="error">{errors.org}</span>}
+          </label>
+        </>
+      )}
+      <TextField
+        id="note"
+        label="Комментарий для куратора"
+        rows={3}
+        limit={400}
+        value={data.note}
+        onChange={(note) => patch({ note })}
+        placeholder="Необязательно"
+        error={errors.note}
+      />
+    </div>
+  )
+}
+
+export function ReviewPeriod({
+  value,
+  choose,
+  label = 'Изменить время',
+}: {
+  value: Period
+  choose: () => void
+  label?: string
+}) {
+  const length = (Date.parse(value.end) - Date.parse(value.start)) / 60000
+  return (
+    <div className="time-box">
+      <CalendarDays size={23} />
+      <div>
+        <b>{period(value)}</b>
+        {length > 0 && (
+          <small>
+            Москва · {Math.floor(length / 60) > 0 ? Math.floor(length / 60) + ' ч ' : ''}
+            {length % 60 ? (length % 60) + ' мин' : ''}
+          </small>
+        )}
+      </div>
+      <button type="button" className="textlink" onClick={choose}>
+        {label}
+      </button>
+    </div>
+  )
+}
+
+export function ReviewChange({
+  original,
+  value,
+  added,
+}: {
+  original: Booking
+  value: Period
+  added: boolean
+}) {
+  const need =
+    local(original.start) !== local(value.start) ||
+    local(original.end) !== local(value.end) ||
+    added ||
+    original.status === 'correction'
+  return (
+    <div className="subcard stack tight">
+      <Tag>Заявка №{original.number}</Tag>
+      <small>Было · {period(original)}</small>
+      <b>Стало · {period(value)}</b>
+      <p>{need ? 'Потребуется новое согласование.' : 'Решение по заявке сохранится.'}</p>
+    </div>
+  )
+}

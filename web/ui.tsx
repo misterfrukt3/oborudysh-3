@@ -1,0 +1,614 @@
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { PropsWithChildren, ReactNode, ButtonHTMLAttributes } from 'react'
+import {
+  ArrowRight,
+  ChevronLeft,
+  Check,
+  Sun,
+  Moon,
+  MonitorSmartphone,
+  CircleHelp,
+  AlertCircle,
+  ArrowUpRight,
+  Copy,
+  X,
+  Send,
+  Camera,
+  Clapperboard,
+  Aperture,
+  ChevronDown,
+  RefreshCw,
+} from 'lucide-react'
+import type { PersonData, Diff, Shell, Rule, Contact, Staff } from './types'
+import { asError, read, tg, demo, reviewer } from './api'
+
+declare const __LOCAL_ART__: boolean
+
+export const Ctx = createContext<Shell>(null!)
+export const useApp = () => useContext(Ctx)
+export const labels: Record<string, string> = {
+  last: 'Фамилия',
+  first: 'Имя',
+  middle: 'Отчество',
+  org: 'Организации',
+  unit: 'Отделы Media BMSTU',
+  other: 'Название организации',
+  level: 'Уровень',
+  note: 'Комментарий для старшего',
+  username: 'Ник',
+  telegram: 'Связь с Telegram',
+  explanation: 'Пояснение для старшего',
+}
+export const staffName: Record<Staff, string> = {
+  none: 'Участник',
+  admin: 'Администратор',
+  senior: 'Старший администратор',
+}
+export const titles: Record<string, string> = {
+  home: 'Главная',
+  profile: 'Профиль',
+  admin: 'Админка',
+  people: 'Пользователи',
+  queue: 'Проверка анкет',
+  settings: 'Настройки',
+  sync: 'Сверка с таблицей',
+  notification: 'Уведомления',
+  tasks: 'Задачи админов',
+  day: 'План на день',
+  orders: 'Все заявки',
+  'talk/inbox': 'Обращения',
+  week: 'Неделя',
+  state: 'Состояние техники',
+}
+export const scopes: Record<string, string> = {
+  account: 'Аккаунт',
+  all: 'Все новые брони',
+  equipment: 'Техника',
+  '626': 'Студия 626',
+  '628': 'Студия 628',
+}
+export const fullName = (d: Partial<PersonData> | null) =>
+  [d?.last, d?.first, d?.middle].filter(Boolean).join(' ')
+export const shortName = (d: Partial<PersonData> | null) => [d?.first, d?.last].filter(Boolean).join(' ')
+export const initials = (d: Partial<PersonData> | null, f = '') =>
+  [(d?.first || f)[0], d?.last?.[0]].filter(Boolean).join('').toUpperCase()
+export function date(t?: string | null, full = false) {
+  if (!t) return 'Без срока'
+  return (
+    new Intl.DateTimeFormat('ru-RU', {
+      timeZone: 'Europe/Moscow',
+      day: 'numeric',
+      month: full ? 'long' : 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(full ? { year: 'numeric' } : {}),
+    }).format(new Date(t)) + ' мск'
+  )
+}
+export function display(v: unknown) {
+  return Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Да' : 'Нет') : String(v || '—')
+}
+export function Brand() {
+  return (
+    <span className="brand">
+      <span className="mark">
+        <img width={22} height={27} alt="" src={__LOCAL_ART__ ? '/art/brand.png' : '/art/iris.svg'} />
+      </span>
+      <span>
+        Оборудыш<small className="build-label">Тестовая версия</small>
+      </span>
+    </span>
+  )
+}
+
+export function Mascot({ pose = 'hand' }: { pose?: 'hand' | 'rest' | 'down' | 'focus' | 'check' }) {
+  const ref = useRef<HTMLImageElement>(null)
+  const url = (i: number) => '/art/' + pose + '-' + String(i).padStart(2, '0') + '.webp'
+  const [count, end] = { hand: [55, 18], down: [17, 16], focus: [19, 16], rest: [16, 3], check: [19, 18] }[
+    pose
+  ]
+  useEffect(() => {
+    if (!__LOCAL_ART__) return
+    let active = true,
+      frame = 0
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+    const still = () => {
+      if (ref.current) ref.current.src = url(end)
+    }
+    const animate = async () => {
+      cancelAnimationFrame(frame)
+      if (reduce.matches) {
+        still()
+        return
+      }
+      const images = Array.from({ length: count }, (_, i) => {
+        const a = new Image()
+        a.src = url(i)
+        return a
+      })
+      await Promise.all(images.map((i) => i.decode().catch(() => {})))
+      if (!active || reduce.matches) return
+      const start = performance.now()
+      let last = -1
+      const loop = (t: number) => {
+        if (!active || !ref.current || reduce.matches) return
+        const step = Math.floor((t - start) / (pose === 'rest' ? 100 : 48))
+        const n = Math.min(
+          count - 1,
+          pose === 'check' || pose === 'down' ? step : step % (count + (pose === 'hand' ? 42 : 10)),
+        )
+        if (n !== last && n >= 0) ref.current.src = images[n].src
+        last = n
+        if (n === count - 1 && (pose === 'check' || pose === 'down')) return
+        frame = requestAnimationFrame(loop)
+      }
+      frame = requestAnimationFrame(loop)
+    }
+    void animate()
+    reduce.addEventListener('change', animate)
+    return () => {
+      active = false
+      cancelAnimationFrame(frame)
+      reduce.removeEventListener('change', animate)
+    }
+  }, [pose])
+  return (
+    <span className="mascot" aria-hidden="true">
+      <img src={__LOCAL_ART__ ? url(end) : '/art/equipment-camera.svg'} alt="" ref={ref} />
+    </span>
+  )
+}
+
+export function Scene({
+  intro = false,
+  pose = 'hand',
+}: {
+  intro?: boolean
+  pose?: 'hand' | 'down' | 'rest' | 'focus' | 'check'
+}) {
+  return (
+    <aside className="scene">
+      <div className="scene-bar">
+        <Brand />
+        {intro && <HelpButton />}
+      </div>
+      <div className="stage">
+        <svg className="stars" viewBox="0 0 400 320" aria-hidden="true">
+          <path d="M37 78Q41 99 55 102Q40 108 37 124Q33 107 19 102Q34 97 37 78ZM350 212Q354 228 369 231Q355 235 350 253Q347 235 332 231Q346 227 350 212Z" />
+          <circle cx="64" cy="50" r="5" />
+          <circle cx="378" cy="195" r="3.5" />
+        </svg>
+        <Mascot pose={pose} />
+      </div>
+    </aside>
+  )
+}
+
+export function Button({
+  children,
+  kind = 'primary',
+  className = '',
+  arrow = false,
+  ...p
+}: PropsWithChildren<ButtonHTMLAttributes<HTMLButtonElement> & { kind?: string; arrow?: boolean }>) {
+  return (
+    <button type="button" className={'button ' + kind + ' ' + className} {...p}>
+      {children}
+      {arrow && <ArrowRight size={20} />}
+    </button>
+  )
+}
+export function Submit({
+  children,
+  form,
+  disabled = false,
+}: {
+  children: ReactNode
+  form?: string
+  disabled?: boolean
+}) {
+  const { busy } = useApp()
+  return (
+    <Button arrow={!busy} type="submit" form={form} disabled={disabled || busy} aria-busy={busy}>
+      <span aria-live="polite">{busy ? 'Отправляем…' : children}</span>
+    </Button>
+  )
+}
+export function HelpButton() {
+  const { openHelp } = useApp()
+  return (
+    <button className="simple" onClick={openHelp}>
+      <CircleHelp size={18} />
+      Помощь
+    </button>
+  )
+}
+export function Back({ onClick, title = 'Назад' }: { onClick?: () => void; title?: string }) {
+  const { back } = useApp()
+  return (
+    <button className="simple" onClick={onClick || back}>
+      <ChevronLeft size={20} />
+      {title}
+    </button>
+  )
+}
+export function Progress({ n }: { n: 1 | 2 }) {
+  return (
+    <div className={'progress s' + n}>
+      <span>Шаг {n} из 2</span>
+      <i />
+      <i />
+    </div>
+  )
+}
+export function Tag({ children, tone = 'accent' }: PropsWithChildren<{ tone?: string }>) {
+  return <span className={'tag ' + tone}>{children}</span>
+}
+export function Notice({ children, tone = 'info' }: PropsWithChildren<{ tone?: string }>) {
+  return (
+    <div className={'notice ' + tone} role={tone === 'error' ? 'alert' : 'status'}>
+      {tone === 'success' ? <Check size={18} /> : <AlertCircle size={18} />}
+      <div>{children}</div>
+    </div>
+  )
+}
+export function PageTitle({
+  title,
+  back = false,
+  children,
+}: {
+  title: string
+  back?: boolean
+  children?: ReactNode
+}) {
+  return (
+    <div className="page-title">
+      {back && <Back />}
+      <div className="title-line">
+        <h1 tabIndex={-1}>{title}</h1>
+        {children}
+      </div>
+    </div>
+  )
+}
+export function Avatar({
+  data,
+  fallback,
+  photo,
+}: {
+  data?: Partial<PersonData> | null
+  fallback?: string
+  photo?: string | null
+}) {
+  const [broken, setBroken] = useState('')
+  return (
+    <span className="avatar" aria-hidden="true">
+      {photo && broken !== photo ? (
+        <img src={photo} alt="" referrerPolicy="no-referrer" onError={() => setBroken(photo)} />
+      ) : (
+        initials(data || null, fallback) || 'О'
+      )}
+    </span>
+  )
+}
+export function Facts({
+  data,
+  username,
+  label,
+  hideName = false,
+  photo,
+}: {
+  data: PersonData
+  username?: string
+  label?: string
+  hideName?: boolean
+  photo?: string | null
+}) {
+  return (
+    <div className="facts">
+      {!hideName && (
+        <div className="identity">
+          <Avatar data={data} photo={photo} />
+          <div>
+            <b>{fullName(data)}</b>
+            {username && <small>@{username}</small>}
+          </div>
+        </div>
+      )}
+      <dl>
+        {(['org', 'other', 'unit', 'level', 'note'] as const).map((k) => {
+          const value = k === 'level' && label ? label : data[k]
+          if (!value || !value.length) return null
+          return (
+            <div key={k}>
+              <dt>{k === 'level' && label === 'Глава' ? 'Роль' : labels[k]}</dt>
+              <dd>{display(value)}</dd>
+            </div>
+          )
+        })}
+      </dl>
+    </div>
+  )
+}
+export function DiffRows({
+  diff,
+  before = 'Было',
+  after = 'Стало',
+}: {
+  diff: Diff
+  before?: string
+  after?: string
+}) {
+  if (!Object.keys(diff).length) return <p className="muted">Данные без изменений</p>
+  return (
+    <div className="diff">
+      {Object.entries(diff).map(([k, [a, b]]) => (
+        <div key={k}>
+          <strong>{labels[k] || k}</strong>
+          <div>
+            <span>
+              <small>{before}</small>
+              {display(a)}
+            </span>
+            <span>
+              <small>{after}</small>
+              {display(b)}
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+export function Docs({ rules }: { rules: Rule[] }) {
+  return (
+    <div className="docs">
+      {rules.map((r, i) => {
+        const Icon = [Camera, Clapperboard, Aperture][i % 3]
+        return (
+          <details key={r.id + ':' + r.version}>
+            <summary>
+              <span className="glyph">
+                <Icon size={20} />
+              </span>
+              <span>
+                <b>{r.title}</b>
+                <small>{r.summary}</small>
+              </span>
+              <ChevronDown size={18} />
+            </summary>
+            <p>{r.body}</p>
+            <small>Редакция {r.version}</small>
+          </details>
+        )
+      })}
+    </div>
+  )
+}
+export function Contacts({ onlyFallback = false }: { onlyFallback?: boolean }) {
+  const { b, toast } = useApp()
+  const contacts = b.config.contacts.length && !onlyFallback ? b.config.contacts : [b.config.fallback]
+  const contact = (x: Contact) => {
+    if (!demo && tg?.openTelegramLink && !x.username.startsWith('demo_')) {
+      tg.openTelegramLink('https://t.me/' + x.username)
+      return
+    }
+    void navigator.clipboard
+      ?.writeText('@' + x.username)
+      .then(() => toast('Ник скопирован. Контакт вымышленный.'))
+      .catch(() => toast('Тестовый контакт · @' + x.username))
+  }
+  return (
+    <div className="contacts">
+      {contacts.map((x) => (
+        <button type="button" className="contact" key={x.username} onClick={() => contact(x)}>
+          <span className="glyph">
+            <Send size={17} />
+          </span>
+          <span>
+            {x.name}
+            <small>@{x.username}</small>
+          </span>
+          {demo ? <Copy size={17} /> : <ArrowUpRight size={17} />}
+        </button>
+      ))}
+    </div>
+  )
+}
+export function ThemeSwitch({ mini = false }: { mini?: boolean }) {
+  const { theme, setTheme } = useApp()
+  const themes = [
+    ['auto', 'Как в Telegram', MonitorSmartphone],
+    ['light', 'Светлая', Sun],
+    ['dark', 'Тёмная', Moon],
+  ] as const
+  if (mini)
+    return (
+      <button
+        type="button"
+        className="round"
+        aria-label="Сменить тему"
+        onClick={() => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')}
+      >
+        {document.documentElement.dataset.theme === 'dark' ? <Sun /> : <Moon />}
+      </button>
+    )
+  return (
+    <div role="group" aria-label="Оформление" className="themes">
+      {themes.map(([k, label, Icon]) => (
+        <button type="button" key={k} aria-pressed={theme === k} onClick={() => setTheme(k)}>
+          <Icon size={18} />
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+export function Modal({
+  title,
+  children,
+  close,
+}: {
+  title: string
+  children: ReactNode
+  close: () => void
+}) {
+  const dlg = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const el = dlg.current!
+    el.showModal()
+    return () => {
+      el.close()
+    }
+  }, [])
+  return (
+    <dialog
+      ref={dlg}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
+      aria-label={title}
+      onClick={(e) => {
+        if (e.target === dlg.current) close()
+      }}
+    >
+      <div className="modal-body">
+        <div className="row">
+          <h2>{title}</h2>
+          <button className="round" type="button" autoFocus aria-label="Закрыть" onClick={close}>
+            <X size={21} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  )
+}
+
+export function HelpDialog({ close }: { close: () => void }) {
+  const { b, go } = useApp()
+  const [q, setQ] = useState(''),
+    [category, setCategory] = useState('')
+  const source = b.config.help
+  const query = q.trim().toLowerCase()
+  // Keep the open state of <details> attached to its question across searches.
+  const filtered = source
+    .map((item, index) => ({ ...item, key: JSON.stringify([index, item.category, item.question]) }))
+    .filter(
+      (x) =>
+        (!category || x.category === category) &&
+        [x.question, x.answer].join(' ').toLowerCase().includes(query),
+    )
+  return (
+    <Modal title="Помощь" close={close}>
+      <ThemeSwitch />
+      <input
+        type="search"
+        maxLength={100}
+        aria-label="Поиск по помощи"
+        placeholder="Поиск по помощи"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+      <div className="chips">
+        {['', ...new Set(source.map((x) => x.category))].map((k) => (
+          <button key={k} type="button" aria-pressed={category === k} onClick={() => setCategory(k)}>
+            {k || 'Все'}
+          </button>
+        ))}
+      </div>
+      {filtered.map((x) => (
+        <details className="question" key={x.key}>
+          <summary>
+            {x.question}
+            <ChevronDown size={17} />
+          </summary>
+          <p>{x.answer}</p>
+        </details>
+      ))}
+      {!filtered.length && <p>По этому запросу ничего нет.</p>}
+      <h3>Правила</h3>
+      <Docs rules={b.rules} />
+      <h3>Задать вопрос</h3>
+      <Button
+        onClick={() => {
+          close()
+          go('ask')
+        }}
+      >
+        Написать команде
+      </Button>
+      <Button
+        kind="secondary"
+        onClick={() => {
+          close()
+          go('talk/mine')
+        }}
+      >
+        Мои обращения
+      </Button>
+      <Contacts onlyFallback />
+      {demo && (
+        <p className="muted">Контакты вымышленные. Нажатие копирует ник, сообщения не отправляются.</p>
+      )}
+      {demo && !reviewer && (
+        <a href="/" className="textlink">
+          К тестовым аккаунтам
+        </a>
+      )}
+    </Modal>
+  )
+}
+
+export function useLoad<T>(path: string | null, rev: number | string) {
+  const [state, set] = useState<{ path: string; data?: T; error?: string }>({ path: '' })
+  const [turn, rerun] = useState(0)
+  useEffect(() => {
+    let active = true
+    if (path)
+      read<T>(path)
+        .then((data) => {
+          if (active) set({ path, data })
+        })
+        .catch((e) => {
+          if (active) set({ path, error: asError(e).message })
+        })
+    return () => {
+      active = false
+    }
+  }, [path, rev, turn])
+  return { ...(state.path === path ? state : {}), retry: () => rerun((i) => i + 1) }
+}
+export function Loading({ error, retry }: { error?: string; retry?: () => void }) {
+  return (
+    <div className="loading" role="status">
+      {error ? (
+        <>
+          <Notice tone="error">{error}</Notice>
+          <Button kind="secondary" onClick={retry}>
+            <RefreshCw />
+            Обновить
+          </Button>
+        </>
+      ) : (
+        <>
+          <span className="spin" />
+          Загружаем…
+        </>
+      )}
+    </div>
+  )
+}
+export function focusField(name: string) {
+  requestAnimationFrame(() => {
+    const target = document.getElementById('field-' + name)
+    if (!target) return
+    const input = target.matches('input,textarea,select,button')
+      ? target
+      : target.querySelector<HTMLElement>('input,textarea,select,button') || target
+    input.focus({ preventScroll: true })
+    const group = input.closest('.field') || input
+    group.scrollIntoView({ block: 'center', behavior: 'instant' })
+  })
+}
