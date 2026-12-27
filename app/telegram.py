@@ -272,6 +272,14 @@ def record_batch(c: Context, bot_id, updates, invitations):
             op, person, code = intent
             scenario = invitations.get(code) if code not in consumed else None
             previous = c.one("SELECT 1 FROM test_guests WHERE telegram_id=?", person["id"])
+            reserved = bool(code and code.startswith("booking_"))
+            booking = re.fullmatch(r"booking_([1-9][0-9]{0,15})", code) if reserved else None
+            if reserved:
+                # A calendar link never admits a new guest or consumes an invite.
+                if not previous or not booking:
+                    finish_update(c, bot_id, number)
+                    continue
+                scenario = None
             if admit(c, person, scenario):
                 if not previous and scenario:
                     consumed.add(code)
@@ -282,6 +290,13 @@ def record_batch(c: Context, bot_id, updates, invitations):
                     bot_id,
                     number,
                 )
+                if booking:
+                    c.sql(
+                        "INSERT INTO telegram_booking_links VALUES(?,?,?)",
+                        bot_id,
+                        number,
+                        int(booking[1]),
+                    )
                 continue
         finish_update(c, bot_id, number)
     if updates:
@@ -292,7 +307,9 @@ def record_batch(c: Context, bot_id, updates, invitations):
 def dispatch_one(c: Context, bot_id):
     # Provisioning a reply, applying any local effect and marking the update are atomic.
     item = c.one(
-        "SELECT * FROM telegram_inbox WHERE bot_id=? AND done IS NULL ORDER BY update_id LIMIT 1",
+        """SELECT i.*,l.booking FROM telegram_inbox i
+            LEFT JOIN telegram_booking_links l USING(bot_id,update_id)
+            WHERE i.bot_id=? AND i.done IS NULL ORDER BY i.update_id LIMIT 1""",
         bot_id,
     )
     if not item:
@@ -303,13 +320,17 @@ def dispatch_one(c: Context, bot_id):
         # Multiple /start commands before a successful greeting need one fresh
         # reply. A new /start after delivery is a deliberate request for a new button.
         waiting = c.one(
-            """SELECT id FROM telegram_welcome WHERE bot_id=? AND telegram_id=?
-                       AND delivered IS NULL AND discarded IS NULL ORDER BY id LIMIT 1""",
+            """SELECT w.id FROM telegram_welcome w LEFT JOIN telegram_booking_links l USING(bot_id,update_id)
+             WHERE w.bot_id=? AND w.telegram_id=? AND l.booking IS ?
+               AND w.delivered IS NULL AND w.discarded IS NULL ORDER BY w.id LIMIT 1""",
             bot_id,
             tid,
+            item["booking"],
         )
         # A second command cannot bypass the Bot API retry interval.
-        if not waiting:
+        if waiting:
+            c.sql("DELETE FROM telegram_booking_links WHERE bot_id=? AND update_id=?", bot_id, number)
+        else:
             c.sql(
                 "INSERT OR IGNORE INTO telegram_welcome(bot_id,update_id,telegram_id) VALUES(?,?,?)",
                 bot_id,
@@ -330,7 +351,7 @@ def dispatch_one(c: Context, bot_id):
 
 def next_welcome(c: Context):
     item = c.one(
-        """SELECT * FROM telegram_welcome w
+        """SELECT w.*,l.booking FROM telegram_welcome w LEFT JOIN telegram_booking_links l USING(bot_id,update_id)
                 WHERE delivered IS NULL AND discarded IS NULL AND next_attempt<=?
                  AND NOT EXISTS(SELECT 1 FROM telegram_welcome p WHERE p.telegram_id=w.telegram_id
                   AND p.delivered IS NULL AND p.discarded IS NULL AND p.id<w.id)
@@ -341,6 +362,12 @@ def next_welcome(c: Context):
 
 
 def welcome_sent(c: Context, jid, state, delay=0):
+    if state in ("sent", "blocked"):
+        c.sql(
+            """DELETE FROM telegram_booking_links WHERE (bot_id,update_id) IN
+                (SELECT bot_id,update_id FROM telegram_welcome WHERE id=?)""",
+            jid,
+        )
     if state == "sent":
         c.sql("UPDATE telegram_welcome SET delivered=? WHERE id=?", c.now, jid)
         enqueue_menu(c, c.one("SELECT telegram_id FROM telegram_welcome WHERE id=?", jid)[0])
@@ -415,11 +442,14 @@ class TestBot:
 
     def button(self, route=""):
         url = self.gateway.origin + "/" + ("#" + route if route else "")
+        label = "Открыть доску" if route == "board" else "Открыть Оборудыш"
+        if re.fullmatch(r"booking/[1-9][0-9]{0,15}", route):
+            label = "Открыть бронь"
         return InlineKeyboardMarkup(
             inline_keyboard=[
                 [
                     InlineKeyboardButton(
-                        text="Открыть доску" if route == "board" else "Открыть Оборудыш",
+                        text=label,
                         web_app=WebAppInfo(url=url),
                     )
                 ]
@@ -443,9 +473,15 @@ class TestBot:
             "Привет! Я Оборудыш. Здесь можно забронировать съёмочную технику и студии 626 и 628 Media BMSTU.\n\n"
             "Это тестовая версия. Используй вымышленные данные. Открой приложение и проверь свой профиль."
         )
+        route = ""
+        if item["booking"]:
+            # The application checks object rights at open time. The message must not
+            # disclose even whether a booking exists.
+            route = f"booking/{item['booking']}"
+            msg = "Открой бронь в приложении. При входе мы проверим доступ."
         try:
             image = ROOT / "fixtures/welcome.png"
-            text_only = not image.is_file()
+            text_only = bool(route) or not image.is_file()
             if not text_only:
                 try:
                     await self.bot.send_photo(
@@ -454,7 +490,7 @@ class TestBot:
                 except (TelegramBadRequest, FileNotFoundError, PermissionError):
                     text_only = True
             if text_only:
-                await self.bot.send_message(tid, msg, reply_markup=self.button())
+                await self.bot.send_message(tid, msg, reply_markup=self.button(route))
         except TelegramForbiddenError:
             await self.store.call(welcome_sent, item["id"], "blocked")
         except TelegramUnauthorizedError:

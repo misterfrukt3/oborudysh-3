@@ -301,3 +301,94 @@ async def test_repeat_start_cannot_ignore_deferred_greeting(tg, monkeypatch, tmp
     assert await adapter.drain_once()
     assert len(g.bot.messages) == len(g.bot.menu) == 1
     assert not await adapter.drain_once()
+
+
+async def test_calendar_payload_is_never_an_invite_or_an_untrusted_route(tg):
+    g, _, store, adapter = tg
+    g.invites["booking_1"] = "match"
+    await simulate(adapter, update("/start booking_1"))
+    assert not g.bot.messages and not g.bot.menu
+    assert not await store.call(lambda c: c.one("SELECT 1 FROM test_guests"))
+    assert g.invites["booking_1"] == "match"
+    await guest(tg)
+    for code in (
+        "booking_",
+        "booking_0",
+        "booking_01",
+        "booking_-9",
+        "booking_12345678901234567",
+        "booking_1_x",
+    ):
+        await simulate(adapter, update("/start " + code))
+    await simulate(adapter, update("/start booking_1", chat="group"))
+    assert not g.bot.messages and not g.bot.menu
+    assert not any((await store.call(pending)).values())
+
+
+async def test_calendar_button_discloses_no_booking_and_checks_current_access_on_open(tg):
+    from test_gateway import HEADERS
+
+    g, client, store, adapter = tg
+    owner = await guest(tg)
+    foreign = await guest(tg, 1)
+
+    def seed(c):
+        grant(c, owner)
+        grant(c, foreign)
+        c.sql(
+            """INSERT INTO bookings(id,user_id,kind,starts,ends,items,status,created,updated,
+          title,org) VALUES(1,?,'equipment',?,?,?,'approved',?,?,'Событие только владельца','СО')""",
+            owner,
+            NOW + 3600,
+            NOW + 7200,
+            packed({"3": 1}),
+            NOW,
+            NOW,
+        )
+
+    await store.call(seed)
+    for offset, number in [(0, 1), (1, 1), (1, 777)]:
+        await simulate(adapter, update("/start booking_" + str(number), tid=USER["id"] + offset))
+        tid, message, markup = g.bot.messages[-1]
+        assert tid == USER["id"] + offset
+        assert "владельца" not in message and "СО" not in message
+        b = markup.inline_keyboard[0][0]
+        assert b.text == "Открыть бронь"
+        assert b.web_app.url == ORIGIN + "/#booking/" + str(number)
+    assert len({m[1] for m in g.bot.messages}) == 1
+    assert await store.call(lambda c: c.one("SELECT count(*) FROM telegram_booking_links")[0]) == 0
+    for offset, number, status in [(0, 1, 200), (1, 1, 404), (1, 777, 404)]:
+        session = await tg_login(g, client, {**USER, "id": USER["id"] + offset})
+        response = await client.get(
+            "/api/v3/rental/booking/" + str(number),
+            headers={**HEADERS, "Authorization": "Bearer " + session["token"]},
+        )
+        assert response.status == status
+        assert ("Событие только владельца" in await response.text()) == (status == 200)
+
+
+async def test_calendar_routes_survive_restart_with_distinct_destinations_and_new_origin(tg):
+    g, _, store, adapter = tg
+    await guest(tg)
+    g.bot.send_message = AsyncMock(side_effect=OSError("test"))
+    await simulate(adapter, update("/start booking_1"))
+    await simulate(adapter, update("/start booking_1"))
+    await simulate(adapter, update("/start booking_2"))
+    assert (await store.call(pending))["greetings"] == 2
+    assert await store.call(lambda c: c.one("SELECT count(*) FROM telegram_booking_links")[0]) == 2
+    reopened = Store(store.path, demo=False, clock=lambda: NOW + 10, training_inventory=True)
+    fake = FakeBot()
+    live = Gateway(bot=fake, origin="https://new.invalid", live=True)
+    resumed = BotAdapter(fake, reopened, live)
+    try:
+        await reopened.call(activate, fake.id)
+        assert await resumed.drain_once()
+        assert await resumed.drain_once()
+        assert not await resumed.drain_once()
+        assert [m[2].inline_keyboard[0][0].web_app.url for m in fake.messages] == [
+            live.origin + "/#booking/1",
+            live.origin + "/#booking/2",
+        ]
+        assert not await reopened.call(lambda c: c.one("SELECT 1 FROM telegram_booking_links"))
+    finally:
+        reopened.close()

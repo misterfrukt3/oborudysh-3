@@ -19,6 +19,8 @@ from aiogram.exceptions import TelegramConflictError
 from aiogram.utils.token import validate_token
 from aiohttp import web
 
+from tools.gateway_recovery import UpgradeError, prepare
+
 from .common import ROOT, Problem
 from .http import STORE, create_app
 from .telegram import Gateway, TestBot, activate, pending
@@ -266,7 +268,16 @@ def main():
             print("Локальный стенд уже запущен.")
             return
         try:
-            asyncio.run(Stand(ROOT / "var" / "telegram-test.sqlite").run())
+            db = ROOT / "var" / "telegram-test.sqlite"
+            if prepare(db):
+                print(
+                    "Тестовая база обновлена. Проверенная копия перед обновлением сохранена локально.",
+                    flush=True,
+                )
+            asyncio.run(Stand(db).run())
+        except UpgradeError as exc:
+            print(str(exc), flush=True)
+            raise SystemExit(73) from None
         except OSError as exc:
             print("Не удалось запустить локальный стенд.", exc.errno, flush=True)
             raise SystemExit(1) from None

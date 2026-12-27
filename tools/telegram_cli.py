@@ -77,6 +77,10 @@ def ensure():
         if info and info["ready"]:
             return info
         if proc and proc.poll() is not None:
+            if proc.returncode == 73:
+                raise SystemExit(
+                    "Обновление тестовой базы остановлено. Проверь свободное место и версию приложения. Сохрани исходную базу и предыдущие копии."
+                )
             break
         time.sleep(1)
     if proc and proc.poll() is None:
