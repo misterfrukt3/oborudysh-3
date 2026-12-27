@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { chromium, webkit } from 'playwright'
+const run = process.env.CASE || ''
+const output = 'tmp/rental-ui'
+mkdirSync(output, { recursive: true })
+const report = {
+  build: readFileSync('dist-pilot/index.html', 'utf8').match(/assets\/index-[^"]+\.js/)?.[0],
+  cases: [],
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const locate = (p, n) => p.getByRole('button', { name: n, exact: true }).filter({ visible: true }).first()
+const seen = (p, t) => p.getByText(t, { exact: true }).filter({ visible: true }).first().waitFor()
+const title = (p, t) => p.getByRole('heading', { name: t, exact: true }).first().waitFor()
+const pointer = new WeakMap()
+async function hit(p, target) {
+  const link = typeof target === 'string' ? locate(p, target) : target
+  await link.waitFor()
+  await link.scrollIntoViewIfNeeded()
+  const box = await link.boundingBox(),
+    old = pointer.get(p)
+  if (old && box && Math.hypot(box.x + box.width / 2 - old.x, box.y + box.height / 2 - old.y) < 35)
+    await sleep(470)
+  if (p.viewportSize().width <= 430) await link.tap()
+  else await link.click()
+  if (box) pointer.set(p, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+}
+function selection(p, role, label) {
+  return p.getByRole(role, { name: label, exact: true }).first()
+}
+async function scenario(browser, engine, width, theme) {
+  const phone = width < 600,
+    height = width === 320 ? 640 : phone ? 844 : 840
+  const child = spawn(resolve('.venv/bin/python'), ['-m', 'tools.test_server'], {
+    env: { ...process.env, TEST_PILOT_CLOCK: 'fixed' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const rl = createInterface({ input: child.stdout })
+  const url = await Promise.race([
+    once(rl, 'line').then((v) => v[0]),
+    once(child, 'exit').then(() => {
+      throw Error('server startup failure')
+    }),
+  ])
+  assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/)
+  const tag = [engine, width, theme].join('-')
+  const rec = { engine, width, theme, checks: [], status: 'running' }
+  report.cases.push(rec)
+  const errors = [],
+    pages = []
+  const check = async (p, where, shot = false) => {
+    await p.evaluate(() => document.fonts.ready)
+    const errors = await p.evaluate(() => {
+      const bad = []
+      for (const el of document.querySelectorAll(
+        'body,main,.stack,.panel,dialog[open],.calendar-grid,.model-grid,.model-tile,.gear-line,.rent-counter,.app-shell,.time-scroll,.summary-card,fieldset,.field,button',
+      )) {
+        const box = el.getBoundingClientRect()
+        if (!box.width || !box.height || el.closest('details:not([open])')) continue
+        if (el.scrollWidth > el.clientWidth + 3 && !el.classList.contains('studio-slot'))
+          bad.push([el.tagName, el.className, el.scrollWidth, el.clientWidth])
+        if (box.left < -2 || box.right > innerWidth + 2)
+          bad.push([el.className, 'offscreen', box.left, box.right])
+      }
+      return bad
+    })
+    assert.deepEqual(errors, [], where + ' · ' + JSON.stringify(errors.slice(0, 6)))
+    rec.checks.push(where)
+    if (shot && (run || theme === (width === 390 ? 'light' : 'dark')))
+      await p.screenshot({ path: output + '/' + tag + '-' + where + '.png' })
+  }
+  async function page(actor) {
+    const p = await browser.newPage({
+      viewport: { width, height },
+      colorScheme: theme,
+      timezoneId: 'Asia/Yekaterinburg',
+      isMobile: phone,
+      hasTouch: phone,
+      reducedMotion: 'reduce',
+    })
+    pages.push(p)
+    p.setDefaultTimeout(7500)
+    p.on('pageerror', (e) => errors.push(e.message))
+    p.on('response', (r) => {
+      if (r.status() >= 500) errors.push('HTTP ' + r.status() + ' ' + new URL(r.url()).pathname)
+    })
+    await p.route('**/*', (r) => {
+      const target = new URL(r.request().url())
+      if (target.origin === url || target.protocol === 'data:') return r.continue()
+      errors.push('external request')
+      return r.abort()
+    })
+    await p.goto(url + '/?as=' + actor)
+    await p.locator('[data-screen]').waitFor()
+    assert.equal(await p.locator('html').getAttribute('data-theme'), theme)
+    return p
+  }
+  try {
+    const p = await page('member')
+    await title(p, 'Главная')
+    await seen(p, 'Здесь появятся твои заявки на технику и студии.')
+    await check(p, '01-home', true)
+    await hit(p, p.locator('.launch-gear'))
+    await title(p, 'Техника')
+    await p.locator('.model-tile').first().waitFor()
+    await check(p, '02-catalog', true)
+    const search = p.getByRole('searchbox').first()
+    await search.fill('  Сони  ')
+    assert((await p.locator('.model-open').count()) > 0)
+    await search.fill('A7M4')
+    const item = p.locator('.model-tile').first()
+    await hit(p, item.locator('.model-open'))
+    await title(p, 'Карточка модели')
+    await check(p, '03-model', true)
+    await hit(p, p.getByRole('button', { name: /Добавить ·/ }).first())
+    await hit(p, p.getByRole('button', { name: /Увеличить ·/ }).first())
+    await hit(p, 'Корзина · 2')
+    await title(p, 'Корзина')
+    await check(p, '04-cart', true)
+    await hit(p, 'Сохранить как набор')
+    await p.getByLabel('Название набора').fill('Лекция')
+    await hit(p, 'Сохранить')
+    await p.locator('dialog').waitFor({ state: 'hidden' })
+    await p.reload()
+    await title(p, 'Корзина')
+    await seen(p, '1 поз. · 2 шт.')
+    await hit(p, 'Указать срок')
+    await title(p, 'Срок выдачи')
+    await hit(p, p.locator('[data-day="2027-09-04"]'))
+    await hit(p, p.locator('[data-day="2027-09-06"]'))
+    await seen(p, 'На этот срок всё доступно')
+    assert.equal(await p.locator('.calendar-grid .inside').count(), 3)
+    await check(p, '05-days', true)
+    await hit(p, 'Применить срок')
+    await title(p, 'Корзина')
+    await hit(p, 'Перейти к оформлению')
+    await title(p, 'Детали и отправка')
+    await p.locator('#field-title').fill('Прямой эфир · МГТУ')
+    await p.locator('#field-org').selectOption({ label: 'Media BMSTU' })
+    await hit(p, 'Трансляция')
+    const comment = p.locator('#field-note')
+    await comment.fill('Уже введено')
+    const cancelled = await comment.evaluate((el) => {
+      el.focus()
+      el.setSelectionRange(el.value.length, el.value.length)
+      const e = new Event('paste', { cancelable: true, bubbles: true })
+      Object.defineProperty(e, 'clipboardData', { value: { getData: () => '🎥'.repeat(40000) } })
+      return !el.dispatchEvent(e)
+    })
+    assert(cancelled)
+    assert.equal(await comment.inputValue(), 'Уже введено')
+    await comment.fill('🎥'.repeat(200))
+    await check(p, '06-confirm', true)
+    await hit(p, 'Отправить заявку')
+    await title(p, 'Техника №1')
+    await seen(p, 'Ожидает согласования')
+    await check(p, '07-booking', true)
+    assert(!(await p.getByText(/Хронология/).count()))
+    const s = await page('senior#booking/1')
+    await title(s, 'Техника №1')
+    await check(s, '08-staff', true)
+    await hit(s, 'Согласовать и взять')
+    await hit(s, s.locator('dialog .primary'))
+    await seen(p, 'Согласована')
+    await check(p, '09-approved', true)
+    await hit(p, 'Изменить заявку')
+    await title(p, 'Корзина')
+    await hit(p, p.getByRole('button', { name: /Уменьшить ·/ }).first())
+    await hit(p, 'Перейти к оформлению')
+    await seen(p, 'Решение по заявке сохранится.')
+    await hit(p, 'Сохранить изменения')
+    await title(p, 'Техника №1')
+    await seen(p, 'Согласована')
+    await hit(p, 'Отменить заявку')
+    await hit(p, p.locator('dialog .danger'))
+    await seen(p, 'Отменена')
+    await hit(p, 'Мои брони')
+    await hit(p, 'История')
+    await seen(p, 'Прямой эфир · МГТУ')
+    await check(p, '10-history', true)
+    await hit(p, 'Главная')
+    await hit(p, p.locator('.launch-626'))
+    await title(p, 'Студия 626')
+    await hit(p, p.locator('[data-day="2027-09-07"]'))
+    const freeSlot = p.getByRole('button', { name: /Студия 626 · свободно 09:00/ }).first()
+    await freeSlot.waitFor()
+    await check(p, '11-studio', true)
+    await hit(p, freeSlot)
+    await p.getByLabel('Время · Конец').fill('19:00')
+    await hit(p, 'Далее')
+    await title(p, 'Бронь студии 626')
+    await p.locator('#field-title').fill('Разговор с гостем')
+    await p.locator('#field-org').selectOption({ label: 'Media BMSTU' })
+    await hit(p, 'Белый фон')
+    await hit(p, p.locator('button.secondary').filter({ hasText: 'Изменить время' }).last())
+    await title(p, 'Студия 626')
+    await p.getByLabel('Время · Конец').fill('15:00')
+    await hit(p, 'Далее')
+    await title(p, 'Бронь студии 626')
+    assert.equal(await p.locator('#field-title').inputValue(), 'Разговор с гостем')
+    assert.equal(await locate(p, 'Белый фон').getAttribute('aria-pressed'), 'true')
+    await check(p, '12-details', true)
+    await hit(p, 'Отправить заявку')
+    await title(p, 'Студия 626 №2')
+    await p
+      .getByText(/09:00 – 15:00/)
+      .first()
+      .waitFor()
+    await check(p, '13-studio-card', true)
+    await hit(p, 'Подобрать оборудование')
+    await hit(p, 'Продолжить')
+    await title(p, 'Техника')
+    await p.locator('.model-tile').first().waitFor()
+    await p
+      .getByText(/09:00 – 15:00/)
+      .first()
+      .waitFor()
+    await hit(p, p.locator('.kit-shortcut'))
+    await title(p, 'Готовые наборы')
+    await check(p, '14-kits', true)
+    await hit(p, 'Мои наборы')
+    await seen(p, 'Лекция')
+    await hit(p, p.locator('.kit-card').first())
+    await hit(p, 'В корзину')
+    await title(p, 'Корзина')
+    await hit(p, 'Перейти к оформлению')
+    assert.equal(await p.locator('#field-title').inputValue(), 'Разговор с гостем')
+    await hit(p, 'Отправить заявку')
+    await title(p, 'Техника №3')
+    await seen(p, 'Та же съёмка')
+    await check(p, '15-linked')
+    await hit(p, 'Отменить заявку')
+    await hit(p, p.locator('dialog .danger'))
+    await seen(p, 'Отменена')
+    await hit(p, p.locator('.summary-card'))
+    await title(p, 'Студия 626 №2')
+    await seen(p, 'Ожидает согласования')
+    await check(p, '16-separate')
+    const stranger = await page('manual#booking/2')
+    await seen(stranger, 'Эта страница недоступна.')
+    assert(!(await stranger.locator('body').innerText()).includes('Разговор с гостем'))
+    await check(stranger, '17-private')
+    assert.deepEqual(errors, [])
+    rec.status = 'passed'
+    console.log('✓', tag, rec.checks.length)
+  } catch (e) {
+    rec.status = 'failed'
+    const p = pages[0]
+    console.log('FAIL', tag, 'after', rec.checks.at(-1), e.message.slice(0, 450), errors.slice(0, 3))
+    if (p) {
+      console.log((await p.locator('body').innerText()).slice(-400))
+      await p.screenshot({ path: output + '/error-' + tag + '.png' })
+    }
+    process.exitCode = 1
+  } finally {
+    await Promise.all(pages.map((p) => p.close()))
+    child.kill('SIGTERM')
+    await once(child, 'exit')
+    writeFileSync(output + '/results' + run + '.json', JSON.stringify(report, null, 2))
+  }
+}
+for (const [engine, b] of Object.entries({ chromium, webkit })) {
+  const browser = await b.launch()
+  try {
+    for (const width of [320, 390, 1366])
+      for (const theme of ['light', 'dark']) {
+        if (run && ![engine, width, theme].join('-').includes(run)) continue
+        await scenario(browser, engine, width, theme)
+        if (run && process.exitCode) break
+      }
+  } finally {
+    await browser.close()
+  }
+}
