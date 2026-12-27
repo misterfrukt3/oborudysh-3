@@ -1,0 +1,247 @@
+"""Read-only checks for snapshots of the local pilot. No application startup or jobs."""
+
+import base64
+import hashlib
+import json
+import sqlite3
+import tempfile
+from contextlib import closing
+from functools import lru_cache
+from pathlib import Path
+from time import time
+
+from app import stock_units, store, work_media
+from app.common import Problem, fixture, packed
+
+
+def migrations():
+    paths = sorted((store.ROOT / "app" / "migrations").glob("[0-9]*.sql"))
+    if not paths or any(int(p.name.split("_")[0]) != i for i, p in enumerate(paths, 1)):
+        raise ValueError("Нарушена последовательность миграций.")
+    return tuple((p.name, p.read_text(encoding="utf-8")) for p in paths)
+
+
+def _schema(db):
+    return [
+        tuple(r)
+        for r in db.execute(
+            """SELECT type,name,tbl_name,sql FROM sqlite_schema
+           WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name"""
+        )
+    ]
+
+
+@lru_cache(maxsize=12)
+def _expected(scripts):
+    # Compare against this release's DDL (including triggers), never run SQL from the backup.
+    with (
+        tempfile.TemporaryDirectory() as folder,
+        closing(sqlite3.connect(Path(folder) / "reference.sqlite")) as db,
+    ):
+        db.execute("PRAGMA foreign_keys=ON")
+        for i, (_, sql) in enumerate(scripts, 1):
+            db.executescript("BEGIN IMMEDIATE;\n" + sql)
+            if i == 1:
+                db.execute(f"PRAGMA application_id={store.APP_ID}")
+                store.seed(db, now=1, demo=True)
+            db.execute(f"PRAGMA user_version={i}")
+            db.commit()
+        return _schema(db)
+
+
+def _local_schema(db):
+    if db.execute("PRAGMA application_id").fetchone()[0] != store.APP_ID:
+        raise ValueError("Формат файла отличается от базы Основы.")
+    scripts = migrations()
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if not 1 <= version <= len(scripts):
+        raise ValueError("Неизвестная версия базы. Нужен совместимый выпуск.")
+    scripts = scripts[:version]
+    schema = _schema(db)
+    if schema != _expected(scripts):
+        raise ValueError("Схема базы не соответствует миграциям выпуска.")
+    tables = [name for kind, name, _, _ in schema if kind == "table"]
+    private = [t for t in tables if t in ("test_owner", "test_guests") or t.startswith("telegram_")]
+    if (
+        any(db.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone() for t in private)
+        or db.execute("SELECT 1 FROM sessions WHERE transport LIKE 'tg:%' LIMIT 1").fetchone()
+        or not db.execute(
+            "SELECT 1 FROM users WHERE telegram_id=?", (fixture("actors")["senior"]["id"],)
+        ).fetchone()
+    ):
+        raise ValueError("Команда работает только с локальными вымышленными данными.")
+    required = (
+        "documents",
+        "revision",
+        "sync_state",
+        "settings",
+        "mock_sheet",
+        "stock_maintenance",
+        "work_config",
+        "talk_config",
+        "report_health",
+        "safety_state",
+    )
+    for name in required:
+        if name in tables and not db.execute(f"SELECT 1 FROM {name} LIMIT 1").fetchone():
+            raise ValueError(f"Отсутствуют обязательные данные в {name}.")
+    for name in ("settings", "mock_sheet", "rental_config", "talk_config"):
+        if name in tables:
+            for (data,) in db.execute(f"SELECT data FROM {name}"):
+                if not isinstance(data, str) or not isinstance(json.loads(data), dict):
+                    raise ValueError(f"Повреждены настройки в {name}.")
+    if db.execute("SELECT 1 FROM users WHERE id NOT IN (SELECT user_id FROM grants)").fetchone():
+        raise ValueError("Есть профиль без записи о правах.")
+    return tables, scripts
+
+
+def _photos(db, version):
+    stats = {"stock": 0, "bytes": 0, "attached": 0, "staged": 0, "samples": 0}
+    if version >= 5:
+        for table in ("models", "units", "stock_events", "stock_faults", "stock_repairs"):
+            columns = ("photo", "pinned_photo") if table == "units" else ("photo",)
+            for col in columns:
+                for (value,) in db.execute(f"SELECT {col} FROM {table} WHERE {col}<>''"):
+                    try:
+                        stock_units.photo(value)
+                    except Problem as exc:
+                        raise ValueError(f"Повреждено фото реестра в {table}.") from exc
+                    stats["stock"] += int(value.startswith("data:"))
+    if version >= 6:
+        for fp, picture, attached in db.execute("SELECT fingerprint,picture,attached FROM work_photos"):
+            if (
+                not isinstance(picture, bytes)
+                or len(picture) > 1_425_000
+                or hashlib.sha256(picture).hexdigest() != fp
+            ):
+                raise ValueError("Не сходится SHA-256 фото передачи.")
+            try:
+                image = work_media.png(
+                    "data:image/png;base64," + base64.b64encode(picture).decode("ascii")
+                )
+            except Problem as exc:
+                raise ValueError("Повреждено фото передачи (PNG).") from exc
+            if image != picture:
+                raise ValueError("Изменён формат фото передачи.")
+            stats["bytes"] += len(picture)
+            stats["attached" if attached is not None else "staged"] += 1
+        # After expiry the event keeps the ID but the upload time is gone. Allow for
+        # seven days in staging and for the pilot's simulated clock moving forward.
+        latest = db.execute("SELECT max(at) FROM work_events").fetchone()[0] or 0
+        cutoff = max(int(time()), latest) - work_media.YEAR + 7 * 86400
+        if db.execute(
+            """
+            SELECT 1 FROM work_photos p JOIN work_events e
+              ON e.booking_id=p.booking_id AND e.version=p.attached
+            WHERE e.actor<>p.owner OR NOT EXISTS
+              (SELECT 1 FROM json_each(e.detail,'$.photos') f WHERE f.value=p.id)
+            UNION ALL
+            SELECT 1 FROM work_events e JOIN bookings b ON b.id=e.booking_id,
+               json_each(e.detail,'$.photos') f
+            WHERE (b.closed_at IS NULL OR e.at>?) AND NOT EXISTS
+              (SELECT 1 FROM work_photos p WHERE p.id=f.value
+               AND p.booking_id=e.booking_id AND p.attached=e.version)
+            LIMIT 1
+        """,
+            (cutoff,),
+        ).fetchone():
+            raise ValueError("Фото не соответствует событию передачи.")
+    if version >= 7:
+        if db.execute("""
+            SELECT 1 FROM talk_photos WHERE slot NOT BETWEEN 1 AND 5
+              OR (removed IS NULL AND (typeof(sample)<>'integer' OR sample NOT BETWEEN 1 AND 6))
+              OR (removed IS NOT NULL AND sample IS NOT NULL) LIMIT 1
+        """).fetchone():
+            raise ValueError("Повреждена ссылка на фото переписки.")
+        stats["samples"] = db.execute("SELECT count(sample) FROM talk_photos").fetchone()[0]
+    return stats
+
+
+def _fingerprint(db, table, *, columns="*", where=""):
+    # The validated SHA-256 already represents each BLOB. All other fields are SQLite scalars.
+    if table == "work_photos":
+        columns = "id,booking_id,owner,purpose,added,fingerprint,attached"
+    h = hashlib.sha256()
+    count = 0
+    for row in db.execute(f'SELECT {columns} FROM "{table}" {where} ORDER BY rowid'):
+        try:
+            h.update(packed(tuple(row)).encode("utf-8"))
+        except TypeError as exc:
+            raise ValueError(f"Неожиданный тип данных в {table}.") from exc
+        h.update(b"\n")
+        count += 1
+    return {"rows": count, "sha256": h.hexdigest()}
+
+
+def check(db, *, snapshot=False):
+    """Call inside a single read transaction. Sessions never enter a report."""
+    tables, scripts = _local_schema(db)
+    if snapshot and db.execute("SELECT 1 FROM sessions LIMIT 1").fetchone():
+        raise ValueError("Снимок содержит сеансы входа.")
+    if [r[0] for r in db.execute("PRAGMA integrity_check")] != ["ok"] or db.execute(
+        "PRAGMA foreign_key_check"
+    ).fetchone():
+        raise ValueError("Нарушена целостность базы или внешние ключи.")
+    version = len(scripts)
+    photos = _photos(db, version)
+    stock = {}
+    if "units" in tables:
+        stock = dict(
+            db.execute("""
+            SELECT state, count(*) FROM units WHERE removed IS NULL GROUP BY state
+        """)
+        )
+        stock["held"] = db.execute("SELECT count(*) FROM holdings WHERE received IS NULL").fetchone()[0]
+        stock["missing"] = db.execute(
+            "SELECT count(*) FROM units WHERE removed IS NULL AND missing"
+        ).fetchone()[0]
+    scores = 0
+    if "report_scores" in tables:
+        scores = db.execute("SELECT coalesce(sum(amount),0) FROM report_scores").fetchone()[0]
+        if db.execute("""
+            SELECT 1 FROM bookings b WHERE b.closed_at IS NOT NULL AND NOT EXISTS
+              (SELECT 1 FROM report_exports x WHERE x.kind='final'
+               AND x.key='v3:'||b.kind||':'||b.id AND x.ref=CAST(b.id AS TEXT))
+            UNION ALL
+            SELECT 1 FROM report_scores s WHERE NOT EXISTS
+              (SELECT 1 FROM report_exports x WHERE x.kind='points'
+               AND x.key='points:'||s.id AND x.ref=s.id)
+            LIMIT 1
+        """).fetchone():
+            raise ValueError("В очереди отчётов отсутствует закрытая бронь или начисление.")
+    return {
+        "version": version,
+        "migrations": hashlib.sha256(packed(scripts).encode()).hexdigest(),
+        "revision": db.execute("SELECT value FROM revision WHERE id=1").fetchone()[0],
+        "tables": {t: _fingerprint(db, t) for t in tables if t != "sessions"},
+        "sequences": dict(db.execute("SELECT name,seq FROM sqlite_sequence")) if version >= 4 else {},
+        "photos": photos,
+        "stock": stock,
+        "score_milli": scores,
+    }
+
+
+def compare(before, after, db):
+    """Preserve every old row across known additive migrations, including operation receipts."""
+    v, new = before["version"], after["version"]
+    if new < v:
+        raise ValueError("Целевая база старше снимка. Нужен соответствующий выпуск.")
+    changed = []
+    for table, expected in before["tables"].items():
+        actual = after["tables"].get(table)
+        if table == "outbox" and v < 2 <= new:
+            actual = _fingerprint(
+                db,
+                table,
+                columns="id,event_key,recipient,staff_only,message,route,created,delivered,discarded",
+            )
+        if table == "kits" and v < 5 <= new:
+            actual = _fingerprint(db, table, where="WHERE user_id IS NOT NULL OR id NOT IN (1,2,3)")
+        if actual != expected:
+            changed.append(table)
+    if {t: n for t, n in after["sequences"].items() if t in before["tables"]} != before["sequences"]:
+        changed.append("sqlite_sequence")
+    if v < 9 <= new and after["tables"]["report_scores"]["rows"]:
+        changed.append("report_scores")
+    if changed:
+        raise ValueError("Сверка не пройдена. Изменены данные в " + ", ".join(changed) + ".")
