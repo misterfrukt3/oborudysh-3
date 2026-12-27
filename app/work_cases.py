@@ -17,6 +17,7 @@ from .work_common import (
     nth,
     operation,
     person,
+    person_name,
     state,
     text,
 )
@@ -82,7 +83,9 @@ def create(
     if held and kind not in ("missing", "mismatch"):
         stock.problem(c, unit, description, row["id"])
     c.seniors(
-        f"work-case:{no}", f"Проблема №{no}. {ISSUES[kind]} по брони №{row['id']}.", f"problems/{no}"
+        f"work-case:{no}",
+        f"Проблема №{no}. {core.booking_label(row)} · {ISSUES[kind]}.",
+        f"problems/{no}",
     )
     return no
 
@@ -101,20 +104,22 @@ def accept_one(c, h, extra=None):
         conflict("Этот номер уже принят.")
 
 
-def caseline(c, case):
-    unit = None
-    if case["unit_id"]:
-        unit = c.one(
-            """SELECT m.name,u.number,m.numbered FROM units u JOIN models m ON m.id=u.model_id WHERE u.id=?""",
-            case["unit_id"],
-        )
-    studio = c.one("SELECT kind FROM bookings WHERE id=?", case["booking_id"])[0]
+CASES = """SELECT p.*, b.kind AS booking_kind, b.ref_no, m.name, m.numbered, u.number,
+                  u.model_id, json_extract(h.data,'$.completedAt') AS completed
+           FROM work_cases p JOIN bookings b ON b.id=p.booking_id
+           LEFT JOIN units u ON u.id=p.unit_id LEFT JOIN models m ON m.id=u.model_id
+           LEFT JOIN holdings h ON h.id=p.holding_id"""
+
+
+def caseline(case):
     return {
         "id": case["id"],
         "kind": case["kind"],
         "title": ISSUES[case["kind"]],
-        "item": display(unit) if unit else "Студия " + studio,
+        "item": display(case) if case["unit_id"] else "Студия " + case["booking_kind"],
         "booking": case["booking_id"],
+        "bookingKind": case["booking_kind"],
+        "displayNo": case["ref_no"],
         "resolved": iso(case["resolved"]),
         "at": iso(case["reported"]),
         "status": case["status"],
@@ -173,7 +178,7 @@ def register(c, row, h, issue):
         c.notify(
             f"work-locate:{no}",
             other["user_id"],
-            f"Проверь, у тебя ли {display(h)}. Подтверди только фактический номер.",
+            f"{core.booking_label(other)}. Проверь, у тебя ли {display(h)}. Подтверди только фактический номер.",
             f"work/{target}",
         )
     else:
@@ -363,17 +368,14 @@ def queue(c, number=None):
     access.allow(c, "admin")
     if number is None:
         return {
-            "items": [
-                caseline(c, p)
-                for p in c.all("SELECT * FROM work_cases ORDER BY resolved IS NOT NULL,id DESC")
-            ]
+            "items": [caseline(p) for p in c.all(CASES + " ORDER BY p.resolved IS NOT NULL,p.id DESC")]
         }
-    p = c.one("SELECT * FROM work_cases WHERE id=?", number)
+    p = c.one(CASES + " WHERE p.id=?", number)
     if not p:
         hidden()
     row = core.booking(c, p["booking_id"])
     details = {
-        **caseline(c, p),
+        **caseline(p),
         "version": row["version"],
         "revision": p["revision"],
         "description": p["description"],
@@ -381,9 +383,7 @@ def queue(c, number=None):
         "owner": person(c, row["user_id"]),
         "curator": person(c, row["curator"] or row["receiver"]),
         "unit": p["unit_id"],
-        "model": c.one("SELECT model_id FROM units WHERE id=?", p["unit_id"])[0]
-        if p["unit_id"]
-        else None,
+        "model": p["model_id"],
         "related": p["related"],
         "location": p["location"],
         "decisions": [],
@@ -420,25 +420,40 @@ def queue(c, number=None):
             ):
                 photos.append((pic, row["id"]))
     details["photos"] = [{"id": i[0], "booking": i[1]} for i in photos]
-    for item in c.all("SELECT * FROM work_decisions WHERE case_id=? ORDER BY id", p["id"]):
+    for item in c.all(
+        """SELECT d.*, u.profile, u.first_name FROM work_decisions d
+           JOIN users u ON u.id=d.actor WHERE d.case_id=? ORDER BY d.id""",
+        p["id"],
+    ):
         details["decisions"].append(
             {
                 "at": iso(item["at"]),
-                "actor": person(c, item["actor"]),
+                "actor": person_name(item),
                 "verdict": VERDICTS[item["verdict"]],
                 "reason": item["reason"],
             }
         )
     if p["unit_id"]:
         details["visits"] = [
-            {"id": h["booking_id"], "issued": iso(h["issued"]), "received": iso(h["received"])}
-            for h in c.all("SELECT * FROM holdings WHERE unit_id=? ORDER BY issued DESC", p["unit_id"])
+            {
+                "id": h["booking_id"],
+                "kind": h["kind"],
+                "displayNo": h["ref_no"],
+                "issued": iso(h["issued"]),
+                "received": iso(h["received"]),
+            }
+            for h in c.all(
+                """SELECT h.booking_id,h.issued,h.received,b.kind,b.ref_no
+                   FROM holdings h JOIN bookings b ON b.id=h.booking_id
+                   WHERE h.unit_id=? ORDER BY h.issued DESC,h.id DESC""",
+                p["unit_id"],
+            )
         ]
         if not p["resolved"]:
             details["affected"] = [
-                {"id": future["id"], "title": future["title"], "start": iso(future["starts"])}
+                affected_booking(future)
                 for future in c.all(
-                    """SELECT id,title,starts FROM bookings
+                    """SELECT id,kind,ref_no,title,starts FROM bookings
               WHERE kind='equipment' AND closed_at IS NULL AND id!=? AND ends>?
               AND status IN ('pending','approved') AND json_extract(items,?)>0 ORDER BY starts,id""",
                     row["id"],
@@ -458,7 +473,15 @@ def queue(c, number=None):
                 or p["effect"] == "feature"
                 and p["feature"] in data(future).get("needs", [])
             ):
-                details["affected"].append(
-                    {"id": future["id"], "title": future["title"], "start": iso(future["starts"])}
-                )
+                details["affected"].append(affected_booking(future))
     return details
+
+
+def affected_booking(row):
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "displayNo": row["ref_no"],
+        "title": row["title"],
+        "start": iso(row["starts"]),
+    }

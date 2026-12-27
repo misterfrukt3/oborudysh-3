@@ -78,7 +78,7 @@ def offer(c, row, b):
         c.notify(
             f"work-offer:{row['id']}:{row['version']}",
             row["user_id"],
-            f"Нужен ответ по замене техники №{row['id']}. Сравни модели и выбери, подходит ли замена.",
+            f"{core.booking_label(row)}. Сравни модели и выбери, подходит ли замена.",
             f"work/{row['id']}",
         )
     if action in ("accept", "refuse"):
@@ -125,7 +125,7 @@ def permit(c, row, b):
     c.notify(
         f"work-permit:{row['id']}:{row['version']}",
         row["user_id"],
-        f"Заявка №{row['id']}. {msg}",
+        f"{core.booking_label(row)}. {msg}",
         f"work/{row['id']}",
     )
     return operation(c, row, action, changes={"data": {"permit": p}}, details={"permit": p})

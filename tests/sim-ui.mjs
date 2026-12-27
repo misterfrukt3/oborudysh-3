@@ -105,6 +105,8 @@ const run = async (engine, browser, width, theme) => {
     await page.getByText(/В пересылке нет сведений/).waitFor()
     await check('forward')
     await open('member', 'sim')
+    await select('booking', 1)
+    await page.getByLabel('Число из ссылки', { exact: true }).waitFor()
     await select('model', 1)
     await page.getByLabel('Номер', { exact: true }).fill('1')
     await click('Проверить ссылку')

@@ -28,22 +28,25 @@ def start(c, target):
     """Validate a typed link as the caller. The destination repeats its own regular access check."""
     kind, _, raw = target.partition("_")
     number = booking_core.key(raw)
+    booking = None
     if kind == "talk":
         from .talk_core import thread
 
         if thread(c, number)["booking_id"]:
             hidden()
     elif kind == "work":
-        booking_core.booking(c, number)
+        booking = booking_core.booking(c, number)
     else:
         access.allow(c, "member", conceal=True)
         if kind in ("booking", "chat"):
-            booking_core.booking(c, number)
+            booking = booking_core.booking(c, number)
         elif kind == "amend":
             from .rental_views import details
 
-            if not details(c, number)["canEdit"]:
+            edit = details(c, number)
+            if not edit["canEdit"]:
                 hidden()
+            booking = {"kind": edit["kind"], "ref_no": edit["displayNo"]}
         elif kind == "studio":
             if number not in (626, 628):
                 hidden()
@@ -61,10 +64,18 @@ def start(c, target):
             from .work_cases import queue
 
             access.allow(c, "admin", conceal=True)
-            queue(c, number)
+            case = queue(c, number)
+            booking = {"kind": case["bookingKind"], "ref_no": case["displayNo"]}
         else:
             hidden()
-    return {"route": f"{kind}/{number}", "message": "Ссылка доступна. Открой карточку в приложении."}
+    result = {"route": f"{kind}/{number}", "message": "Ссылка доступна. Открой карточку в приложении."}
+    if booking:
+        result.update(
+            bookingKind=booking["kind"],
+            displayNo=booking["ref_no"],
+            message=booking_core.booking_label(booking) + ". " + result["message"],
+        )
+    return result
 
 
 def exchange(c):

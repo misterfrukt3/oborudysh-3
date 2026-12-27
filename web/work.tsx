@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { kinds } from './bookingTypes'
 import { ArrowRight, ChevronRight, MessageCircle, Settings2, ShieldCheck } from 'lucide-react'
 import { Button, Loading, Notice, PageTitle, Tag, date, useApp, useLoad } from './ui'
 import {
@@ -208,11 +209,7 @@ function Session({
   const opens = mode && has(mode)
   return (
     <div className="stack">
-      <PageTitle
-        title={(room ? 'Студия ' + card.kind : 'Техника') + ' №' + number}
-        back
-        share={'work/' + number}
-      >
+      <PageTitle title={kinds[card.kind] + ' №' + card.displayNo} back share={'work/' + number}>
         <Tag>
           {room && card.status === 'issued' ? 'Студия передана' : states[card.status] || 'Проверка'}
         </Tag>
@@ -430,7 +427,7 @@ function Problems({ items }: { items: Case[] }) {
         <button type="button" className="panel wk-case" key={x.id} onClick={() => go('problems/' + x.id)}>
           <div className="stack compact">
             <small>
-              №{x.id} · {date(x.at)} · Бронь №{x.booking}
+              Случай №{x.id} · {date(x.at)} · {kinds[x.bookingKind]} №{x.displayNo}
             </small>
             <strong>{x.item}</strong>
             <p>
@@ -510,7 +507,7 @@ function Problem({ item: x, retry }: { item: CaseDetail; retry: () => void }) {
         </div>
         <div className="toolbar">
           <Button kind="secondary" onClick={() => go('work/' + x.booking)}>
-            Передача №{x.booking}
+            Передача · {kinds[x.bookingKind]} №{x.displayNo}
           </Button>
           <Button kind="plain" onClick={() => go('chat/' + x.booking)}>
             Переписка
@@ -536,7 +533,7 @@ function Problem({ item: x, retry }: { item: CaseDetail; retry: () => void }) {
           </p>
           {x.affected.map((a) => (
             <Button kind="secondary" key={a.id} onClick={() => go('booking/' + a.id)}>
-              №{a.id} · {a.title} · {date(a.start)}
+              {kinds[a.kind]} №{a.displayNo} · {a.title} · {date(a.start)}
             </Button>
           ))}
         </section>
@@ -546,7 +543,8 @@ function Problem({ item: x, retry }: { item: CaseDetail; retry: () => void }) {
           <summary>История выдач · {x.visits.length}</summary>
           {x.visits.map((v, i) => (
             <Button key={i} kind="plain" onClick={() => go('booking/' + v.id)}>
-              №{v.id} · {date(v.issued)} → {v.received ? date(v.received) : 'на руках'}
+              {kinds[v.kind]} №{v.displayNo} · {date(v.issued)} →{' '}
+              {v.received ? date(v.received) : 'на руках'}
             </Button>
           ))}
         </details>

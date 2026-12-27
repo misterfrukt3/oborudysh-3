@@ -147,7 +147,7 @@ function Launch() {
             />
           ) : (
             <label className="field">
-              Номер
+              {['booking', 'chat', 'amend', 'work'].includes(kind) ? 'Число из ссылки' : 'Номер'}
               <input
                 type="text"
                 inputMode="numeric"

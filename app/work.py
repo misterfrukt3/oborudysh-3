@@ -18,6 +18,7 @@ from .work_common import (
     nth,
     operation,
     person,
+    person_name,
     positive,
     public_piece,
     text,
@@ -44,7 +45,7 @@ def submit(c, row, b):
         "data": {"submittedVersion": row["version"] + 1, "permit": None, "submissionNote": note},
     }
     receiver = core.assigned(row, "receiver")
-    message = f"Бронь №{row['id']}. Автор отправил фото. Нужен приём."
+    message = f"{core.booking_label(row)}. Автор отправил фото. Нужен приём."
     key = f"work-submit:{row['id']}:{row['version']}"
     if receiver and access.rights(c, c.user(receiver))["admin"]:
         c.notify(key, receiver, message, f"work/{row['id']}", staff="admin")
@@ -175,8 +176,10 @@ def command(c, method, parts, b):
 def blockers(c, row):
     result = []
     for h in c.all(
-        """SELECT h.*,b.user_id,b.submitted_at,b.ends,b.data AS bdata,m.name,u.number,u.model_id
+        """SELECT h.*,b.ref_no,b.submitted_at,b.ends,b.data AS bdata,m.name,u.number,u.model_id,
+                  owner.profile,owner.first_name
             FROM holdings h JOIN bookings b ON h.booking_id=b.id JOIN units u ON u.id=h.unit_id
+            JOIN users owner ON owner.id=b.user_id
             JOIN models m ON u.model_id=m.id WHERE h.booking_id!=? AND (h.received IS NULL OR h.received>?)
             ORDER BY u.model_id,u.number""",
         row["id"],
@@ -187,10 +190,11 @@ def blockers(c, row):
         result.append(
             {
                 "booking": h["booking_id"],
+                "displayNo": h["ref_no"],
                 "model": h["model_id"],
                 "name": h["name"],
                 "number": h["number"],
-                "owner": person(c, h["user_id"]),
+                "owner": person_name(h),
                 "end": iso(h["ends"]),
                 "eta": iso(eta),
                 "submitted": iso(h["submitted_at"]),
@@ -308,6 +312,7 @@ def detail(c, row):
     equipment_booking = row["kind"] == "equipment"
     result = {
         "number": num,
+        "displayNo": row["ref_no"],
         "version": row["version"],
         "kind": row["kind"],
         "status": row["status"],
@@ -397,21 +402,19 @@ def detail(c, row):
             opener=d.get("actualOpener") or row["opener"],
             features=schedule.settings(c)[row["kind"]]["needs"],
         )
-    for r in c.all("SELECT * FROM work_cases WHERE booking_id=? ORDER BY id DESC", num):
-        line = cases.caseline(c, r)
+    for r in c.all(cases.CASES + " WHERE p.booking_id=? ORDER BY p.id DESC", num):
+        line = cases.caseline(r)
         if r["kind"] == "incomplete":
-            line["complete"] = bool(
-                json.loads(c.one("SELECT data FROM holdings WHERE id=?", r["holding_id"])[0]).get(
-                    "completedAt"
-                )
-            )
+            line["complete"] = bool(r["completed"])
         result["issues"].append(line)
     attached = {
         p["id"]
         for p in c.all("SELECT id FROM work_photos WHERE booking_id=? AND attached IS NOT NULL", num)
     }
     for event in c.all(
-        """SELECT e.*,r.state FROM work_events e LEFT JOIN work_reviews r USING(booking_id,version)
+        """SELECT e.*,r.state,u.profile,u.first_name FROM work_events e
+                         LEFT JOIN work_reviews r USING(booking_id,version)
+                         JOIN users u ON u.id=e.actor
                          WHERE e.booking_id=? ORDER BY e.version DESC""",
         num,
     ):
@@ -422,7 +425,7 @@ def detail(c, row):
             if event["event"] == "receive" and details.get("remaining")
             else EVENTS[event["event"]],
             "at": iso(event["at"]),
-            "actor": person(c, event["actor"]),
+            "actor": person_name(event),
             "photos": [pic for pic in details.get("photos", []) if pic in attached],
             "photosExpired": bool(set(details.get("photos", [])) - attached),
             "tag": details["tag"],

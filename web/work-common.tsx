@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { Kind } from './bookingTypes'
 import { useApp } from './ui'
 
 export type Entry = { id: number; name: string }
@@ -50,6 +51,8 @@ export type Case = {
   title: string
   item: string
   booking: number
+  bookingKind: Kind
+  displayNo: number
   resolved: string | null
   at: string
   status: string
@@ -72,11 +75,12 @@ export type CaseDetail = Case & {
   model?: number
   photos: { id: number; booking: number }[]
   decisions: { reason: string; at: string; actor: string; verdict: string }[]
-  visits: { id: number; issued: string; received?: string }[]
-  affected: { id: number; title: string; start: string }[]
+  visits: { id: number; kind: Kind; displayNo: number; issued: string; received?: string }[]
+  affected: { id: number; kind: Kind; displayNo: number; title: string; start: string }[]
 }
 export type Blocker = {
   booking: number
+  displayNo: number
   model: number
   name: string
   number: number
@@ -103,8 +107,9 @@ export type Log = {
 type Proposal = (Gear & { photo: string; quantity: number })[]
 export type Card = {
   number: number
+  displayNo: number
   version: number
-  kind: string
+  kind: Kind
   title: string
   start: string
   end: string

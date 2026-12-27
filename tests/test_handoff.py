@@ -132,6 +132,11 @@ async def test_account_restriction_can_only_cancel_explicit_future_bookings(env)
     foreign = await reserve(other, order(day="2027-09-07"))
     imp = await view(s, m)
     assert {r["number"] for r in imp["own"]} == {b["number"], keep["number"], drop["number"]}
+    assert {(r["kind"], r["displayNo"]) for r in imp["own"]} == {
+        ("equipment", 1),
+        ("626", 1),
+        ("628", 1),
+    }
     payload = {"action": "restrict", "scopes": ["account"], "until": None, "plan": plan(imp)}
     await s.manage(m, {**payload, "cancel": [b["number"], foreign["number"]]}, 409)
     assert (await m.get())["rights"]["member"]

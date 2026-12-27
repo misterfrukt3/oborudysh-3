@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 
 from . import access, rental_actions, talk_actions, talk_core, talk_delivery, tasks
-from .booking_core import assigned, commit, name
+from .booking_core import assigned, booking_label, commit, name
 from .common import bad, conflict, digest, iso, packed
 from .rental_views import LABELS
 from .schedule import DAY, midnight
@@ -38,27 +38,31 @@ def counters(c, uid):
 
 def personal(c, uid):
     rows = c.all(
-        """SELECT * FROM bookings WHERE user_id=? AND (closed_at IS NULL OR EXISTS(
-      SELECT 1 FROM work_cases w WHERE w.booking_id=bookings.id AND w.resolved IS NULL))
-      ORDER BY starts,id""",
+        """SELECT b.*, count(w.id) AS problems FROM bookings b
+           LEFT JOIN work_cases w ON w.booking_id=b.id AND w.resolved IS NULL
+           WHERE b.user_id=? GROUP BY b.id HAVING b.closed_at IS NULL OR count(w.id)>0
+           ORDER BY b.starts,b.id""",
         uid,
     )
+    held_by = defaultdict(list)
+    for piece in c.all(
+        """SELECT h.booking_id,m.name,m.numbered,coalesce(json_extract(h.data,'$.number'),u.number) AS number
+           FROM bookings b JOIN holdings h ON h.booking_id=b.id
+           JOIN units u ON u.id=h.unit_id JOIN models m ON m.id=u.model_id
+           WHERE b.user_id=? AND h.received IS NULL ORDER BY h.id""",
+        uid,
+    ):
+        held_by[piece["booking_id"]].append(
+            piece["name"] + (f" №{piece['number']}" if piece["numbered"] else "")
+        )
     result = []
     for row in rows:
         number = row["id"]
-        held = [
-            r["name"] + (f" №{r['number']}" if r["numbered"] else "")
-            for r in c.all(
-                """
-           SELECT m.name,m.numbered,coalesce(json_extract(h.data,'$.number'),u.number) AS number
-           FROM holdings h JOIN units u ON u.id=h.unit_id JOIN models m ON m.id=u.model_id
-           WHERE h.booking_id=? AND h.received IS NULL ORDER BY h.id""",
-                number,
-            )
-        ]
+        held = held_by[number]
         result.append(
             {
                 "number": number,
+                "displayNo": row["ref_no"],
                 "version": row["version"],
                 "kind": row["kind"],
                 "title": row["title"],
@@ -66,9 +70,7 @@ def personal(c, uid):
                 "end": iso(row["ends"]),
                 "status": LABELS.get(row["status"], row["status"]),
                 "held": held,
-                "problems": c.one(
-                    "SELECT count(*) FROM work_cases WHERE booking_id=? AND resolved IS NULL", number
-                )[0],
+                "problems": row["problems"],
                 "canCancel": bool(
                     not row["closed_at"]
                     and not row["issue_at"]
@@ -90,14 +92,16 @@ def assignments(c, uid):
             if assigned(row, slot) != uid or (slot == "opener" and row["issue_at"]):
                 continue
             label = (
-                ("Выдача" if row["kind"] == "equipment" else "Открытие " + row["kind"])
+                ("Выдача" if row["kind"] == "equipment" else "Открытие")
                 if slot == "opener"
                 else "Приём"
             )
             result.append(
                 {
                     "key": f"{slot}:{row['id']}",
-                    "title": f"{label} №{row['id']} · {row['title']}",
+                    "title": f"{label} · {booking_label(row)} · {row['title']}",
+                    "displayNo": row["ref_no"],
+                    "kind": row["kind"],
                     "at": iso(row["starts" if slot == "opener" else "ends"]),
                     "version": row["version"],
                     "private": False,
@@ -107,7 +111,9 @@ def assignments(c, uid):
             )
     # Never include author identities, complaint subjects or message contents in a transfer preview.
     for t in c.all(
-        """SELECT t.* FROM talk_threads t LEFT JOIN bookings b ON t.booking_id=b.id
+        """SELECT t.*,b.kind,b.ref_no,b.starts,b.receiver,b.curator,b.opener,b.issue_at,
+                  b.status,b.closed_at,b.updated,b.user_id
+        FROM talk_threads t LEFT JOIN bookings b ON t.booking_id=b.id
         WHERE t.closed IS NULL AND (t.assigned=? OR (t.assigned IS NULL AND b.id IS NOT NULL AND
         (b.opener=? OR b.receiver=? OR b.curator=?))) ORDER BY t.id""",
         uid,
@@ -115,13 +121,13 @@ def assignments(c, uid):
         uid,
         uid,
     ):
-        row = c.one("SELECT * FROM bookings WHERE id=?", t["booking_id"]) if t["booking_id"] else None
+        row = t if t["booking_id"] else None
         if talk_core.closed_at(t, row) or (t["assigned"] or talk_core.assigned(c, t, row)) != uid:
             continue
         if not talk_core.staff_access(c, t, c.uid):
             continue
         title = (
-            "Чат брони №" + str(row["id"])
+            "Чат · " + booking_label(row)
             if row
             else ("Жалоба" if t["subject"] else "Обращение") + " №" + str(t["id"])
         )
@@ -129,6 +135,7 @@ def assignments(c, uid):
             {
                 "key": f"talk:{t['id']}",
                 "title": title,
+                **({"displayNo": row["ref_no"], "kind": row["kind"]} if row else {}),
                 "at": iso(t["waiting"] or t["created"]),
                 "version": t["version"],
                 "private": bool(t["subject"]),
@@ -201,7 +208,7 @@ def reassign(c, uid, jobs, targets):
             c.notify(
                 f"staff-transfer:{number}:{saved['version']}",
                 dest,
-                f"Тебе передана бронь №{number}. Проверь время встречи.",
+                f"{booking_label(row)}. Тебе передали задачу. Проверь время встречи.",
                 f"booking/{number}",
                 staff="admin",
             )

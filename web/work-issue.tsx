@@ -66,7 +66,7 @@ function Delayed({ blockers }: { blockers: Blocker[] }) {
               <p>Подготовка до {date(x.ready)}</p>
             )}
             <Button kind="plain" onClick={() => go('booking/' + x.booking)}>
-              Открыть заявку №{x.booking}
+              Открыть · Техника №{x.displayNo}
             </Button>
             <Button kind="plain" onClick={() => go('chat/' + x.booking)}>
               Связаться

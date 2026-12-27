@@ -65,7 +65,11 @@ async def test_start_links_validate_visibility_and_never_change_start_or_drafts(
     )
     await write(env, "UPDATE users SET start_page='day' WHERE id=?", senior.uid)
     for route in ("booking", "work", "chat"):
-        assert (await owner.get(f"/sim/start/{route}_12"))["route"] == f"{route}/12"
+        result = await owner.get(f"/sim/start/{route}_12")
+        assert result["route"] == f"{route}/12"
+        assert result["bookingKind"] == "626" and result["displayNo"] == 1
+        assert result["message"].startswith("Студия 626 №1.")
+        await owner.get(f"/sim/start/{route}_1", 404)
         assert (await senior.get(f"/sim/start/{route}_12"))["route"] == f"{route}/12"
         for target in ("12", "13"):
             err = await other.get(f"/sim/start/{route}_{target}", 404)

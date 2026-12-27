@@ -103,9 +103,10 @@ def when(t):
 
 
 def person(c, uid):
-    if not uid:
-        return ""
-    u = c.user(uid)
+    return person_name(c.user(uid)) if uid else ""
+
+
+def person_name(u):
     return names(json.loads(u["profile"] or "{}")) or u["first_name"] or "Участник"
 
 
@@ -301,7 +302,7 @@ def operation(c, row, action, *, changes=None, details=None, message=None, photo
     kind = "Оборудование" if row["kind"] == "equipment" else "Студия" + row["kind"]
     details = {
         **details,
-        "tag": f"#{kind}_{n} #{kind} #" + title.title().replace(" ", ""),
+        "tag": f"#{kind}_{row['ref_no']} #{kind} #" + title.title().replace(" ", ""),
         "photos": list(photos),
     }
     c.sql(
@@ -314,14 +315,14 @@ def operation(c, row, action, *, changes=None, details=None, message=None, photo
             c.notify(
                 f"work-review:{n}:{version}",
                 recipient,
-                f"Нужно повторно согласовать состав №{n}. {details['summary']} Срок возврата {when(row['ends'])}.",
+                f"{core.booking_label(row)}. Нужно повторно согласовать состав. {details['summary']} Срок возврата {when(row['ends'])}.",
                 f"work/{n}",
                 staff="admin",
             )
         else:
             c.seniors(
                 f"work-review:{n}:{version}",
-                f"Нужно согласовать состав №{n}. {details['summary']}",
+                f"{core.booking_label(row)}. Нужно согласовать состав. {details['summary']}",
                 f"work/{n}",
             )
     for photo in photos:

@@ -9,6 +9,7 @@ export type Impact = {
   check: number | null
   own: {
     number: number
+    displayNo: number
     kind: keyof typeof kinds
     title: string
     start: string
@@ -103,7 +104,7 @@ export function TransferPlan({
           {view.own.map((r) => (
             <div className="subcard stack tight" key={r.number}>
               <b>
-                {kinds[r.kind]} №{r.number} · {r.title}
+                {kinds[r.kind]} №{r.displayNo} · {r.title}
               </b>
               <small>
                 {period(r)} · {r.status}
@@ -124,13 +125,22 @@ export function TransferPlan({
                       })
                     }
                   />
-                  <span>Отменить бронь №{r.number}</span>
+                  <span>
+                    Отменить · {kinds[r.kind]} №{r.displayNo}
+                  </span>
                 </label>
               )}
             </div>
           ))}
           {!!cancel.length && (
-            <Notice tone="error">После сохранения отменятся брони №{cancel.join(', №')}.</Notice>
+            <Notice tone="error">
+              После сохранения отменятся выбранные брони.{' '}
+              {view.own
+                .filter((r) => cancel.includes(r.number))
+                .map((r) => kinds[r.kind] + ' №' + r.displayNo)
+                .join(', ')}
+              .
+            </Notice>
           )}
           <p>Сдача техники и начатой студии, история и связь с командой сохранятся.</p>
         </div>
