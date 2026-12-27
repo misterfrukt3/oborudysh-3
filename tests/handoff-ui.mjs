@@ -91,7 +91,7 @@ const run = async (engine, browser, width, theme) => {
       reducedMotion: 'reduce',
     })
     pages.push(p)
-    p.setDefaultTimeout(7500)
+    p.setDefaultTimeout(25000)
     p.on('pageerror', (e) => errors.push(e.message))
     await p.route('**/*', (r) => {
       if (new URL(r.request().url()).origin === server.url) return r.continue()

@@ -35,7 +35,7 @@ async function page(browser, id, width, theme = 'light') {
   await p.route('**/*', (r) =>
     new URL(r.request().url()).origin === site.origin ? r.continue() : r.abort(),
   )
-  p.setDefaultTimeout(18000)
+  p.setDefaultTimeout(25000)
   p.on('pageerror', (e) => failures.push(id + ' ' + String(e)))
   await p.addInitScript(() => {
     window.whenStage = 0

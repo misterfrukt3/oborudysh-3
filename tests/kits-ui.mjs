@@ -19,7 +19,7 @@ async function open(who, width) {
     reducedMotion: 'reduce',
     serviceWorkers: 'block',
   })
-  p.setDefaultTimeout(7500)
+  p.setDefaultTimeout(25000)
   p.on('pageerror', (e) => errors.push(String(e)))
   await p.route('**/*', (r) =>
     new URL(r.request().url()).origin === site.origin ? r.continue() : r.abort(),

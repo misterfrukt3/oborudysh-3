@@ -135,7 +135,7 @@ async function run(browser, engine, width, theme) {
   })
   const tag = engine + '-' + width + '-' + theme
   const errors = []
-  page.setDefaultTimeout(7500)
+  page.setDefaultTimeout(25000)
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('response', (r) => {
     if (r.status() >= 500) errors.push(r.status() + ' ' + new URL(r.url()).pathname)

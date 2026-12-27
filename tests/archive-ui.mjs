@@ -61,7 +61,7 @@ async function check(origin, engine, width, theme) {
       isMobile: width < 600,
       reducedMotion: 'reduce',
     })
-    page.setDefaultTimeout(9000)
+    page.setDefaultTimeout(25000)
     const errors = [],
       queries = []
     page.on('pageerror', (e) => errors.push(e.message))

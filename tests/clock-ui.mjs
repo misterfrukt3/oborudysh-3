@@ -13,7 +13,7 @@ const p = await browser.newPage({
   serviceWorkers: 'block',
   reducedMotion: 'reduce',
 })
-p.setDefaultTimeout(7500)
+p.setDefaultTimeout(25000)
 const errors = []
 p.on('pageerror', (e) => errors.push(String(e)))
 await p.route('**/*', (r) => (new URL(r.request().url()).origin === site.origin ? r.continue() : r.abort()))

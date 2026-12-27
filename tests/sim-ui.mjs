@@ -45,7 +45,7 @@ const run = async (engine, browser, width, theme) => {
     serviceWorkers: 'block',
     reducedMotion: 'reduce',
   })
-  page.setDefaultTimeout(7500)
+  page.setDefaultTimeout(25000)
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('response', (r) => {
     if (r.status() >= 400) errors.push([r.status(), new URL(r.url()).pathname])

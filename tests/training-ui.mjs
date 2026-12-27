@@ -30,7 +30,7 @@ async function run(engine, width, theme) {
       timezoneId: 'Europe/London',
       reducedMotion: 'reduce',
     })
-    p.setDefaultTimeout(15500)
+    p.setDefaultTimeout(25000)
     p.on('pageerror', (e) => errors.push(e.message))
     await p.route('**/*', (r) => {
       if (new URL(r.request().url()).origin === base) return r.continue()

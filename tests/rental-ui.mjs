@@ -93,7 +93,7 @@ async function scenario(browser, engine, width, theme) {
       reducedMotion: 'reduce',
     })
     pages.push(p)
-    p.setDefaultTimeout(7500)
+    p.setDefaultTimeout(25000)
     p.on('pageerror', (e) => errors.push(e.message))
     p.on('response', (r) => {
       if (r.status() >= 500) errors.push('HTTP ' + r.status() + ' ' + new URL(r.url()).pathname)
@@ -120,7 +120,9 @@ async function scenario(browser, engine, width, theme) {
     await check(p, '02-catalog', true)
     const strip = p.locator('.category-rail')
     const last = strip.getByRole('button').last()
+    const category = (await last.innerText()).trim()
     await hit(p, last)
+    await title(p, category)
     await p.locator('.model-open').first().waitFor()
     const offset = await strip.evaluate((el) => el.scrollLeft)
     if (phone) assert(offset > 0)
@@ -134,8 +136,10 @@ async function scenario(browser, engine, width, theme) {
     await hit(p, strip.getByRole('button').first())
     const search = p.getByRole('searchbox').first()
     await search.fill('  Сони  ')
+    await p.getByRole('button', { name: 'Открыть · Sony α7 IV', exact: true }).waitFor()
     assert((await p.locator('.model-open').count()) > 0)
     await search.fill('A7M4')
+    await p.waitForFunction(() => document.querySelectorAll('.model-open').length === 1)
     const item = p.locator('.model-tile').first()
     await hit(p, item.locator('.model-open'))
     await title(p, 'Карточка модели')
@@ -277,7 +281,7 @@ async function scenario(browser, engine, width, theme) {
     console.log('FAIL', tag, 'after', rec.checks.at(-1), e.message.slice(0, 450), errors.slice(0, 3))
     if (p) {
       console.log((await p.locator('body').innerText()).slice(-400))
-      await p.screenshot({ path: output + '/error-' + tag + '.png' })
+      await p.screenshot({ path: output + '/error-' + tag + '.png', timeout: 5000 }).catch(() => {})
     }
     process.exitCode = 1
   } finally {

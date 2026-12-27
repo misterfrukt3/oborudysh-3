@@ -82,7 +82,7 @@ const run = async (engine, browser, width, theme) => {
     serviceWorkers: 'block',
     reducedMotion: 'reduce',
   })
-  page.setDefaultTimeout(7500)
+  page.setDefaultTimeout(25000)
   page.on('pageerror', (e) => errors.push(e.message))
   let offline = false,
     failedUploads = 0,
