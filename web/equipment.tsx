@@ -32,14 +32,29 @@ import {
 
 const purposes = ['Интервью', 'Видео', 'Фото', 'Подкаст', 'Трансляция', 'Другое']
 const empty = { version: 0, data: null, updated: null }
-export default function Gear({ original }: { original?: Booking }) {
+export default function Gear({ original, stale }: { original?: Booking; stale?: boolean }) {
   const { b } = useApp()
   const server = useLoad<CartSnapshot>(original ? null : '/rental/draft', b.revision)
   if (!original && !server.data) return <Loading error={server.error} retry={server.retry} />
-  return <GearForm key={original?.number || b.me.id} server={server.data || empty} original={original} />
+  return (
+    <GearForm
+      stale={stale}
+      key={original?.number || b.me.id}
+      server={server.data || empty}
+      original={original}
+    />
+  )
 }
 
-function GearForm({ original, server }: { original?: Booking; server: CartSnapshot }) {
+function GearForm({
+  original,
+  server,
+  stale,
+}: {
+  original?: Booking
+  server: CartSnapshot
+  stale?: boolean
+}) {
   const { route, go, b, send, busy, back, toast } = useApp()
   const [step, stage] = useState('gear-cart')
   const page = original ? step : route
@@ -207,6 +222,10 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
   )
   const commit = async () => {
     if (guard.current || busy || locked || state.state === 'conflict') return
+    if (stale) {
+      warn('Сначала сравни изменения. Твоя правка ещё не отправлена.')
+      return
+    }
     if (!validTime || !amount || bad || query.pending || query.error || data?.error) {
       warn('Проверь время и доступность комплекта.')
       return

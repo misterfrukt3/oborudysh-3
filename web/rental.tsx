@@ -1,15 +1,17 @@
-import { useRef } from 'react'
-import { useApp, useLoad, PageTitle, Loading, Notice } from './ui'
+import { useRef, useState } from 'react'
+import { useApp, useLoad, PageTitle, Loading, Notice, Button } from './ui'
 import type { Booking } from './bookingTypes'
 import Gear from './equipment'
 import Studios from './studios'
 import BookingCard, { Mine } from './bookings'
 import RentalSettings from './schedule'
+import { CompareBooking } from './compareBooking'
 
 function Amendment({ number }: { number: number }) {
   const { b } = useApp()
   const q = useLoad<Booking>('/rental/booking/' + number, b.revision)
   const initial = useRef<Booking | null>(null)
+  const [compare, setCompare] = useState(false)
   if (!q.data)
     return (
       <div className="narrow stack">
@@ -25,16 +27,41 @@ function Amendment({ number }: { number: number }) {
       </div>
     )
   initial.current ??= q.data
+  const stale = q.data.version !== initial.current.version
   return (
     <>
-      {q.data.version !== initial.current.version && (
-        <Notice tone="error">Эту заявку уже изменили. Сравни условия в актуальной карточке.</Notice>
+      {stale && (
+        <div className="wide stale-booking">
+          <Notice tone="error">
+            <div className="row wrap">
+              <b>Эту заявку уже изменили. Твои правки остались в форме.</b>
+              <Button kind="secondary" onClick={() => setCompare(true)}>
+                Сравнить изменения
+              </Button>
+            </div>
+          </Notice>
+          {compare && (
+            <CompareBooking
+              key={q.data.version}
+              before={initial.current}
+              current={q.data}
+              close={() => setCompare(false)}
+              resume={(r) => {
+                initial.current = r
+                setCompare(false)
+                document.querySelector('.work')?.scrollTo(0, 0)
+              }}
+            />
+          )}
+        </div>
       )}
-      {initial.current.kind === 'equipment' ? (
-        <Gear original={initial.current} />
-      ) : (
-        <Studios original={initial.current} />
-      )}
+      <div key={initial.current.version} className="edit-form" data-stale={stale || undefined}>
+        {initial.current.kind === 'equipment' ? (
+          <Gear original={initial.current} stale={stale} />
+        ) : (
+          <Studios original={initial.current} stale={stale} />
+        )}
+      </div>
     </>
   )
 }

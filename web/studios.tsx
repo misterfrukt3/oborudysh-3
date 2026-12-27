@@ -193,7 +193,7 @@ function StudioArt({ room }: { room: Room }) {
     </>
   )
 }
-export default function Studios({ original }: { original?: Booking }) {
+export default function Studios({ original, stale }: { original?: Booking; stale?: boolean }) {
   const { route, go, b, send, busy, back } = useApp()
   const room: Room = route.includes('628') ? '628' : '626'
   const id = 'studio-draft-' + b.me.id + '-' + (original?.number || 0) + '-' + (original?.version || 0)
@@ -261,6 +261,10 @@ export default function Studios({ original }: { original?: Booking }) {
   }
   const submit = async () => {
     if (busy || selecting.current) return
+    if (stale) {
+      warn('Сначала сравни изменения. Твоя правка ещё не отправлена.')
+      return
+    }
     const invalid = !d.title.trim()
       ? 'title'
       : !d.org

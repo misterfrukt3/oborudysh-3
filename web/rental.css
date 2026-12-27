@@ -1027,3 +1027,14 @@
     min-height: 44px;
   }
 }
+
+.stale-booking {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  padding-block: 8px;
+}
+.booking-compare p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

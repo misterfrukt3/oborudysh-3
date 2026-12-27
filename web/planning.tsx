@@ -27,6 +27,7 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
   // show the schedule of another booking after a failed request.
   const source = body as {
     view?: string
+    q?: string
     kind?: string
     model?: number
     exclude?: number
@@ -77,7 +78,7 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
               }
             })
           }),
-      70,
+      source?.view === 'mine' && !source.q ? 0 : 70,
     )
     return () => {
       active = false
