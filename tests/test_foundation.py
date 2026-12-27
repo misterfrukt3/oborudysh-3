@@ -505,4 +505,6 @@ async def test_output_shapes_documented_by_openapi(env):
         ]
         schema = spec["components"]["schemas"][doc.split("/")[-1]]
         assert not set(schema.get("required", [])) - set(data)
-    assert not any("/booking" in p for p in spec["paths"])
+    assert "get" in spec["paths"]["/rental/booking/{number}"]
+    assert "post" in spec["paths"]["/rental/bookings"]
+    assert not any(p.split("/")[1] in ("booking", "bookings") for p in spec["paths"])

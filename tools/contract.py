@@ -1,0 +1,1441 @@
+"""Offline OpenAPI 3.1 generator for the JSON pilot. Importing it never writes files."""
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
+SCHEMA_VERSION = 15
+T = {"type": "string"}
+INT = {"type": "integer"}
+B = {"type": "boolean"}
+L = {"type": "array", "items": T}
+OBJ = {"type": "object"}
+ROWS = {"type": "array", "items": OBJ}
+IDS = {"type": "array", "items": INT}
+NSTR = {"type": ["string", "null"]}
+NINT = {"type": ["integer", "null"]}
+INSTANT = {**T, "format": "date-time"}
+DATE = {**T, "format": "date"}
+KEY = {**T, "pattern": "^[A-Za-z0-9_-]{16,96}$"}
+COUNTS = {
+    **OBJ,
+    "additionalProperties": {"type": "integer", "minimum": 1},
+    "description": "Идентификаторы моделей в строковых ключах, количества в значениях.",
+}
+KIND = {**T, "enum": ["equipment", "626", "628"]}
+
+
+def ref(name):
+    return {"$ref": f"#/components/schemas/{name}"}
+
+
+def object_(mandatory="", **props):
+    return {
+        "type": "object",
+        **({"required": mandatory.split()} if mandatory else {}),
+        "properties": props,
+    }
+
+
+def enum(*choices):
+    return {"type": "string", "enum": list(choices)}
+
+
+def array(name):
+    return {"type": "array", "items": ref(name)}
+
+
+def json_type(schema):
+    return {"content": {"application/json": {"schema": schema}}}
+
+
+schemas = {
+    "Error": object_(
+        "code message request_id",
+        code=T,
+        message=T,
+        request_id=T,
+        fields={"type": "object", "additionalProperties": T},
+    ),
+    "Receipt": object_(
+        "ok", ok={"const": True}, number={"type": ["integer", "string"]}, version=INT, status=T
+    ),
+    "Init": object_(
+        "initData",
+        initData={**T, "writeOnly": True},
+        transport={**enum("memory", "cookie"), "default": "cookie"},
+    ),
+    "Session": object_(
+        "account csrf expiresAt",
+        account=INT,
+        csrf=T,
+        expiresAt=INSTANT,
+        token={**T, "description": "Только при transport=memory."},
+    ),
+    "Data": object_(
+        last=T,
+        first=T,
+        middle=T,
+        unit=L,
+        org=L,
+        other=T,
+        note=T,
+        level=enum("СО/ССФ", "Стажёр", "Активист"),
+        explanation=T,
+    ),
+    "Person": object_(
+        "id version",
+        id=INT,
+        version=INT,
+        profileVersion=INT,
+        impact=ref("Impact"),
+        verified=B,
+        username=T,
+        staff=enum("none", "admin", "senior"),
+        head=B,
+        mediaTech=B,
+        profile={"anyOf": [ref("Data"), {"type": "null"}]},
+    ),
+    "Rights": object_(
+        "member admin senior special", member=B, admin=B, senior=B, special=B, active=B, register=B
+    ),
+    "Document": object_(
+        "id version summary body", id=T, version=INT, summary=T, body=T, required=B, title=T
+    ),
+    "Version": object_(
+        "version data submittedAt", version=INT, data=ref("Data"), submittedAt=T, explanation=T
+    ),
+    "Application": object_(
+        "number version status kind data history",
+        number=INT,
+        version=INT,
+        status=enum("pending", "approved", "rejected", "correction"),
+        kind=enum("registration", "change"),
+        data=ref("Data"),
+        history=array("Version"),
+        dueAt=T,
+        username=T,
+        submittedAt=T,
+        stale=B,
+        late=B,
+    ),
+    "Bootstrap": object_(
+        "me rights stage rules revision",
+        me=ref("Person"),
+        rights=ref("Rights"),
+        stage=enum(
+            "intro",
+            "rules",
+            "username",
+            "match",
+            "wrong",
+            "other",
+            "manual",
+            "waiting",
+            "member",
+            "locked",
+            "paused",
+            "maintenance",
+        ),
+        revision=INT,
+        now=INSTANT,
+        matchReason=NSTR,
+        training=object_(generation=T, offset=INT),
+        demo=B,
+        starts=L,
+        needsConsent=B,
+        config={"type": "object"},
+        match={"anyOf": [object_("data token", data=ref("Data"), token=T), {"type": "null"}]},
+        inbox=array("Notification"),
+        rules=array("Document"),
+        application={"anyOf": [ref("Application"), {"type": "null"}]},
+    ),
+    "Draft": object_(
+        "version baseVersion data",
+        version=INT,
+        baseVersion=INT,
+        data={"anyOf": [ref("Data"), {"type": "null"}]},
+    ),
+    "Registration": object_(
+        "version action",
+        version=INT,
+        action=enum("start", "accept", "branch", "back", "confirm", "submit"),
+        scenario=enum("manual", "other", "wrong"),
+        versions={"type": "object", "additionalProperties": INT},
+        matchToken=T,
+        data=ref("Data"),
+    ),
+    "ApplicationAction": object_(
+        "version action",
+        version=INT,
+        action=enum("approve", "reject", "return", "resubmit"),
+        fields=L,
+        level=T,
+        reason=T,
+        explanation=T,
+        data=ref("Data"),
+        profileVersion=INT,
+    ),
+    "Manage": object_(
+        "version action",
+        version=INT,
+        action=enum(
+            "rights",
+            "restrict",
+            "lift",
+            "archive",
+            "restore",
+            "level",
+            "manual",
+            "bind",
+            "sync",
+            "channel_check",
+        ),
+        staff=enum("none", "admin", "senior"),
+        head=B,
+        mediaTech=B,
+        reason=T,
+        restriction=INT,
+        check=INT,
+        cancel=IDS,
+        plan=ref("Handoff"),
+        scopes=L,
+        replace=INT,
+        until={"type": ["string", "null"], "format": "date-time"},
+        level=T,
+        token=T,
+    ),
+    "People": object_("items", items=array("Person")),
+    "Queue": object_(
+        "items",
+        items={
+            "type": "array",
+            "items": object_("number kind version", number=INT, version=INT, kind=T),
+        },
+    ),
+    "Notification": object_("id message route at", id=INT, message=T, route=T, at=T),
+    "Contact": object_("name username", name=T, username=T),
+    "FAQ": object_("category question answer", category=T, question=T, answer=T),
+    "SheetSettings": object_(
+        "interval threshold summaryMinutes notify recipients columns",
+        interval=INT,
+        threshold=INT,
+        summaryMinutes=INT,
+        notify=B,
+        recipients={"type": "array", "items": INT},
+        columns={"type": "object", "additionalProperties": T},
+    ),
+    "SettingsPatch": object_(
+        contacts=array("Contact"),
+        fallback=ref("Contact"),
+        organizations=L,
+        departments=L,
+        levels=L,
+        disabledOrgs=L,
+        reminderMinutes=INT,
+        reminderText=T,
+        reasons=L,
+        restrictionReasons=L,
+        terms={"type": "array", "items": INT},
+        modes={"type": "object"},
+        requireNote=B,
+        help=array("FAQ"),
+        sync=ref("SheetSettings"),
+    ),
+    "Settings": object_(
+        "version data",
+        version=INT,
+        data=ref("SettingsPatch"),
+        columns=L,
+        documents=array("Document"),
+        history={"type": "array", "items": {"type": "object"}},
+    ),
+    "ProfileChange": object_("version data", version=INT, data=ref("Data")),
+    "SyncReport": object_(
+        "count matched manual day next issues runs",
+        count=INT,
+        matched=INT,
+        manual=INT,
+        day=INT,
+        next=T,
+        last={"type": ["string", "null"]},
+        error={"type": ["string", "null"]},
+        issues={"type": "array", "items": {"type": "object"}},
+        runs=array("SyncRun"),
+    ),
+    "SyncRun": object_(
+        "id at checked matched changes issues added removed",
+        id=INT,
+        at=T,
+        scope={"type": ["integer", "null"]},
+        error={"type": ["string", "null"]},
+        checked=INT,
+        matched=INT,
+        changes={"type": "array", "items": {"type": "object"}},
+        issues={"type": "array", "items": {"type": "object"}},
+        unlinked={"type": "array", "items": {"type": "object"}},
+        added=L,
+        removed=L,
+    ),
+    "Start": object_("version start", version=INT, start=T),
+    "Rules": object_("version required summary body", version=INT, required=B, summary=T, body=T),
+    "Table": object_("data token", data={"type": "object"}, token=T),
+    "Changes": object_(
+        "revision stage now uid mode senior", revision=INT, stage=T, now=T, uid=INT, mode=T, senior=B
+    ),
+    "Empty": {**OBJ, "maxProperties": 0},
+    "Launch": object_("actor", actor=T, found=B, expired=B),
+    "LaunchResult": object_("initData", initData=T),
+    "Health": object_("ready test", ready=B, test={"const": True}),
+    "SettingsUpdate": object_("version data", version=INT, data=ref("SettingsPatch")),
+    "Impact": object_("version own jobs team", version=T, own=ROWS, jobs=ROWS, team=ROWS, check=NINT),
+    "Handoff": object_(version=T, urgent=B, targets={**OBJ, "additionalProperties": NINT}),
+    "Snapshot": object_("at size version bookings", at=INSTANT, size=INT, version=INT, bookings=INT),
+    "Backups": object_(
+        "available",
+        available=B,
+        due=NSTR,
+        failed=NSTR,
+        manual={"anyOf": [ref("Snapshot"), {"type": "null"}]},
+        weekly={"anyOf": [ref("Snapshot"), {"type": "null"}]},
+    ),
+    "BackupResult": object_("ok snapshot", ok={"const": True}, snapshot=ref("Snapshot")),
+    "SyncResult": object_(
+        "ok run changed issues", ok={"const": True}, run=INT, changed=INT, issues=INT, error=NSTR
+    ),
+}
+
+# These objects describe common fields. Several operations accept different fields depending
+# on the specific action and caller. Validation of the combination belongs to the endpoint.
+schemas.update(
+    {
+        "Watch": object_("enabled", enabled=B),
+        "Confirm": object_("confirmed", confirmed=B),
+        "Correction": object_("id amount reason", id=T, amount=INT, reason=T),
+        "DeliveryCheck": object_("delivered", delivered=B),
+        "Generation": object_("generation", generation=INT),
+        "Template": object_("data", data=OBJ),
+        "Commands": object_("commands", commands=L),
+        "Link": object_("route message", route=T, message=T),
+        "ChatID": object_("chatId", chatId=T),
+        "Forward": {"anyOf": [ref("ChatID"), object_("status", status=enum("hidden"))]},
+        "TalkSettings": object_(
+            "version categories templates warnMinutes urgentMinutes chatMonths appealMonths",
+            version=INT,
+            categories=ROWS,
+            templates=L,
+            warnMinutes=INT,
+            urgentMinutes=INT,
+            chatMonths=INT,
+            appealMonths=INT,
+        ),
+        "UnitBlockPreview": object_("ok token", ok={"const": True}, token=T),
+        "ImportPreview": object_("ok rows token", ok={"const": True}, rows=ROWS, token=T),
+        "Projection": {**OBJ, "description": "Состав полей зависит от состояния и действующих прав."},
+        "Collection": object_("items", items=ROWS),
+        "VersionData": object_("version data", version=INT, data=OBJ),
+        "NewRecord": object_("data", version=INT, data=OBJ),
+        "File": object_(
+            "file",
+            file={**T, "contentEncoding": "base64", "description": "Книга XLSX в JSON."},
+            count=INT,
+        ),
+        "Registry": object_(categories=ROWS, blocks=ROWS, models=ROWS),
+        "Passport": object_("unit team", unit=OBJ, team=ROWS, token=T),
+        "ModelAction": object_(
+            "action version",
+            action=enum("archive", "restore", "remove"),
+            version=INT,
+            reason=T,
+            confirmed=B,
+        ),
+        "AddUnits": object_("version numbers place", version=INT, numbers=IDS, place=T, contents=T),
+        "UnitAction": object_(
+            "action version",
+            action=enum("edit", "move", "note", "unpin", "problem", "remove", "state"),
+            version=INT,
+            data=OBJ,
+            reason=T,
+            place=T,
+            note=T,
+            photo=T,
+            token=T,
+            confirmed=B,
+            state=T,
+            pin=B,
+        ),
+        "Block": object_(
+            models=IDS, categories=IDS, starts=NSTR, until=NSTR, reason=T, hidden=B, token=T
+        ),
+        "StockImport": object_("file", file={**T, "contentEncoding": "base64"}, token=T, selected=IDS),
+        "Kit": object_(
+            id=INT, version=INT, name=T, description=T, items=COUNTS, shared=B, published=B, remove=B
+        ),
+        "Cart": object_(
+            "version data", version=INT, data={"type": ["object", "null"]}, updated=NSTR, expires=NSTR
+        ),
+        "CartUpdate": object_("version data", version=INT, data={"type": ["object", "null"]}),
+        "BookingBrief": object_(
+            "number version kind status title start end",
+            number=INT,
+            version=INT,
+            kind=KIND,
+            status=T,
+            title=T,
+            start=INSTANT,
+            end=INSTANT,
+            org=T,
+        ),
+        "BookingList": object_("items", items=array("BookingBrief"), next=NINT),
+        "RentalHome": object_(
+            "items total draft", items=array("BookingBrief"), total=INT, draft=ref("Cart"), board=INT
+        ),
+        "NewBooking": object_(
+            "kind start end title org",
+            kind=KIND,
+            start=INSTANT,
+            end=INSTANT,
+            title=T,
+            org=T,
+            note=T,
+            items=COUNTS,
+            responsible=B,
+            purpose=T,
+            linked=NINT,
+            kit=NINT,
+            needs=L,
+            assistance=T,
+            draftVersion=INT,
+        ),
+        "BookingAction": object_(
+            "version action",
+            version=INT,
+            action=enum(
+                "edit",
+                "accept_offer",
+                "cancel",
+                "approve",
+                "approve_take",
+                "take",
+                "assign",
+                "release",
+                "transfer",
+                "answer_transfer",
+                "confirm",
+                "propose",
+                "decline",
+                "correct",
+                "cancel_staff",
+            ),
+            kind=KIND,
+            start=INSTANT,
+            end=INSTANT,
+            items=COUNTS,
+            note=T,
+            purpose=T,
+            needs=L,
+            assistance=T,
+            reason=T,
+            slot=T,
+            target=INT,
+            accept=B,
+            invite=INT,
+            options=ROWS,
+            index=INT,
+        ),
+        "StudioBlock": object_(
+            room=enum("626", "628"), start=INSTANT, end=INSTANT, reason=T, remove=INT
+        ),
+        "CatalogPage": object_(
+            "ids categories page size total query category",
+            ids=IDS,
+            categories=L,
+            page=INT,
+            size=INT,
+            total=INT,
+            query=T,
+            category=T,
+        ),
+        "CatalogItem": object_(
+            "id name",
+            id=INT,
+            name=T,
+            kind=T,
+            photo=T,
+            category=T,
+            total=INT,
+            available=INT,
+            allowed=B,
+            reason=NSTR,
+            guide=T,
+            guideUrl=T,
+            description=T,
+        ),
+        "PlanningQuery": {
+            "anyOf": [
+                object_(
+                    "kind",
+                    kind=KIND,
+                    start=INSTANT,
+                    end=INSTANT,
+                    month=DATE,
+                    day=DATE,
+                    items=COUNTS,
+                    model=INT,
+                    view={**enum("catalog", "cart", "kits"), "default": "catalog"},
+                    page={**INT, "minimum": 0, "maximum": 1000000, "default": 0},
+                    q={**T, "maxLength": 100},
+                    category={**T, "maxLength": 100},
+                    responsible=B,
+                    exclude=INT,
+                    needs=L,
+                ),
+                object_(
+                    "view",
+                    view=enum("mine"),
+                    history=B,
+                    cursor=NINT,
+                    q=T,
+                    kind=T,
+                    state=T,
+                    after=DATE,
+                    before=DATE,
+                ),
+            ]
+        },
+        "PlanningResult": {
+            "anyOf": [
+                object_(
+                    "now warnings error fields",
+                    now=INSTANT,
+                    warnings={"type": "array"},
+                    error=T,
+                    fields=OBJ,
+                    models=array("CatalogItem"),
+                    catalog=ref("CatalogPage"),
+                    rooms=OBJ,
+                    suggestions=ROWS,
+                ),
+                ref("BookingList"),
+            ]
+        },
+        "Work": object_(
+            "number version status kind actions",
+            number=INT,
+            version=INT,
+            kind=KIND,
+            status=T,
+            held=ROWS,
+            actions=L,
+            staged=OBJ,
+            hints=OBJ,
+            title=T,
+            admin=B,
+            senior=B,
+            start=INSTANT,
+            end=INSTANT,
+            now=INSTANT,
+        ),
+        "WorkAction": object_(
+            "action version",
+            version=INT,
+            action=enum(
+                "permit",
+                "revoke",
+                "submit",
+                "receive",
+                "issue",
+                "extra",
+                "exchange",
+                "eta",
+                "offer",
+                "accept",
+                "withdraw",
+                "refuse",
+                "review",
+                "open",
+                "studio",
+                "part",
+                "handover",
+                "resolve",
+                "reopen",
+            ),
+            photos=IDS,
+            units={
+                "anyOf": [
+                    IDS,
+                    {
+                        "type": "array",
+                        "items": object_(
+                            "id model number", id=INT, model=INT, number=INT, condition=T, photo=NINT
+                        ),
+                    },
+                ]
+            },
+            old=INT,
+            damage=T,
+            location=NSTR,
+            opener=INT,
+            note=T,
+            place=T,
+            instruction=T,
+            until=INSTANT,
+            eta=INSTANT,
+            items=COUNTS,
+            event=INT,
+            reason=T,
+            accept=B,
+            issues=ROWS,
+            case=INT,
+            revision=INT,
+            verdict=T,
+            effect=T,
+            feature=NSTR,
+            outcome=enum("accept", "note", "problem"),
+        ),
+        "WorkSettings": object_("version maximum places", version=INT, maximum=INT, places=ROWS),
+        "StagePhoto": object_(
+            "version purpose",
+            version=INT,
+            purpose=enum("submit", "receive", "exchange", "studio", "issue", "extra", "part"),
+            image={**T, "pattern": "^data:image/png;base64,", "maxLength": 1900000},
+            remove=INT,
+        ),
+        "WorkPhoto": object_("id image at", id=INT, image=T, at=INSTANT),
+        "TaskQuery": object_(
+            "view",
+            view=enum("orders", "search", "day", "week", "tasks", "digest", "assignment", "desk"),
+            date=DATE,
+            resource=T,
+            quick=T,
+            mode=T,
+            group=T,
+            filters=OBJ,
+            page=INT,
+            number=INT,
+            slot=T,
+            uid=INT,
+        ),
+        "Board": object_("people count watching now", people=ROWS, count=INT, watching=B, now=INSTANT),
+        "Desk": object_("version now visits", version=INT, now=INSTANT, visits=ROWS),
+        "DeskAction": object_(
+            "action version",
+            action=enum("claim", "leave", "presence"),
+            version=INT,
+            visible=B,
+            free=B,
+            until=NSTR,
+            busy=ROWS,
+            visits=ROWS,
+        ),
+        "Take": object_("version key", version=INT, key=T, signature=NSTR, accept=B),
+        "TaskPreference": object_(
+            "action",
+            action=enum("clear", "remember", "save", "remove"),
+            query=T,
+            label=T,
+            filters=OBJ,
+            id=INT,
+        ),
+        "Dialog": object_(
+            "number version messages",
+            number=NINT,
+            version=INT,
+            messages=ROWS,
+            unread=INT,
+            title=T,
+            mine=B,
+            anonymous=B,
+            route=T,
+        ),
+        "Question": object_(
+            "topic",
+            topic=T,
+            text=T,
+            anonymous=B,
+            subject=NINT,
+            related=NINT,
+            confirm=B,
+            photos={"type": "array"},
+        ),
+        "DialogAction": object_(
+            "action",
+            action=enum(
+                "send",
+                "note",
+                "continue",
+                "read",
+                "work",
+                "skip",
+                "transfer",
+                "category",
+                "close",
+                "rate",
+            ),
+            version=INT,
+            ids=IDS,
+            text=T,
+            topic=T,
+            reply=NINT,
+            to=INT,
+            solved=B,
+            comment=T,
+            photos={"type": "array"},
+        ),
+        "BotAction": object_(
+            "action",
+            action=enum("open", "ask", "reply"),
+            number=INT,
+            version=INT,
+            confirm=B,
+            text=T,
+            data=ref("Question"),
+        ),
+        "Broadcast": object_(text=T, mode=T, filters=OBJ, excluded=IDS, photos={"type": "array"}),
+        "BroadcastAction": object_(
+            "action version", action=enum("send", "retry"), confirm=B, version=INT
+        ),
+        "Messages": object_("messages", messages=ROWS),
+        "Digest": object_("title items", title=T, day=T, items=ROWS, token=T, route=T, empty=B, skip=B),
+        "Period": object_("period", period=T),
+        "Publish": object_("period token confirm", period=T, token=T, confirm={"const": True}),
+        "Arrival": object_("number version arrival", number=INT, version=INT, arrival=INSTANT),
+        "Demand": object_(
+            "model quantity starts ends",
+            model=INT,
+            quantity=INT,
+            starts=INSTANT,
+            ends=INSTANT,
+            booking=NINT,
+        ),
+        "Sample": object_(
+            "sample",
+            sample=enum(
+                "new",
+                "approve",
+                "repeat",
+                "issue",
+                "return",
+                "overdue",
+                "studio",
+                "support",
+                "morning",
+                "evening",
+                "personal",
+            ),
+        ),
+        "Exchange": object_("exchange", exchange=ROWS),
+        "Samples": object_("examples", examples={**OBJ, "additionalProperties": T}),
+        "ScriptClock": object_(
+            "now wall version offset resettable times events",
+            now=INSTANT,
+            wall=INSTANT,
+            version=INT,
+            offset=INT,
+            resettable=B,
+            times=ROWS,
+            events=ROWS,
+        ),
+        "Advance": object_("version target", version=INT, target=T),
+        "Reset": object_("version confirm", version=INT, confirm={"const": True}),
+        "ResetResult": object_("ok fresh", ok={"const": True}, fresh={"const": True}),
+    }
+)
+schemas["Booking"] = {
+    **schemas["BookingBrief"],
+    "properties": {
+        **schemas["BookingBrief"]["properties"],
+        "items": COUNTS,
+        "models": {**OBJ, "additionalProperties": T},
+        "staff": OBJ,
+        "canEdit": B,
+        "canCancel": B,
+        "canReturn": B,
+        "purpose": T,
+        "responsible": B,
+        "needs": L,
+        "assistance": T,
+    },
+}
+
+# Cookie reads need CSRF as well. The memory transport requires it on POST/PUT only.
+READ_AUTH = [{"cookie": [], "csrf": []}, {"memory": []}]
+WRITE_AUTH = [{"cookie": [], "csrf": []}, {"memory": [], "csrf": []}]
+QUERY = {"/planning", "/tasks/query"}
+OUTSIDE = {"/local/launch", "/health"}
+NO_SESSION = OUTSIDE | {"/session"}
+SESSION = "Любой действующий сеанс"
+ACTIVE = "Активный аккаунт"
+MEMBER = "Подтверждённый участник"
+ADMIN = "Администратор или старший"
+SENIOR = "Старший администратор"
+OWNER = "Автор или администратор с доступом к брони"
+DIALOG = "Автор обращения или сотрудник с доступом к нему"
+DEMO = "Учебный режим без шлюза и режима наблюдателя"
+WORK = "Держатель, назначенный сотрудник или старший в пределах доступных действий"
+ERRORS = {
+    "401": "Нужен повторный вход. Данные запуска или сеанс недействительны.",
+    "403": "Нет прав, приглашения или подтверждения источника запроса.",
+    "404": "Ресурс отсутствует, недоступен или скрыт от текущего пользователя.",
+    "409": "Изменились версия, доступность или состав. Возможен конфликт ключа операции.",
+    "413": "Превышен допустимый размер тела запроса.",
+    "422": "Не прошла проверка JSON, параметров или обязательных полей.",
+    "500": "Внутренняя ошибка. Сохрани request_id для проверки.",
+    "503": "Сервис или операция временно недоступны.",
+}
+PARAMETERS = {
+    "Origin": {
+        "name": "Origin",
+        "in": "header",
+        "required": True,
+        "schema": T,
+        "description": "Точный origin открытого приложения, включая схему и нестандартный порт.",
+    },
+    "Key": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": True,
+        "schema": KEY,
+        "description": "Новый случайный ключ для отдельной команды. Для повтора одной команды сохрани прежний ключ.",
+    },
+}
+PARAM_TYPES = {
+    "key": KEY,
+    "date": DATE,
+    "from": DATE,
+    "to": DATE,
+    "previousFrom": DATE,
+    "previousTo": DATE,
+    "direction": enum("before", "after"),
+    "scenario": {**T, "pattern": "^(manual|other|wrong|profile|application-[1-9][0-9]*)$"},
+    "room": enum("private", "group", "channel"),
+    "source": enum("group", "channel", "hidden"),
+    "target": {
+        **T,
+        "pattern": "^((booking|model|chat|talk|work|review|people|problems|amend)_[1-9][0-9]{0,15}|studio_(626|628))$",
+    },
+    "kind": enum("all", "equipment", "626", "628"),
+    "section": enum("overview", "gear", "rooms", "people", "staff", "support", "quality"),
+}
+for name in (
+    "number",
+    "id",
+    "unit",
+    "model",
+    "photo",
+    "message",
+    "person",
+    "part",
+    "category",
+    "block",
+):
+    PARAM_TYPES[name] = {**INT, "minimum": 1, "maximum": 9999999999999999}
+for name in ("orgHex", "unitHex", "termHex", "queryHex"):
+    PARAM_TYPES[name] = {
+        **T,
+        "description": "Текст в UTF-8, каждый байт записан двумя шестнадцатеричными цифрами.",
+    }
+
+paths = {}
+
+
+def operation(method, path, title, access, model, body=None, description=""):
+    path = "/" + path
+    write = method != "get"
+    auth = path not in NO_SESSION
+    keyed = write and auth and path not in QUERY
+    parameters = [
+        {
+            "in": "path",
+            "name": name,
+            "required": True,
+            "schema": T if path == "/settings/rules/{id}" else PARAM_TYPES.get(name, T),
+        }
+        for name in re.findall(r"{(\w+)}", path)
+    ]
+    if write:
+        parameters.append({"$ref": "#/components/parameters/Origin"})
+    if keyed:
+        parameters.append({"$ref": "#/components/parameters/Key"})
+    prefix = path.split("/")[1]
+    if prefix in ("training", "sim", "test-table"):
+        description = f"{DEMO}. " + description
+    if path in QUERY:
+        description += " Вычисление без ключа операции и сохранения квитанции."
+    op = {
+        "tags": [prefix],
+        "operationId": method + "_" + re.sub("[^A-Za-z0-9]+", "_", path).strip("_"),
+        "summary": title,
+        "description": f"{access}. {description}".strip(),
+        "x-access": access,
+        "x-idempotency": "reset" if path == "/training/reset" else "receipt" if keyed else "none",
+        "parameters": parameters,
+        "responses": {
+            "200": {
+                "description": "Успешный ответ JSON.",
+                **json_type(ref(model)),
+                "headers": {
+                    "X-Request-ID": {"$ref": "#/components/headers/RequestID"},
+                    "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+                },
+            },
+            **{code: {"$ref": "#/components/responses/Error" + code} for code in ERRORS},
+        },
+    }
+    if path in OUTSIDE:
+        op["servers"] = [{"url": "/"}]
+    if not auth:
+        op["security"] = []
+    elif write:
+        op["security"] = WRITE_AUTH
+    if body:
+        op["requestBody"] = {"required": True, **json_type(ref(body))}
+    if method in paths.setdefault(path, {}):
+        raise ValueError(f"{method} {path}")
+    paths[path][method] = op
+
+
+def get(path, title, access=SESSION, result="Projection", detail=""):
+    operation("get", path, title, access, result, description=detail)
+
+
+def post(path, title, access, body="Empty", detail="", result="Receipt"):
+    operation("post", path, title, access, result, body, detail)
+
+
+def put(path, title, access, body="VersionData", detail=""):
+    operation("put", path, title, access, "Receipt", body, detail)
+
+
+# Outside /api/v3 there are also HTML and asset routes. Only JSON endpoints are documented here.
+get("health", "Готовность отдельного шлюза", "Только на тестовом шлюзе без сеанса", "Health")
+post(
+    "local/launch",
+    "Получить учебные данные запуска",
+    "Локальный деморежим без сеанса",
+    "Launch",
+    "Допустим только известный псевдоним. В режиме наблюдателя разрешён только senior.",
+    "LaunchResult",
+)
+post(
+    "session",
+    "Обменять подписанные данные запуска на сеанс",
+    "Без сеанса",
+    "Init",
+    "Срок данных запуска до 300 секунд. Сеанс действует 12 часов. На шлюзе требуется приглашение.",
+    "Session",
+)
+for name in ("bootstrap", "registration"):
+    get(name, "Состояние входа, профиль и действующие права", SESSION, "Bootstrap")
+get("changes", "Текущая ревизия, состояние входа и серверное время", SESSION, "Changes")
+get(
+    "operations/{key}",
+    "Найти собственную квитанцию",
+    SESSION,
+    "Receipt",
+    "Сервер проверяет уровень доступа к сохранённому результату. Для сброса учебного сценария квитанции нет.",
+)
+get("registration/drafts/{scenario}", "Прочитать черновик анкеты", ACTIVE, "Draft")
+put(
+    "registration/drafts/{scenario}",
+    "Сохранить черновик анкеты",
+    ACTIVE,
+    "Draft",
+    "version относится к черновику, baseVersion к исходному профилю или анкете.",
+)
+post(
+    "registration/actions",
+    "Перейти на другой шаг или отправить анкету",
+    ACTIVE,
+    "Registration",
+    "Нужна me.version. Для accept передай версии правил, для confirm значение match.token.",
+)
+post(
+    "me/changes",
+    "Запросить изменение своего профиля",
+    MEMBER,
+    "ProfileChange",
+    "Нужна me.profileVersion.",
+)
+put(
+    "me/preferences",
+    "Выбрать стартовый экран",
+    ADMIN,
+    "Start",
+    "Используй me.version и одно из значений starts.",
+)
+get("applications", "Очередь регистрации и изменений профиля", SENIOR, "Queue")
+get("applications/{number}", "Анкета с разрешённой историей", "Автор или старший", "Application")
+post(
+    "applications/{number}/actions",
+    "Проверить или исправить анкету",
+    "Автор для resubmit, старший для решения",
+    "ApplicationAction",
+    "Нужна версия анкеты. При исправлении сведений профиля учитывается и profileVersion.",
+)
+get("people", "Список пользователей", ADMIN, "People")
+get("people/{id}", "Рабочая карточка пользователя", ADMIN, "Person", "Старший видит impact и историю.")
+post(
+    "people/{id}/actions",
+    "Изменить права, ограничения или профиль",
+    SENIOR,
+    "Manage",
+    "Учитывай version карточки. Передача поручений и выборочная отмена требуют актуальной impact.version в plan.",
+)
+get("settings", "Настройки, документы и история", SENIOR, "Settings")
+put("settings", "Обновить настройки", SENIOR, "SettingsUpdate")
+post(
+    "settings/rules/{id}",
+    "Опубликовать новую версию правил",
+    SENIOR,
+    "Rules",
+    "Укажи идентификатор документа из rules и его версию.",
+)
+get("sync", "Посмотреть сверки и расхождения", SENIOR, "SyncReport")
+post("sync", "Сверить профили с учебной таблицей", SENIOR, result="SyncResult")
+get("test-table", "Прочитать учебную таблицу", SENIOR, "Table")
+put("test-table", "Изменить учебную таблицу", SENIOR, "Table", "Нужен token из последнего чтения.")
+get("backups", "Узнать доступность и результаты резервирования", SENIOR, "Backups")
+post(
+    "backups",
+    "Создать и проверить ручную копию",
+    SENIOR,
+    detail="Только именованный локальный пилот. Файл остаётся на сервере.",
+    result="BackupResult",
+)
+
+# Registry and scheduling
+get("stock", "Категории, модели и ограничения выдачи", ADMIN, "Registry")
+get("stock/models/{model}", "Карточка модели и экземпляры", ADMIN)
+get("stock/units/{unit}", "Паспорт экземпляра и влияние ремонта", ADMIN, "Passport")
+get("stock/export", "Выгрузить реестр в XLSX", SENIOR, "File")
+post("stock/models", "Создать модель", SENIOR, "NewRecord")
+put("stock/models/{model}", "Обновить модель", SENIOR)
+post("stock/models/{model}", "Архивировать, восстановить или удалить модель", SENIOR, "ModelAction")
+post(
+    "stock/models/{model}/units",
+    "Добавить экземпляры",
+    SENIOR,
+    "AddUnits",
+    "Укажи текущую версию модели.",
+)
+post(
+    "stock/units/{unit}",
+    "Обновить паспорт или состояние",
+    "Сотрудник для note, move и problem, старший для остальных действий",
+    "UnitAction",
+    "Для state нужен token из паспорта с актуальными последствиями изменения.",
+)
+post("stock/categories", "Создать категорию", SENIOR, "NewRecord")
+put("stock/categories/{category}", "Обновить категорию", SENIOR)
+post(
+    "stock/blocks/preview",
+    "Проверить последствия ограничения выдачи",
+    SENIOR,
+    "Block",
+    result="UnitBlockPreview",
+)
+post(
+    "stock/blocks",
+    "Ввести ограничение выдачи",
+    SENIOR,
+    "Block",
+    "Нужен token из предварительной проверки.",
+)
+post("stock/blocks/{block}", "Досрочно снять ограничение выдачи", SENIOR, "Confirm")
+post(
+    "stock/import/preview",
+    "Проверить файл реестра",
+    SENIOR,
+    "StockImport",
+    "Книга XLSX до 88 КиБ в base64.",
+    "ImportPreview",
+)
+post(
+    "stock/import/apply",
+    "Применить выбранные строки реестра",
+    SENIOR,
+    "StockImport",
+    "Повтори file, добавь token проверки и selected с номерами строк.",
+)
+get("rental", "Ближайшие брони и корзина", MEMBER, "RentalHome")
+get(
+    "rental/returns",
+    "Собственные незакрытые сдачи",
+    SESSION,
+    "Collection",
+    "Доступно и при ограничении аккаунта. Во время технических работ список пуст.",
+)
+get("rental/draft", "Состояние и срок хранения корзины", MEMBER, "Cart")
+put(
+    "rental/draft",
+    "Сохранить или очистить корзину",
+    MEMBER,
+    "CartUpdate",
+    "Для очистки передай data со значением null.",
+)
+get("rental/kits", "Личные и доступные общие наборы", MEMBER, "Collection")
+post(
+    "rental/kits",
+    "Создать, изменить или убрать набор",
+    "Владелец личного набора или старший для общих",
+    "Kit",
+    "Для изменения нужны id и version. При создании не передавай version.",
+)
+get("rental/config", "Настройки расписания, ограничения и активные брони", SENIOR)
+put("rental/config", "Изменить параметры расписания", SENIOR)
+post("rental/blocks", "Добавить или убрать исключение в расписании студии", SENIOR, "StudioBlock")
+get("rental/refusals", "Причины отказа", ADMIN)
+get("rental/policy", "Правила и ограничения доступности", MEMBER)
+get("rental/day/{date}", "Окна обеих студий на московскую дату", MEMBER)
+get("rental/mine", "Список моих броней", MEMBER, "BookingList")
+post(
+    "planning",
+    "Рассчитать доступность или запросить список своих броней",
+    MEMBER,
+    "PlanningQuery",
+    "Для техники view выбирает catalog, cart или kits. Параметры page, q и category доступны только в catalog без model. Для личного списка передай view=mine с фильтрами и курсором. В расчёте проверяй поля error и fields даже при HTTP 200. Резерв не создаётся.",
+    "PlanningResult",
+)
+post(
+    "rental/bookings",
+    "Забронировать технику или студию",
+    MEMBER,
+    "NewBooking",
+    "Для техники нужны items и актуальная draftVersion из корзины. Для студий передавай needs и assistance при необходимости.",
+)
+get("rental/booking/{number}", "Карточка брони", OWNER, "Booking")
+post(
+    "rental/booking/{number}",
+    "Обработать или изменить бронь",
+    OWNER,
+    "BookingAction",
+    "Укажи version карточки. Предложения, согласование, назначения и передача визитов проверяются с учётом роли, времени и текущего статуса.",
+)
+
+# Transfers, the team dashboard and messages
+get("work/settings", "Правила и места самостоятельной сдачи", SENIOR, "WorkSettings")
+put("work/settings", "Изменить правила сдачи", SENIOR, "WorkSettings")
+get("work/problems", "Очередь проблем", ADMIN, "Collection")
+get(
+    "work/problems/{number}",
+    "Карточка проблемы и её решения",
+    ADMIN,
+    detail="В пути указывается номер проблемы. Решение отправляется по номеру брони.",
+)
+get(
+    "work/{number}",
+    "Фактические передачи, доступные действия и вложения",
+    OWNER,
+    "Work",
+    "При блокировке владельцу остаются доступные операции сдачи по начавшейся брони.",
+)
+post(
+    "work/{number}",
+    "Зафиксировать действие по выдаче или сдаче",
+    WORK,
+    "WorkAction",
+    "Передай версию брони и поля выбранного действия. Для resolve и reopen нужны права старшего, номер case и revision проблемы.",
+)
+post(
+    "work/{number}/photos",
+    "Подготовить или убрать свой снимок",
+    WORK,
+    "StagePhoto",
+    "Передай версию брони, purpose и одно из полей image или remove. Предел JSON 2 МиБ. Полученный number относится к снимку. Привязка завершается отдельным действием.",
+)
+get(
+    "work/{number}/photos/{photo}",
+    "Открыть разрешённый снимок",
+    OWNER,
+    "WorkPhoto",
+    "До привязки снимок доступен только загрузившему его пользователю при сохранении прав.",
+)
+get("tasks/board", "Опубликованные статусы доступности", "Участник с доступом к доске", "Board")
+post(
+    "tasks/board",
+    "Подписаться на свободное время или отключить подписку",
+    "Участник с доступом к доске",
+    "Watch",
+)
+get("tasks/desk", "Текущая доступность сотрудников и свободные визиты", ADMIN, "Desk")
+get("tasks/state", "Состояние техники и занятость", ADMIN)
+get("tasks/person/{person}", "Рабочая карточка участника", ADMIN)
+get("tasks/meta", "Параметры фильтров и поиска", ADMIN)
+post(
+    "tasks/query",
+    "Построить рабочий список или проверить назначение",
+    ADMIN,
+    "TaskQuery",
+    "Поле view выбирает план, поиск, очередь, предварительную проверку дежурства или назначения.",
+    "Projection",
+)
+post(
+    "tasks/desk",
+    "Изменить доступность или взять визиты",
+    ADMIN,
+    "DeskAction",
+    "Нужна версия дежурства. Для claim передай выбранные визиты и актуальные подписи проверки.",
+)
+post("tasks/take", "Взять свободную задачу", ADMIN, "Take", "Здесь version относится к брони.")
+post(
+    "tasks/preferences",
+    "Сохранить поиск, очистить историю или изменить фильтры",
+    ADMIN,
+    "TaskPreference",
+)
+get("talk", "Доступные обращения и переписка", SESSION, "Collection")
+get("talk/counters", "Доступные счётчики сообщений", SESSION)
+get(
+    "talk/find/{queryHex}",
+    "Поиск среди доступных диалогов",
+    SESSION,
+    "Collection",
+    "Запрос в UTF-8 hex, максимум 100 символов после декодирования.",
+)
+get("talk/settings", "Темы, шаблоны, сроки и получатели", SENIOR)
+put("talk/settings", "Изменить настройки обращений", SENIOR, "TalkSettings")
+get("talk/stats", "Статистика поддержки", SENIOR)
+get("talk/ask", "Темы и допустимые связи для вопроса", SESSION)
+post(
+    "talk/ask",
+    "Задать вопрос",
+    SESSION,
+    "Question",
+    "Доступно до регистрации и при ограничениях. В анонимном режиме нет вложений и привязки к брони.",
+)
+get("talk/bot", "Локальный личный диалог с поддержкой", SESSION, "Collection")
+post(
+    "talk/bot",
+    "Имитировать начало вопроса, отправку или ответ",
+    SESSION,
+    "BotAction",
+    "open ничего не отправляет. Вопрос и продолжение из чата подтверждаются явно.",
+)
+get("talk/photo/{photo}", "Открыть образец вложения диалога", DIALOG)
+get("talk/broadcasts", "Фильтры и история учебных рассылок", SENIOR)
+post("talk/broadcasts", "Подготовить предпросмотр рассылки", SENIOR, "Broadcast")
+get("talk/broadcasts/{number}", "Карточка рассылки и результат доставки", SENIOR)
+post(
+    "talk/broadcasts/{number}", "Подтвердить рассылку или повторить доставку", SENIOR, "BroadcastAction"
+)
+for route, who, title in [
+    ("talk/{number}", DIALOG, "Диалог обращения"),
+    ("talk/chat/{number}", OWNER, "Переписка по брони"),
+]:
+    get(route, title, who, "Dialog")
+    get(route + "/unread", title + " с первого непрочитанного сообщения", who, "Dialog")
+    get(
+        route + "/{direction}/{message}",
+        title + " до или после сообщения",
+        who,
+        "Dialog",
+        "Используй идентификатор сообщения из этой переписки.",
+    )
+    post(
+        route,
+        "Действие в диалоге",
+        who,
+        "DialogAction",
+        "Для read передай ids видимых сообщений. Для остальных действий действует проверка версии диалога и прав сотрудника. Создание чата по брони начинается с отправки первого сообщения.",
+    )
+
+# Reports and the local command simulator share the same digest, examples and exchange.
+get("reports/inbox", "Мои учебные уведомления", MEMBER, "Messages")
+get("reports/arrival/{number}", "Срок и прогноз прибытия", "Автор брони")
+post("reports/arrival", "Обновить прогноз прибытия", "Автор брони", "Arrival")
+post("reports/demand", "Зафиксировать неудовлетворённый спрос", MEMBER, "Demand")
+get("reports/personal", "Мои настройки сводок и визитов", ADMIN, "VersionData")
+get(
+    "reports/personal/{period}",
+    "Предпросмотр моей сводки",
+    ADMIN,
+    "Digest",
+    "Допустимы morning и evening.",
+)
+put("reports/personal", "Обновить мои уведомления", ADMIN)
+post(
+    "reports/personal",
+    "Получить мою сводку в личной очереди",
+    ADMIN,
+    "Period",
+    "Период morning или evening.",
+)
+get("reports/channel", "Учебный рабочий канал и история", ADMIN, "Messages")
+get("reports/card/{number}", "Проверить актуальность карточки брони в канале", ADMIN)
+get("reports/reminders", "Общие напоминания и шаблоны", SENIOR, "VersionData")
+put("reports/reminders", "Обновить общие напоминания", SENIOR)
+post("reports/template", "Проверить шаблон в личной очереди", SENIOR, "Template")
+get("reports/scores", "Журнал и ставки баллов", SENIOR)
+put("reports/rates", "Изменить ставки для новых событий", SENIOR)
+post("reports/correction", "Добавить корректировку по исходному событию", SENIOR, "Correction")
+get("reports/scores/export", "Выгрузить начисления в XLSX", SENIOR, "File")
+get(
+    "reports/scores/export/{termHex}/{first}/{last}/{event}/{state}",
+    "Выгрузить отфильтрованные начисления",
+    SENIOR,
+    "File",
+    "Для пропуска фильтра используй дефис. Границы first и last включительно в формате ГГГГ-ММ-ДД.",
+)
+get("reports/deliveries", "Проблемы и история доставки", SENIOR)
+post("reports/deliveries/{part}", "Подтвердить результат доставки части", SENIOR, "DeliveryCheck")
+post("reports/remove-card/{number}", "Убрать карточку из учебного канала", SENIOR, "Generation")
+get("reports/stats", "Параметры фильтров статистики", SENIOR)
+for suffix in ("", "/{previousFrom}/{previousTo}"):
+    filters = "/{section}/{from}/{to}/{kind}/{orgHex}/{unitHex}" + suffix
+    analytics = "Даты включительно. Дефис снимает фильтр организации или отдела. Для support нужен kind=all без остальных фильтров."
+    if suffix:
+        analytics += " Явные границы периода сравнения."
+    else:
+        analytics += " Сравнение с предыдущим периодом той же длины."
+    get("reports/stats" + filters, "Статистика за период", SENIOR, detail=analytics)
+    get("reports/excel" + filters, "Выгрузить отчёт в XLSX", SENIOR, "File", analytics)
+    post(
+        "reports/brief" + filters,
+        "Получить краткий отчёт в своей учебной очереди",
+        SENIOR,
+        detail=analytics,
+    )
+for prefix in ("reports", "sim"):
+    for name in ("summary", "digest") if prefix == "reports" else ("digest",):
+        path = f"{prefix}/{name}"
+        get(path, "Общая сводка на сегодня", ADMIN, "Digest")
+        get(
+            path + "/{period}",
+            "Предпросмотр общей сводки",
+            ADMIN,
+            "Digest",
+            "Выбери today, tomorrow, open, late, unclaimed или московскую дату ГГГГ-ММ-ДД.",
+        )
+        post(path, "Получить общую сводку только себе", ADMIN, "Period")
+    post(
+        prefix + "/publish",
+        "Опубликовать общую сводку в учебном канале",
+        SENIOR,
+        "Publish",
+        "Нужны те же period и token из предпросмотра, а также confirm=true. При изменении данных повтори проверку.",
+    )
+    post(prefix + "/test", "Получить один пример уведомления в личной очереди", ADMIN, "Sample")
+    get(prefix + "/checks", "Проверить состояние локальных служб и очередей", SENIOR)
+    get(prefix + "/scorestatus", "Посмотреть обмен баллами и итогами заявок", SENIOR, "Exchange")
+    post(prefix + "/scoresync", "Повторить неподтверждённый обмен с учебной таблицей", SENIOR)
+get("sim", "Доступные имитации команд", SESSION, "Commands")
+get("sim/start", "Приветствие и обычный вход", SESSION, "Link")
+get(
+    "sim/start/{target}",
+    "Проверить переход к объекту",
+    "Сеанс с доступом к объекту",
+    "Link",
+    "Передай тип и номер через подчёркивание. Приложение повторяет проверку при открытии.",
+)
+get("sim/chatid", "Идентификатор личного учебного чата", SESSION, "ChatID")
+get("sim/chatid/{room}", "Идентификатор выбранного учебного чата", SESSION, "ChatID")
+get(
+    "sim/forward/{source}",
+    "Источник учебной пересылки",
+    SESSION,
+    "Forward",
+    "Пересылка не создаёт обращение и не подключает канал.",
+)
+get("sim/test", "Названия примеров уведомлений", ADMIN, "Samples")
+get("sim/backup", "Состояние локального резервирования", SENIOR, "Backups")
+post(
+    "sim/backup",
+    "Создать и проверить ручную копию",
+    SENIOR,
+    detail="Требуется именованный локальный пилот.",
+    result="BackupResult",
+)
+post("sim/membersync", "Сверить учебные профили и получить номер задания", SENIOR)
+get("training", "Учебное время, события и доступные моменты перехода", SENIOR, "ScriptClock")
+post(
+    "training/advance",
+    "Перейти к выбранному учебному событию",
+    SENIOR,
+    "Advance",
+    "Используй version и ключ target из times.",
+)
+post(
+    "training/reset",
+    "Восстановить начальное учебное состояние",
+    SENIOR,
+    "Reset",
+    "Только при resettable=true. Создаётся проверенная копия. Успешный сброс удаляет прежние сеансы и квитанции. Повторять автоматически нельзя.",
+    "ResetResult",
+)
+
+spec = {
+    "openapi": "3.1.0",
+    "info": {
+        "title": "Оборудыш · API пилота",
+        "version": f"3.0.0-pilot.{SCHEMA_VERSION}",
+        "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
+        "x-storage-schema": SCHEMA_VERSION,
+    },
+    "servers": [{"url": "/api/v3"}],
+    "security": READ_AUTH,
+    "components": {
+        "securitySchemes": {
+            "cookie": {
+                "type": "apiKey",
+                "in": "cookie",
+                "name": "__Host-oborudysh",
+                "description": "Secure, HttpOnly, SameSite=None, Path=/.",
+            },
+            "memory": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Значение token из сеанса в памяти.",
+            },
+            "csrf": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-CSRF-Token",
+                "description": "Значение csrf из текущего сеанса. Нужно на всех POST и PUT после входа, а с cookie также на GET.",
+            },
+        },
+        "parameters": PARAMETERS,
+        "headers": {
+            "RequestID": {"schema": T, "description": "Код запроса для сопоставления с ошибкой."},
+            "NoStore": {"schema": {"const": "no-store"}},
+        },
+        "responses": {
+            "Error" + code: {
+                "description": title,
+                **json_type(ref("Error")),
+                "headers": {
+                    "X-Request-ID": {"$ref": "#/components/headers/RequestID"},
+                    "Cache-Control": {"$ref": "#/components/headers/NoStore"},
+                },
+            }
+            for code, title in ERRORS.items()
+        },
+        "schemas": schemas,
+    },
+    "paths": paths,
+}
+
+
+def render():
+    return json.dumps(spec, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check", action="store_true", help="Сравнить с сохранённым контрактом без записи"
+    )
+    args = parser.parse_args()
+    content = render().encode("utf-8")
+    if args.check:
+        if not OUTPUT.is_file() or OUTPUT.read_bytes() != content:
+            raise SystemExit("Контракт изменился. Запусти python -m tools.contract.")
+    else:
+        OUTPUT.write_bytes(content)
+    print(f"OpenAPI · путей {len(paths)}, операций {sum(map(len, paths.values()))}")
+
+
+if __name__ == "__main__":
+    main()
