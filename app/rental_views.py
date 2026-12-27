@@ -251,12 +251,15 @@ def details(c, n):
             actualReceiver=name(c, data.get("actualReceiver")),
         )
     if staff:
+        from .tasks_desk import assignment
+
         owner = c.user(row["user_id"])
         admins = {assigned(row, "opener"), assigned(row, "receiver")} - {None}
         decision = gear or perm[sc.settings(c)[row["kind"]]["approval"]]
         result["staff"] = {
             "owner": access.summary(c, owner),
             "team": team(c),
+            "assignment": assignment(c, row),
             "opener": assigned(row, "opener"),
             "receiver": assigned(row, "receiver"),
             "curator": row["curator"],

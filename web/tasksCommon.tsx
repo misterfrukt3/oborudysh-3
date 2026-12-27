@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { asError, taskQuery } from './api'
+import './tasks.css'
 import { useApp, date, Notice, PageTitle } from './ui'
 import { useFilter } from './fields'
 import { type Kind, type Visit as Slot, kinds } from './bookingTypes'
@@ -186,11 +187,21 @@ export function VisitText({ v }: { v: Appointment }) {
     </div>
   )
 }
-export function Warnings({ v, more = [] }: { v: Visit; more?: Appointment[] }) {
+export function Warnings({
+  v,
+  more = [],
+  other = false,
+}: {
+  v: Visit
+  more?: Appointment[]
+  other?: boolean
+}) {
   const rows = [...(v.clash || []), ...more]
   return (
     <>
-      {v.busy && <Notice>На это время ты отметил занятость.</Notice>}
+      {v.busy && (
+        <Notice>{other ? 'В это время коллега занят.' : 'На это время ты отметил занятость.'}</Notice>
+      )}
       {!!rows.length && (
         <div className="task-clash stack tight">
           <b>В то же время</b>
@@ -223,5 +234,48 @@ export function MobileFilters({ title, children }: { title: string; children: Re
         {children}
       </div>
     </>
+  )
+}
+
+export type Assignment = { visits: Visit[]; warning: boolean; signature: string }
+
+export function assignmentSlot(check: Assignment | undefined, slot: string): Assignment | undefined {
+  if (!check || slot === 'both') return check
+  const visits = check.visits.filter((v) => v.slot === slot)
+  return {
+    visits,
+    warning: visits.some((v) => v.busy || v.clash?.length),
+    signature: visits[0]?.signature || '',
+  }
+}
+
+export function AssignmentPreview({
+  check,
+  other = false,
+  invite = false,
+}: {
+  check: Assignment
+  other?: boolean
+  invite?: boolean
+}) {
+  return (
+    <section className="stack tight">
+      <h3>
+        {check.visits.length === 1 ? 'Визит' : 'Визиты'} · {check.visits.length}
+      </h3>
+      {check.visits.map((v) => (
+        <div key={v.key} className="subcard stack tight">
+          <VisitText v={v} />
+          <Warnings v={v} other={other} />
+        </div>
+      ))}
+      {check.warning && (
+        <Notice>
+          {other ? 'У коллеги есть пересечение.' : 'У тебя есть пересечение.'} Проверь время перед
+          подтверждением.
+        </Notice>
+      )}
+      {invite && <small>Пока коллега не примет предложение, ответственность остаётся за тобой.</small>}
+    </section>
   )
 }

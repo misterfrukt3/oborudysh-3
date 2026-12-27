@@ -3,7 +3,6 @@ import { Board, Desk } from './tasksDesk'
 import { Plan } from './tasksPlan'
 import { Orders } from './tasksOrders'
 import { State, PersonWork } from './tasksState'
-import './tasks.css'
 
 export default function Tasks() {
   const { route, b } = useApp()

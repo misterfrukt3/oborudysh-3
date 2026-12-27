@@ -1,3 +1,4 @@
+import { actor, demo, reviewer } from './api'
 import { useState } from 'react'
 import {
   CalendarPlus,
@@ -12,7 +13,7 @@ import {
 import { Button, Loading, Modal, Notice, PageTitle, Tag, useApp, useLoad, date, fullName } from './ui'
 import { ReadMore, TextField, useFilter } from './fields'
 import {
-  type Booking,
+  type Booking as BookingData,
   type Brief,
   type CartSnapshot,
   type Counters,
@@ -27,6 +28,9 @@ import {
 import { SummaryCard } from './bookingHome'
 import { When, initialCart, usePlanning } from './planning'
 import { SaveKit } from './gearParts'
+import { type Assignment, AssignmentPreview, assignmentSlot, useQuery } from './tasksCommon'
+
+type Booking = BookingData & { staff?: NonNullable<BookingData['staff']> & { assignment?: Assignment } }
 
 type Result = { items: Brief[]; next: number | null }
 export function Mine() {
@@ -191,13 +195,34 @@ function saveEvent(row: Booking, start: string, end: string, what: string) {
   const key = (s: string) => new Date(s).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z'
   const escape = (s: string) =>
     s.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll(',', '\\,').replaceAll(';', '\\;')
-  const url = location.origin + location.pathname + location.search + '#booking/' + row.number
+  const bot = document.documentElement.dataset.bot || ''
+  const localActor = demo && !reviewer && /^[a-z]{2,16}$/.test(actor) ? '?as=' + actor : ''
+  const url =
+    !demo && /^[a-zA-Z0-9_]{5,32}$/.test(bot)
+      ? 'https://t.me/' + bot + '?start=booking_' + row.number
+      : location.origin + '/' + localActor + '#booking/' + row.number
+  const fold = (line: string) => {
+    const bytes = new TextEncoder()
+    let current = 0,
+      out = ''
+    for (const ch of line) {
+      const size = bytes.encode(ch).length
+      if (current + size > 75) {
+        out += '\r\n '
+        current = 1
+      }
+      out += ch
+      current += size
+    }
+    return out
+  }
   const data = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//Media BMSTU//Rental Test//RU',
     'BEGIN:VEVENT',
-    'UID:booking-' + row.number + '-' + key(start) + '@media.local',
+    'UID:booking-' + row.number + '-' + (start === row.start ? 'start' : 'end') + '@media.local',
+    'SEQUENCE:' + row.version,
     'DTSTAMP:' + key(new Date().toISOString()),
     'DTSTART:' + key(start),
     'DTEND:' + key(end),
@@ -207,7 +232,9 @@ function saveEvent(row: Booking, start: string, end: string, what: string) {
     'END:VEVENT',
     'END:VCALENDAR',
     '',
-  ].join('\r\n')
+  ]
+    .map(fold)
+    .join('\r\n')
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([data], { type: 'text/calendar;charset=utf-8' }))
   link.download = 'booking-' + row.number + '.ics'
@@ -257,6 +284,8 @@ const labels: Record<string, string> = {
   approve: 'Согласовать',
   approve_take: 'Согласовать и взять',
   take: 'Взять задачу',
+  confirm: 'Подтвердить новое время',
+  answer_transfer: 'Принять визиты',
 }
 function BookingDialog({
   r,
@@ -264,12 +293,18 @@ function BookingDialog({
   act,
   close,
   slot,
+  invite,
+  version,
+  error,
 }: {
   r: Booking
   action: string
   act: Action
   close: () => void
   slot: string
+  invite?: number
+  version: number
+  error: string
 }) {
   const { busy, b } = useApp()
   const [reason, set] = useState('')
@@ -279,6 +314,24 @@ function BookingDialog({
   ])
   const staff = r.staff
   const person = action === 'assign' || action === 'transfer'
+  const scheduling = person || ['take', 'approve_take', 'answer_transfer', 'confirm'].includes(action)
+  const other = person && !!target && Number(target) !== b.me.id
+  const proposed = useQuery<Assignment>(
+    other ? { view: 'assignment', number: r.number, slot, uid: Number(target) } : null,
+  )
+  const check = other
+    ? proposed.data
+    : scheduling && (!person || target)
+      ? assignmentSlot(staff?.assignment, slot)
+      : undefined
+  const changed = version !== r.version
+  const pending = scheduling && !check
+  const label =
+    check?.warning && action !== 'transfer'
+      ? other
+        ? 'Назначить всё равно'
+        : 'Взять всё равно'
+      : labels[action]
   const reasonRequired = ['propose', 'correct', 'decline', 'cancel_staff'].includes(action)
   const [err, warning] = useState('')
   const suggestions = action === 'propose'
@@ -298,9 +351,16 @@ function BookingDialog({
     const values = {
       ...(reasonRequired ? { reason } : {}),
       ...(suggestions ? { options } : {}),
+      ...(action === 'answer_transfer'
+        ? { invite, accept: true }
+        : action === 'confirm'
+          ? { slot, accept: true }
+          : {}),
+      ...(check?.warning && action !== 'transfer' ? { scheduleAck: check.signature } : {}),
       ...(person ? { target: +target, slot } : action === 'release' || action === 'take' ? { slot } : {}),
     }
     if (await act(action, values)) close()
+    else proposed.retry()
   }
   const cancel = action.startsWith('cancel')
   return (
@@ -392,16 +452,24 @@ function BookingDialog({
           </select>
         </label>
       )}
-      {err && <Notice tone="error">{err}</Notice>}
+      {check && <AssignmentPreview check={check} other={other} invite={action === 'transfer'} />}
+      {other && !check && <Loading error={proposed.error} retry={proposed.retry} />}
+      {changed ? (
+        <Notice tone="error">
+          Заявка изменилась. Вернись в карточку и проверь новое время и назначения.
+        </Notice>
+      ) : (
+        (err || error) && <Notice tone="error">{err || error}</Notice>
+      )}
       <Button kind="secondary" disabled={busy} onClick={close}>
         {cancel ? 'Оставить' : 'Назад'}
       </Button>
       <Button
-        disabled={busy}
+        disabled={busy || pending || changed}
         kind={cancel || action === 'decline' ? 'danger' : 'primary'}
         onClick={() => void submit()}
       >
-        {labels[action]}
+        {label}
       </Button>
     </Modal>
   )
@@ -470,7 +538,7 @@ function TeamActions({
   act,
 }: {
   r: Booking
-  open: (action: string, slot?: string) => void
+  open: (action: string, slot?: string, invite?: number) => void
   act: Action
 }) {
   const { b, go, busy } = useApp()
@@ -552,7 +620,7 @@ function TeamActions({
                   <>
                     <p>Подтверди новое время.</p>
                     <div className="chips">
-                      <button disabled={busy} onClick={() => void act('confirm', { slot, accept: true })}>
+                      <button disabled={busy} onClick={() => open('confirm', slot)}>
                         Подтверждаю
                       </button>
                       <button disabled={busy} onClick={() => void act('confirm', { slot, accept: false })}>
@@ -583,10 +651,7 @@ function TeamActions({
               </small>
               {x.recipient === b.me.id && (
                 <div className="chips">
-                  <button
-                    disabled={busy}
-                    onClick={() => void act('answer_transfer', { accept: true, invite: x.id })}
-                  >
+                  <button disabled={busy} onClick={() => open('answer_transfer', x.slot, x.id)}>
                     Принять
                   </button>
                   <button
@@ -685,7 +750,7 @@ export default function BookingCard({ id }: { id: number }) {
   const info = useLoad<Booking>('/rental/booking/' + id, b.revision)
   const { data: policy } = useLoad<PolicyResponse>('/rental/policy', b.revision)
   const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
-  const [dialog, show] = useState<{ action: string; slot: string; version: number }>()
+  const [dialog, show] = useState<{ action: string; slot: string; version: number; invite?: number }>()
   const [copy, setCopy] = useState(''),
     [kit, setKit] = useState(false),
     [error, warn] = useState('')
@@ -698,8 +763,8 @@ export default function BookingCard({ id }: { id: number }) {
       </div>
     )
   const gear = r.kind === 'equipment'
-  const open = (action: string, slot = 'both') => {
-    show({ action, slot, version: r.version })
+  const open = (action: string, slot = 'both', invite?: number) => {
+    show({ action, slot, version: r.version, invite })
     warn('')
   }
   const act: Action = async (action, opts = {}) => {
@@ -825,6 +890,9 @@ export default function BookingCard({ id }: { id: number }) {
               Чат заявки {counts?.bookings?.[r.number] ? '· ' + counts.bookings[r.number] : ''}
             </Button>
             {r.approved && !r.closed && <CalendarLinks r={r} />}
+            {r.status === 'cancelled' && (
+              <Notice>Если добавлял бронь в календарь, удали сохранённую запись вручную.</Notice>
+            )}
             {r.canCancel && (
               <Button kind="danger" onClick={() => open('cancel')}>
                 Отменить заявку
@@ -922,6 +990,9 @@ export default function BookingCard({ id }: { id: number }) {
           r={r}
           action={dialog.action}
           slot={dialog.slot}
+          invite={dialog.invite}
+          version={dialog.version}
+          error={error}
           act={act}
           close={() => show(undefined)}
         />

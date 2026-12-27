@@ -5,8 +5,8 @@ from collections import defaultdict
 
 from . import access, rental_actions, schedule
 from . import tasks_board as board
-from .booking_core import assigned, commit, name
-from .common import bad, conflict, digest, iso, only, packed, require_version
+from .booking_core import assigned, booking, commit, key, name
+from .common import bad, conflict, digest, hidden, iso, only, packed, require_version
 from .reports_digest import ACTIONS, snapshot
 from .work_common import valid_permit
 
@@ -78,10 +78,11 @@ def visit(c, a):
     }
 
 
-def overlaps(c, actions):
+def overlaps(c, actions, uid=None):
+    target = uid if uid is not None else c.uid
     times = defaultdict(list)
     for a in actions:
-        if a["uid"] == c.uid:
+        if a["uid"] == target:
             times[a["at"] // 60].append(visit(c, a))
     return times
 
@@ -91,8 +92,68 @@ def conflicts(c, a, times, current):
     return {"clash": clash, "busy": bool(current and not board.available(current, a["at"]))}
 
 
-def signature(v):
-    return digest(packed([v["key"], v["version"], v["at"], v["busy"], v["clash"]]))
+def signature(v, uid=None):
+    return digest(packed([uid, v["key"], v["version"], v["at"], v["busy"], v["clash"]]))
+
+
+def assignment(c, row, slot="both", uid=None):
+    """07.04. Acknowledgements are bound to actor, visits and exact concurrent appointments.
+
+    Personal intervals never leave the server. An authorized colleague sees only whether
+    this particular visit conflicts, and the same appointment details as in the team plan.
+    """
+    access.allow(c, "admin", conceal=True)
+    uid = c.uid if uid is None else key(uid)
+    if slot not in ("both", "opener", "receiver"):
+        bad()
+    if row["closed_at"]:
+        return {"visits": [], "warning": False, "signature": ""}
+    s = snapshot(c)
+    if uid not in s["staff"]:
+        hidden()
+    visits = []
+    times = overlaps(c, s["actions"], uid)
+    p = c.one("SELECT * FROM desk_presence WHERE user_id=?", uid)
+    for a in s["actions"]:
+        if a["row"]["id"] != row["id"] or slot not in ("both", a["slot"]):
+            continue
+        v = visit(c, a)
+        v.update(conflicts(c, a, times, p if board.active(c, p) else None))
+        v["signature"] = signature(v, uid)
+        visits.append(v)
+    token = (
+        visits[0]["signature"] if len(visits) == 1 else digest(packed([v["signature"] for v in visits]))
+    )
+    return {
+        "visits": visits,
+        "warning": any(v["busy"] or v["clash"] for v in visits),
+        "signature": token,
+    }
+
+
+def proposed_assignment(c, b):
+    only(b, "view", "number", "slot", "uid")
+    row = booking(c, b.get("number"))
+    uid = key(b.get("uid", c.uid))
+    slot = b.get("slot", "both")
+    if slot not in ("both", "opener", "receiver"):
+        bad()
+    if uid != c.uid and not access.rights(c)["senior"]:
+        relevant = [
+            k
+            for k in ("opener", "receiver")
+            if slot in ("both", k) and not (k == "opener" and row["issue_at"])
+        ]
+        if not relevant or any(assigned(row, k) != c.uid for k in relevant):
+            hidden()
+    return assignment(c, row, slot, uid)
+
+
+def confirm_assignment(c, row, slot, uid, ack):
+    """Re-evaluate immediately before assigning. A denial or release never needs consent."""
+    check = assignment(c, row, slot, uid)
+    if check["warning"] and (not isinstance(ack, str) or check["signature"] != ack):
+        conflict("Есть пересечение. Сверь встречи и ещё раз подтверди решение.")
 
 
 def eligible(c, a):
@@ -120,7 +181,7 @@ def list_visits(c, actions, p):
             reason = "Ожидает согласования"
         elif r["user_id"] == c.uid:
             reason = "Твоя личная бронь"
-        v.update(reason=reason, signature=signature(v))
+        v.update(reason=reason, signature=signature(v, c.uid))
         result.append(v)
     return result
 
@@ -141,7 +202,10 @@ def desk(c):
         if a["uid"] != c.uid or a["row"]["kind"] != "equipment":
             continue
         if a["slot"] in a["row"]["extra"].get("desk", []) or (
-            active and p["started"] <= a["at"] <= p["until_at"] and a["action"] in ("issue", "return")
+            p
+            and p["started"] <= a["at"] <= p["until_at"]
+            and a["action"] in ("issue", "return")
+            and not (a["action"] == "return" and valid_permit(c, a["row"]))
         ):
             remaining.append(visit(c, a))
     today = schedule.midnight(c.now)
@@ -224,14 +288,15 @@ def take(c, b):
         conflict("Эта задача больше не свободна. Обнови план.")
     row = a["row"]
     require_version(b, row["version"])
-    p = me(c)
-    extra = conflicts(c, a, overlaps(c, actions), p if board.active(c, p) else None)
-    if (extra["clash"] or extra["busy"]) and (
-        b.get("accept") is not True or signature({**visit(c, a), **extra}) != b.get("signature")
-    ):
-        conflict("Появилось пересечение. Сверь назначения и подтверди решение.")
     return rental_actions.act(
-        c, row["id"], {"version": row["version"], "slot": a["slot"], "action": "take"}
+        c,
+        row["id"],
+        {
+            "version": row["version"],
+            "slot": a["slot"],
+            "action": "take",
+            "scheduleAck": b.get("signature") if b.get("accept") is True else None,
+        },
     )
 
 

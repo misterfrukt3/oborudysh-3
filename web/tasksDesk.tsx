@@ -6,6 +6,8 @@ import { ClockInput } from './clockInput'
 import { Button, Loading, Modal, Notice, Tag, useApp, useLoad } from './ui'
 import {
   Screen,
+  type Assignment,
+  AssignmentPreview,
   VisitText,
   Warnings,
   Select,
@@ -389,6 +391,11 @@ function Outstanding({ rows }: { rows: Appointment[] }) {
   const { b, busy, go, send } = useApp()
   const [pick, set] = useState<Appointment>()
   const [target, to] = useState('')
+  const schedule = useQuery<Assignment>(
+    pick && target
+      ? { view: 'assignment', number: pick.number, slot: pick.slot, uid: Number(target) }
+      : null,
+  )
   const team = useLoad<{ staff: FilterOption[] }>(pick ? '/tasks/meta' : null, b.revision)
   if (!rows.length) return null
   return (
@@ -429,8 +436,14 @@ function Outstanding({ rows }: { rows: Appointment[] }) {
           ) : (
             <Loading error={team.error} retry={team.retry} />
           )}
+          {target &&
+            (schedule.data ? (
+              <AssignmentPreview check={schedule.data} other invite />
+            ) : (
+              <Loading error={schedule.error} retry={schedule.retry} />
+            ))}
           <Button
-            disabled={!target || busy}
+            disabled={!target || busy || !schedule.data}
             onClick={async () => {
               if (
                 await send(

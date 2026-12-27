@@ -570,3 +570,233 @@ def test_physical_state_partial_return_holder_card_and_forecast(run):
         assert model()["units"][2]["status"] == "free"
 
     run(scenario)
+
+
+def test_ended_shift_keeps_existing_unfinished_work(run):
+    def scenario(c):
+        sign(c, "admin")
+        n = book(c, staff="admin")
+        here(c, True, True)
+        change(c, action="leave", version=1)
+        d = tasks.read(c, ["desk"])
+        assert [x["number"] for x in d["remaining"]] == [n]
+        assert not d["visits"] and not d["people"]
+        here(c, until="16:00")
+        assert not tasks.read(c, ["desk"])["show"]
+
+    run(scenario)
+
+
+def test_partial_desk_update_does_not_duplicate_other_visit(run):
+    def scenario(c):
+        sign(c, "admin")
+        n = book(c, at=15, end=95, staff="second")
+        here(c)
+        d = tasks.read(c, ["desk"])
+        b = select(d, n)
+        assert len(b["visits"]) == 2
+        change(c, **b)
+        latest = row(c, n)
+        assert latest["curator"] == c.uid and latest["version"] == 2
+        assert c.one("SELECT count(*) FROM booking_events WHERE booking_id=?", n)[0] == 1
+        assert c.one("SELECT count(*) FROM outbox WHERE recipient=?", who(c, "second"))[0] == 1
+        sign(c, "second")
+        assert {r["slot"] for r in plan(c, "tasks", mode="given")["rows"]} == {"opener", "receiver"}
+        assert not plan(c, "tasks")["rows"]
+
+    run(scenario)
+
+
+def test_history_pages_after_filter_and_newest_first(run):
+    def scenario(c):
+        sign(c, "admin")
+        for i in range(25):
+            n = book(c, at=-120, end=-40, status="closed")
+            c.sql(
+                "UPDATE bookings SET closed_at=?,issue_at=? WHERE id=?",
+                BASE - 3000 + i,
+                BASE - 4000 + i,
+                n,
+            )
+            log(c, n, 2, "issue", "admin", BASE - 4000 + i)
+            log(c, n, 3, "receive", "tech", BASE - 3000 + i)
+        data = plan(c, "tasks", mode="done", resource="equipment")
+        assert data["more"] and data["total"] == 25
+        assert [r["number"] for r in data["rows"]] == list(range(25, 5, -1))
+        second = plan(c, "tasks", mode="done", resource="equipment", page=1)
+        assert not second["more"] and [r["number"] for r in second["rows"]] == [5, 4, 3, 2, 1]
+        assert not plan(c, "tasks", mode="done", resource="626")["rows"]
+
+    run(scenario)
+
+
+def test_overnight_schedule_and_monday_boundary(run):
+    def scenario(c):
+        sign(c, "admin")
+        book(c, at=599, end=600, staff="admin")
+        assert [r["action"] for r in plan(c, date="2027-01-21")["rows"]] == ["issue"]
+        assert [r["action"] for r in plan(c, date="2027-01-22")["rows"]] == ["return"]
+        week = plan(c, "week", date="2027-01-24")
+        assert week["days"][0]["date"] == "2027-01-18" and week["days"][-1]["date"] == "2027-01-24"
+        assert not plan(c, "week", date="2027-01-25")["rows"]
+        with pytest.raises(Problem):
+            plan(c, date="2027-02-29")
+
+    run(scenario)
+
+
+def test_held_unassigned_return_is_only_remaining_visit(run):
+    def scenario(c):
+        sign(c, "admin")
+        n = book(c, at=-60, end=30, status="issued")
+        hold(c, n, 1)
+        tasks_free = plan(c, quick="unclaimed")["rows"]
+        assert len(tasks_free) == 1 and tasks_free[0]["action"] == "return" and tasks_free[0]["canTake"]
+        tasks.command(c, "POST", ["take"], {"version": 1, "key": tasks_free[0]["key"]})
+        assert assigned(row(c, n), "receiver") == c.uid and assigned(row(c, n), "opener") is None
+        assert not orders(c, "unclaimed")["rows"]
+
+    run(scenario)
+
+
+def test_broken_search_query_never_saved_or_exposed_to_colleague(run):
+    def scenario(c):
+        sign(c, "admin")
+        for q in ["x" * 101, "🎥" * 51, "", [], 42]:
+            with pytest.raises(Problem):
+                tasks.command(c, "POST", ["preferences"], {"action": "remember", "query": q})
+        assert not tasks.read(c, ["meta"])["recent"]
+        with pytest.raises(Problem):
+            tasks.query(c, {"view": "orders", "filters": {"staff": []}})
+        with pytest.raises(Problem):
+            tasks.query(c, {"view": "orders", "page": True})
+        with pytest.raises(Problem):
+            tasks.query(c, {"view": "search", "filters": {"unknown": True}})
+
+    run(scenario)
+
+
+def assignment(c, n, slot="both", target=None):
+    return tasks.query(c, {"view": "assignment", "number": n, "slot": slot, "uid": target or c.uid})
+
+
+def test_booking_modal_clash_and_changed_signature_stay_atomic(run):
+    from app import rental_views
+
+    def scenario(c):
+        sign(c, "admin")
+        n = book(c)
+        other = book(c, staff="admin", items={"1": 1, "3": 2})
+        check = rental_views.details(c, n)["staff"]["assignment"]
+        assert check == assignment(c, n) and check["warning"]
+        assert len(check["visits"]) == 2 and check["visits"][0]["clash"][0]["number"] == other
+        assert check["visits"][0]["clash"][0]["amount"] == 3
+        b = {"action": "take", "version": 1, "slot": "both"}
+        with pytest.raises(Problem):
+            rental_actions.act(c, n, b)
+        assert not row(c, n)["curator"]
+        b["scheduleAck"] = check["signature"]
+        book(c, staff="admin")
+        with pytest.raises(Problem):
+            rental_actions.act(c, n, b)
+        assert not row(c, n)["curator"]
+        b["scheduleAck"] = assignment(c, n)["signature"]
+        rental_actions.act(c, n, b)
+        assert row(c, n)["curator"] == c.uid
+        check = assignment(c, n)
+        assert all(x["number"] != n for v in check["visits"] for x in v["clash"])
+
+    run(scenario)
+
+
+def test_combined_approval_cannot_preempt_conflict_prompt(run):
+    def scenario(c):
+        sign(c, "senior")
+        book(c, staff="senior")
+        n = book(c, kind="626", status="pending")
+        b = {"action": "approve_take", "version": 1}
+        with pytest.raises(Problem) as e:
+            rental_actions.act(c, n, b)
+        assert e.value.status == 409 and "пересечение" in str(e.value)
+        assert row(c, n)["status"] == "pending" and row(c, n)["approved_by"] is None
+        rental_actions.act(c, n, {**b, "scheduleAck": assignment(c, n)["signature"]})
+        assert row(c, n)["curator"] == c.uid and row(c, n)["status"] == "approved"
+
+    run(scenario)
+
+
+def test_transfer_warning_does_not_replace_recipients_consent(run):
+    def scenario(c):
+        sign(c, "admin")
+        n = book(c, staff="admin")
+        book(c, staff="tech", at=45)
+        target = who(c, "tech")
+        preview = assignment(c, n, "receiver", target)
+        assert preview["warning"] and len(preview["visits"]) == 1
+        rental_actions.act(
+            c, n, {"action": "transfer", "slot": "receiver", "target": target, "version": 1}
+        )
+        previous = c.uid
+        invite = c.one("SELECT id FROM transfers WHERE booking_id=?", n)[0]
+        sign(c, "tech")
+        response = {"action": "answer_transfer", "accept": True, "version": 2, "invite": invite}
+        with pytest.raises(Problem):
+            rental_actions.act(c, n, response)
+        with pytest.raises(Problem):
+            rental_actions.act(c, n, {**response, "scheduleAck": preview["signature"]})
+        assert (
+            row(c, n)["curator"] == previous
+            and not c.one("SELECT ended FROM transfers WHERE id=?", invite)[0]
+        )
+        response["scheduleAck"] = assignment(c, n, "receiver")["signature"]
+        rental_actions.act(c, n, response)
+        assert assigned(row(c, n), "receiver") == target and assigned(row(c, n), "opener") == previous
+
+    run(scenario)
+
+
+def test_busy_intervals_never_in_booking_projection_or_unauthorized_target_query(run):
+    from app import rental_views
+
+    def scenario(c):
+        sign(c, "admin")
+        here(c, busy=[{"start": "14:12", "end": "14:59"}])
+        candidate = c.uid
+        n = book(c)
+        own = assignment(c, n, "opener")
+        assert own["warning"] and own["visits"][0]["busy"] is True
+        assert "14:12" not in packed(own) and "14:59" not in packed(own)
+        sign(c, "member")
+        details = rental_views.details(c, n)
+        assert "staff" not in details and "assignment" not in details and "clash" not in packed(details)
+        with pytest.raises(Problem):
+            assignment(c, n, "opener", candidate)
+        sign(c, "tech")
+        with pytest.raises(Problem):
+            assignment(c, n, "opener", candidate)
+        sign(c, "senior")
+        b = {"action": "assign", "version": 1, "target": candidate, "slot": "opener"}
+        with pytest.raises(Problem):
+            rental_actions.act(c, n, b)
+        check = assignment(c, n, "opener", candidate)
+        rental_actions.act(c, n, {**b, "scheduleAck": check["signature"]})
+        assert row(c, n)["opener"] == candidate
+
+    run(scenario)
+
+
+def test_moved_visit_confirm_or_decline_are_independent(run):
+    def scenario(c):
+        sign(c, "admin")
+        n = book(c, staff="admin", data={"reconfirm": ["opener", "receiver"]})
+        book(c, staff="admin")
+        b = {"action": "confirm", "version": 1, "slot": "opener", "accept": True}
+        with pytest.raises(Problem):
+            rental_actions.act(c, n, b)
+        rental_actions.act(c, n, {**b, "scheduleAck": assignment(c, n, "opener")["signature"]})
+        rental_actions.act(
+            c, n, {"action": "confirm", "version": 2, "slot": "receiver", "accept": False}
+        )
+        assert assigned(row(c, n), "opener") == c.uid and not assigned(row(c, n), "receiver")
+
+    run(scenario)

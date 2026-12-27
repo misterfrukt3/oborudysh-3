@@ -171,8 +171,10 @@ def scope_changes(c, row, slot, uid):
 
 
 def reassign(c, row, b):
+    from .tasks_desk import confirm_assignment
+
     action = b["action"]
-    only(b, "action", "version", "slot", "target", "accept", "invite")
+    only(b, "action", "version", "slot", "target", "accept", "invite", "scheduleAck")
     p = access.rights(c)
     if not p["admin"]:
         deny()
@@ -267,6 +269,8 @@ def reassign(c, row, b):
         deny()
     if action != "confirm" and owners == {uid}:
         conflict("Сотрудник уже назначен.")
+    if uid:
+        confirm_assignment(c, row, slot, uid, b.get("scheduleAck"))
     changes = scope_changes(c, row, slot, uid)
     result = commit(
         c,
@@ -535,7 +539,7 @@ def act(c, n, b):
             message=f"Предложили другое время. {reason} Исходный резерв сохранён.",
         )
     if action in ("approve", "approve_take"):
-        only(b, "action", "version")
+        only(b, "action", "version", *(("scheduleAck",) if action == "approve_take" else ()))
         if not decision:
             deny()
         if row["status"] != "pending" or offer(c, row):
@@ -555,6 +559,9 @@ def act(c, n, b):
         if action == "approve_take":
             if assigned_ids:
                 conflict("Уже есть ответственный.")
+            from .tasks_desk import confirm_assignment
+
+            confirm_assignment(c, row, "both", c.uid, b.get("scheduleAck"))
             changes.update(curator=c.uid, opener=c.uid, receiver=c.uid)
         msg = "Заявка согласована. "
         if action == "approve_take":

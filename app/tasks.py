@@ -56,6 +56,10 @@ def query(c, b):
             from .tasks_plan import plan
 
             return plan(c, b)
+        case "assignment":
+            from .tasks_desk import proposed_assignment
+
+            return proposed_assignment(c, b)
         case "desk":
             from .tasks_desk import preview
 
