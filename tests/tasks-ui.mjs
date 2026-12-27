@@ -302,7 +302,11 @@ async function run(browser, engine, width, theme) {
     await check('personal')
     await click('Все заявки')
     await page.getByText('Активные · 5').waitFor()
+    // A word and a number may match independently across the event and resource columns.
+    // The equipment booking and both studios have the visible number 1.
     await page.getByRole('searchbox').fill('Репетиция 1')
+    await page.getByText('Активные · 3').waitFor()
+    await page.getByRole('searchbox').fill('Техника №1')
     await page.getByText('Активные · 1').waitFor()
     await click('Сохранить фильтры')
     await modal.getByRole('textbox').fill('Проба')
@@ -314,7 +318,7 @@ async function run(browser, engine, width, theme) {
     await page.waitForURL(/#booking\/1$/)
     await page.getByRole('button', { name: 'Назад', exact: true }).first().click()
     await page.getByText('Активные · 1').waitFor()
-    assert.equal(await page.getByRole('searchbox').inputValue(), 'Репетиция 1')
+    assert.equal(await page.getByRole('searchbox').inputValue(), 'Техника №1')
     await click('Общий поиск')
     await page.getByRole('searchbox').fill('№1')
     await click('Найти')
