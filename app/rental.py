@@ -263,7 +263,24 @@ def preview(c, b):
             data.update(error=ex.message, fields=ex.fields or {}, code=ex.code)
     if kind == "equipment":
         options = {"responsible": resp, "exclude": exclude, "user": user}
-        data["models"] = stock.catalog(c, start, end, **options)
+        model_id = key(b["model"]) if b.get("model") is not None else None
+        models = stock.catalog(c, start, end, **options)
+        # Cards show a thumbnail. Load the original photo and guide for just the opened model.
+        for m in models:
+            if m["id"] != model_id:
+                for field in ("description", "contents", "guide", "guideUrl", "specs"):
+                    m.pop(field, None)
+                if m["photo"].startswith("data:"):
+                    m["photo"] = (
+                        "/art/equipment-"
+                        + (
+                            m["kind"]
+                            if m["kind"] in ("camera", "stand", "audio", "battery", "light", "lens")
+                            else "other"
+                        )
+                        + ".svg"
+                    )
+        data["models"] = models
         if b.get("month"):
             data.update(equipment_calendar(c, b, options, start, end))
     else:

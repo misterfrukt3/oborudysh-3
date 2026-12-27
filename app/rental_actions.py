@@ -373,9 +373,12 @@ def edit(c, row, b, *, accepted=None):
         needs=update.get("needs"),
     )
     reset = moved or added or row["status"] == "correction"
+    repeat = row["status"] in ("approved", "correction") or bool(data.get("repeat"))
     if reset:
         changes.update(status="pending", approved_at=None, approved_by=None, due=None)
-        update.update(submittedAt=c.now, repeat=True, reason="")
+        update.update(repeat=repeat, reason="")
+        if row["status"] in ("approved", "correction"):
+            update.update(submittedAt=c.now)
     if moved:
         c.sql("DELETE FROM schedule_offers WHERE booking_id=?", row["id"])
         c.sql("UPDATE transfers SET ended=? WHERE booking_id=? AND ended IS NULL", c.now, row["id"])
@@ -384,13 +387,20 @@ def edit(c, row, b, *, accepted=None):
         ]
         update["desk"] = []
     changes["data"] = update
+    new_review = reset and row["status"] in ("approved", "correction")
     msg = "Изменения сохранены. " + (
-        "Нужно повторное согласование." if reset else "Решение осталось прежним."
+        "Нужно повторное согласование."
+        if new_review
+        else "Заявка ждёт решения."
+        if row["status"] == "pending"
+        else "Решение осталось прежним."
     )
-    result = commit(c, row, "Изменены условия", changes=changes, message=msg, detail={"repeat": reset})
+    result = commit(
+        c, row, "Изменены условия", changes=changes, message=msg, detail={"repeat": new_review}
+    )
     fresh = booking(c, row["id"])
     notice(c, fresh, msg, staff=True, event="details")
-    if reset:
+    if new_review:
         alert_team(c, fresh, "Требуется повторное согласование.")
     return result
 

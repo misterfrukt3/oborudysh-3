@@ -80,16 +80,47 @@ def title_of(t, b):
 def counters(c):
     access.allow(c, "session")
     result = {"personal": 0, "unread": 0, "waiting": 0, "staffUnread": 0, "oldest": [], "bookings": {}}
-    for t, b in access_rows(c):
-        count = unread(c, t)["total"]
+    perms = access.rights(c)
+    # The home screen needs no per-archive detail. Starting with active bookings lets
+    # SQLite use booking_time and the unique thread index even with a long archive.
+    active = c.all(
+        """
+        WITH current AS (
+            SELECT t.*,NULL AS resource FROM talk_threads t WHERE t.booking_id IS NULL
+            UNION ALL
+            SELECT t.*,b.kind AS resource FROM bookings b INDEXED BY booking_time
+            CROSS JOIN talk_threads t ON t.booking_id=b.id
+            WHERE b.closed_at IS NULL AND b.status NOT IN ('closed','expired','declined','cancelled')
+        )
+        SELECT t.id,t.owner,t.booking_id,t.resource,t.title,t.closed,t.waiting,
+            (SELECT count(*) FROM talk_messages m
+             WHERE m.thread=t.id AND m.sender<>? AND (m.private=0 OR t.owner<>?)
+             AND NOT EXISTS (SELECT 1 FROM talk_reads r WHERE r.user_id=? AND r.message=m.id)) AS unread
+        FROM current t
+        WHERE (t.owner=? AND (t.booking_id IS NULL OR ?))
+              OR (? AND t.owner<>? AND (t.subject IS NULL OR (? AND t.subject<>?)))
+        """,
+        c.uid,
+        c.uid,
+        c.uid,
+        c.uid,
+        perms["member"],
+        perms["admin"],
+        c.uid,
+        perms["senior"],
+        c.uid,
+    )
+    for t in active:
+        count = t["unread"]
         result["unread"] += count
-        if b:
-            result["bookings"][str(b["id"])] = count
+        if t["booking_id"]:
+            result["bookings"][str(t["booking_id"])] = count
         if t["owner"] == c.uid:
             result["personal"] += count
             continue
         result["staffUnread"] += count
-        if t["waiting"] is not None and not closed_at(t, b):
+        if t["waiting"] is not None and not t["closed"]:
+            b = {"id": t["booking_id"], "kind": t["resource"]} if t["booking_id"] else None
             result["waiting"] += 1
             result["oldest"].append(
                 {"route": route(t), "title": title_of(t, b), "waitingAt": iso(t["waiting"])}

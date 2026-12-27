@@ -118,7 +118,7 @@ def brief(c, r):
     }
 
 
-def mine(c, *, history=False, cursor=None, q="", kind="", state="", after=None, before=None, limit=25):
+def mine(c, *, history=False, cursor=None, q="", kind="", state="", after=None, before=None, limit=20):
     access.allow(c, "member")
     q = limited(q, 100, "search").casefold()
     clauses = ["user_id=?", "closed_at IS NOT NULL" if history else "closed_at IS NULL"]
