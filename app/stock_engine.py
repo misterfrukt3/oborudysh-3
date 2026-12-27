@@ -476,42 +476,44 @@ def check(c, items, start, end, *, responsible=False, exclude=None, user=None):
         )
 
 
-def available_units(c, booking_id, model_id):
+def issue_inventory(c, booking_id, *, selected=None):
+    """Compute one authorized snapshot of quantities and physical labels for handover.
+
+    A quantity is the maximum across the entire rental plus preparation.
+    The alternative physical numbers are *not* capped by that quantity.
+    """
     access.allow(c, "admin")
     booking = c.one(
         "SELECT * FROM bookings WHERE id=? AND kind='equipment' AND closed_at IS NULL", booking_id
     )
-    if booking is None:
+    if not booking:
         hidden()
-    recipient = c.user(booking["user_id"])
-    start = c.now
-    end = max(start + 1, booking["ends"])
-    rows = models(c, model_id)
-    if not rows:
-        return []
-    model = rows[0]
-    closures = active_blocks(blocks(c, start, end), model)
-    if not exposure(model, closures, c.now):
-        return []
-    result = project(
-        model,
-        policy(c, recipient, bool(booking["responsible"])),
-        closures,
-        start,
-        end,
-        demand(c, start, end, booking_id, model_id),
+    entries = catalog(
+        c,
+        c.now,
+        max(c.now + 1, booking["ends"]),
+        user=c.user(booking["user_id"]),
+        responsible=bool(booking["responsible"]),
+        exclude=booking_id,
+        selected=selected,
     )
-    if not result["allowed"] or not result["available"]:
-        return []
-    return [
-        dict(row)
-        for row in c.all(
+    index = {m["id"]: dict(m, units=[]) for m in entries}
+    allowed = [m["id"] for m in entries if m["allowed"] and m["available"]]
+    if allowed:
+        for unit in c.all(
             f"""SELECT u.id,u.model_id,u.number,u.state,u.place,u.pinned,u.pinned_photo AS pinnedPhoto,
-        coalesce(nullif(u.contents,''),m.contents) AS contents,m.numbered
-        FROM units u JOIN models m ON m.id=u.model_id WHERE u.model_id=? AND {ELIGIBLE}
-        AND NOT EXISTS (SELECT 1 FROM holdings h WHERE h.unit_id=u.id AND (h.received IS NULL OR h.received>?))
-        ORDER BY u.number""",
-            model_id,
+              coalesce(nullif(u.contents,''),m.contents) AS contents,m.numbered
+              FROM units u JOIN models m ON m.id=u.model_id
+              WHERE u.model_id IN (SELECT value FROM json_each(?)) AND {ELIGIBLE}
+                AND NOT EXISTS (SELECT 1 FROM holdings h WHERE h.unit_id=u.id AND (h.received IS NULL OR h.received>?))
+              ORDER BY u.model_id, u.number""",
+            json.dumps(allowed),
             c.now - PREP,
-        )
-    ]
+        ):
+            index[unit["model_id"]]["units"].append(dict(unit))
+    return index
+
+
+def available_units(c, booking_id, model_id):
+    model = issue_inventory(c, booking_id, selected={model_id}).get(model_id)
+    return model["units"] if model else []

@@ -206,12 +206,13 @@ def blockers(c, row):
 
 
 def catalog(c, row):
-    entries = stock.catalog(c, c.now, row["ends"], **equipment.stock_args(c, row))
+    entries = stock.issue_inventory(c, row["id"])
+    requested = json.loads(row["items"])
     models = []
-    for m in entries:
-        if not m["allowed"] and str(m["id"]) not in json.loads(row["items"]):
+    for m in entries.values():
+        if not m["allowed"] and str(m["id"]) not in requested:
             continue
-        units = stock.available_units(c, row["id"], m["id"])
+        units = m["units"]
         models.append(
             {
                 **{

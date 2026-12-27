@@ -193,18 +193,20 @@ def validate_selection(c, row, b, photos):
     if not isinstance(entries, list) or not entries or len(entries) > 1000:
         bad("Отметь фактически выдаваемые номера.")
     chosen = {}
-    available = {}
+    selected = set()
     for entry in entries:
         only(entry, "id", "number", "model", "left", "condition", "photo")
-        mid = nth(entry.get("model"))
+        selected.add(nth(entry.get("model")))
+    inventory = stock.issue_inventory(c, row["id"], selected=selected)
+    available = {u["id"]: u for model in inventory.values() for u in model["units"]}
+    for entry in entries:
+        mid = entry["model"]
         uid = nth(entry.get("id"))
         number = sticker_number(entry.get("number"))
         if uid in chosen:
             bad("Один номер нельзя выдать дважды.")
-        if mid not in available:
-            available[mid] = {u["id"]: u for u in stock.available_units(c, row["id"], mid)}
-        unit = available[mid].get(uid)
-        if not unit or unit["number"] != number:
+        unit = available.get(uid)
+        if not unit or unit["model_id"] != mid or unit["number"] != number:
             raise Problem(
                 409,
                 "UNIT_CHANGED",
@@ -217,7 +219,7 @@ def validate_selection(c, row, b, photos):
             bad("Для изменения состояния приложи снимок этой вещи.")
         if picture is not None and not condition:
             bad("Добавь описание состояния.")
-        name = c.one("SELECT name FROM models WHERE id=?", mid)[0]
+        name = inventory[mid]["name"]
         chosen[uid] = {
             "model_id": mid,
             "unit_id": uid,
