@@ -3,7 +3,7 @@
 import json
 from collections import Counter
 
-from .booking_core import name
+from .booking_core import booking_label, name
 from .common import bad, hidden, iso, limited, names, only, packed
 from .reports_config import date_id, fault, number, options
 from .schedule import DAY, midnight
@@ -70,6 +70,27 @@ def award(c, row):
         for action, field in [("open", "actualOpener"), ("receive", "actualReceiver")]:
             uid = d.get(field)
             add(c, f"v3:{kind}:{n}:{action}:{uid}", uid, action + kind, rates[action + kind], booking=n)
+
+
+def booking_fields(row):
+    return {"displayNo": row["ref_no"], "bookingLabel": booking_label(row), "bookingKind": row["kind"]}
+
+
+def identify(c, rows):
+    """Attach human references in one pass. Recorded daily winners keep their historical labels."""
+    missing = [r for r in rows if r.get("booking") and not r.get("bookingLabel")]
+    if not missing:
+        return
+    ids = sorted({r["booking"] for r in missing})
+    details = {
+        r["id"]: booking_fields(r)
+        for r in c.all(
+            "SELECT id,kind,ref_no FROM bookings WHERE id IN (SELECT value FROM json_each(?))",
+            packed(ids),
+        )
+    }
+    for row in missing:
+        row.update(details.get(row["booking"], {}))
 
 
 def operations(c, first, end):
@@ -150,6 +171,7 @@ def leaders(c, day):
     if existing:
         return json.loads(existing[0])
     events = operations(c, midnight(day), midnight(day) + DAY)
+    identify(c, events)
     counts = Counter(e["uid"] for e in events if e["kind"] not in ("assigned", "declined"))
     top = max(counts.values(), default=0)
     return [
@@ -209,21 +231,13 @@ def correct(c, b):
     return {"number": num}
 
 
-def content(c, item):
-    if item["kind"] == "points":
-        row = c.one("SELECT * FROM report_scores WHERE id=?", item["ref"])
-        label = row["label"] or full(c, row["uid"])
-        if not label:
-            return None
-        return {**dict(row), "label": label}
-    row = c.one("SELECT * FROM bookings WHERE id=? AND closed_at IS NOT NULL", item["ref"])
-    if not row:
-        return None
+def final_record(row):
     return {
         "source": "Оборудыш 3.0",
         "kind": row["kind"],
         "id": row["id"],
-        "number": row["id"],
+        "number": row["ref_no"],
+        "displayNo": row["ref_no"],
         "starts": iso(row["starts"]),
         "ends": iso(row["ends"]),
         "outcome": row["status"],
@@ -232,25 +246,53 @@ def content(c, item):
     }
 
 
+def payloads(c, pending):
+    final = [int(x["ref"]) for x in pending if x["kind"] == "final"]
+    scores = [x["ref"] for x in pending if x["kind"] == "points"]
+    data = {}
+    if final:
+        for row in c.all(
+            """SELECT * FROM bookings WHERE closed_at IS NOT NULL
+                            AND id IN (SELECT value FROM json_each(?))""",
+            packed(final),
+        ):
+            data["final", str(row["id"])] = final_record(row)
+    if scores:
+        for raw in c.all(
+            """SELECT s.*,u.profile FROM report_scores s JOIN users u ON u.id=s.uid
+                            WHERE s.id IN (SELECT value FROM json_each(?))""",
+            packed(scores),
+        ):
+            row = dict(raw)
+            profile = json.loads(row.pop("profile") or "{}")
+            row["label"] = row["label"] or names(profile)
+            if row["label"]:
+                data["points", row["id"]] = row
+        identify(c, data.values())
+    return data
+
+
 def sync(c, manual=False):
     """При потере ответа локальная сверка читает постоянный ключ и точное содержимое."""
     count = 0
     failed = 0
-    for item in c.all(
-        """SELECT * FROM report_exports WHERE state!='sent' AND (? OR retry<=?)
-        ORDER BY at,key LIMIT ?""",
+    pending = c.all(
+        """SELECT x.*,s.content FROM report_exports x LEFT JOIN report_sheet s ON x.key=s.key
+           WHERE x.state!='sent' AND (? OR x.retry<=?) ORDER BY x.at,x.key LIMIT ?""",
         manual,
         c.now,
         -1 if manual else 150,
-    ):
+    )
+    data = payloads(c, pending)
+    for item in pending:
         key = item["key"]
-        payload = content(c, item)
+        payload = data.get((item["kind"], item["ref"]))
         err = None
         if not payload:
             err = "Нет ФИО сотрудника" if item["kind"] == "points" else "Заявка снова открыта"
         else:
             body = packed(payload)
-            if not c.one("SELECT 1 FROM report_sheet WHERE key=? AND content=?", key, body):
+            if item["content"] != body:
                 failure = fault(c, item["kind"])
                 if failure != "down":
                     c.sql(
@@ -293,7 +335,10 @@ def status(c):
         )
         sent = c.one("SELECT max(sent) FROM report_exports WHERE kind=?", kind)[0]
         errors = c.all(
-            "SELECT * FROM report_exports WHERE kind=? AND state='error' ORDER BY retry DESC", kind
+            """SELECT x.ref,x.error,b.kind,b.ref_no FROM report_exports x LEFT JOIN bookings b
+               ON x.kind='final' AND b.id=CAST(x.ref AS INTEGER)
+               WHERE x.kind=? AND x.state='error' ORDER BY x.retry DESC""",
+            kind,
         )
         result.append(
             {
@@ -302,7 +347,14 @@ def status(c):
                 "sent": counts.get("sent", 0),
                 "waiting": counts.get("waiting", 0),
                 "error": counts.get("error", 0),
-                "errors": [{"id": e["ref"], "message": e["error"]} for e in errors],
+                "errors": [
+                    {
+                        "id": e["ref"],
+                        "message": e["error"],
+                        **(booking_fields(e) if e["ref_no"] else {}),
+                    }
+                    for e in errors
+                ],
             }
         )
     return result
@@ -310,25 +362,34 @@ def status(c):
 
 def journal(c):
     rows = []
-    for r in c.all("""SELECT s.*,x.state,x.error,x.sent FROM report_scores s JOIN report_exports x
-        ON x.key='points:'||s.id ORDER BY s.at DESC,s.rowid DESC"""):
+    for raw in c.all("""SELECT s.*,x.state,x.error,x.sent,u.profile AS current_profile,
+        a.profile AS actor_profile,a.first_name AS actor_name FROM report_scores s JOIN report_exports x
+        ON x.key='points:'||s.id LEFT JOIN users u ON u.id=s.uid LEFT JOIN users a ON a.id=s.actor
+        ORDER BY s.at DESC,s.rowid DESC"""):
+        r = dict(raw)
+        current = json.loads(r.pop("current_profile") or "{}")
+        actor = json.loads(r.pop("actor_profile") or "{}")
+        fallback = r.pop("actor_name")
         rows.append(
             {
-                **dict(r),
+                **r,
                 "at": iso(r["at"]),
                 "sent": iso(r["sent"]),
-                "label": full(c, r["uid"]) or r["label"] or f"Сотрудник {r['uid']}",
-                "actor": name(c, r["actor"]),
+                "label": names(current) or r["label"] or f"Сотрудник {r['uid']}",
+                "actor": " ".join(v for v in (actor.get("first"), actor.get("last")) if v) or fallback,
                 "title": LABELS[r["kind"]],
             }
         )
+    daily = [
+        {"day": r["day"], "winners": json.loads(r["winners"])}
+        for r in c.all("SELECT * FROM report_daily ORDER BY day DESC")
+    ]
+    actions = [e for d in daily for w in d["winners"] for e in w.get("actions", [])]
+    identify(c, [*rows, *actions])
     return {
         "rows": rows,
         "rates": options(c, "rates"),
         "labels": LABELS,
         "exchange": status(c),
-        "daily": [
-            {"day": r["day"], "winners": json.loads(r["winners"])}
-            for r in c.all("SELECT * FROM report_daily ORDER BY day DESC")
-        ],
+        "daily": daily,
     }

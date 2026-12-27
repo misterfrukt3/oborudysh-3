@@ -30,7 +30,7 @@ function AboutBooking({ booking: v }: { booking: Booking }) {
   return (
     <div className="stack tight">
       <b>
-        {bookLabel(v.kind)} №{v.number} · {v.title}
+        {bookLabel(v.kind)} №{v.displayNo} · {v.title}
       </b>
       <p>
         {date(v.starts)} — {date(v.ends)}
@@ -43,7 +43,7 @@ function AboutBooking({ booking: v }: { booking: Booking }) {
         </Button>
         {v.linked && (
           <Button kind="plain" onClick={() => go('chat/' + v.linked)}>
-            Связанный чат №{v.linked}
+            Связанный чат · {v.linkedLabel}
             <ArrowRight size={17} />
           </Button>
         )}

@@ -1,7 +1,8 @@
 """One projection for the list, history search, dashboards and direct links."""
 
 from . import access
-from .common import hidden, iso
+from .booking_core import booking_label
+from .common import hidden, iso, packed
 from .talk_core import (
     COMPLAINT,
     assigned,
@@ -16,6 +17,7 @@ from .talk_core import (
     visible,
 )
 from .talk_delivery import expiration
+from .tasks_orders import reference
 
 
 def booking_info(c, b):
@@ -28,6 +30,7 @@ def booking_info(c, b):
         other = None
     return {
         "number": b["id"],
+        "displayNo": b["ref_no"],
         "title": b["title"],
         "kind": b["kind"],
         "starts": iso(b["starts"]),
@@ -36,6 +39,7 @@ def booking_info(c, b):
         "opener": person(c, b["opener"] or (b["curator"] if b["kind"] == "equipment" else None)),
         "receiver": person(c, b["receiver"] or (b["curator"] if b["kind"] == "equipment" else None)),
         "linked": other["id"] if other else None,
+        "linkedLabel": booking_label(other) if other else None,
     }
 
 
@@ -52,9 +56,21 @@ def access_rows(c):
         perms["senior"],
         c.uid,
     )
+    ids = [t["booking_id"] for t in rows if t["booking_id"]]
+    bookings = (
+        {
+            b["id"]: b
+            for b in c.all(
+                """SELECT id,kind,ref_no,title,user_id,issue_at,status,receiver,opener,curator,starts,updated,closed_at
+                FROM bookings WHERE id IN (SELECT value FROM json_each(?))""",
+                packed(ids),
+            )
+        }
+        if ids
+        else {}
+    )
     for t in rows:
-        b = c.one("SELECT * FROM bookings WHERE id=?", t["booking_id"]) if t["booking_id"] else None
-        yield t, b
+        yield t, bookings.get(t["booking_id"])
 
 
 def unread(c, t):
@@ -70,11 +86,7 @@ def unread(c, t):
 
 
 def title_of(t, b):
-    return (
-        (("Техника" if b["kind"] == "equipment" else "Студия " + b["kind"]) + f" №{b['id']}")
-        if b
-        else t["title"]
-    )
+    return booking_label(b) if b else t["title"]
 
 
 def counters(c):
@@ -86,13 +98,13 @@ def counters(c):
     active = c.all(
         """
         WITH current AS (
-            SELECT t.*,NULL AS resource FROM talk_threads t WHERE t.booking_id IS NULL
+            SELECT t.*,NULL AS resource,NULL AS ref_no FROM talk_threads t WHERE t.booking_id IS NULL
             UNION ALL
-            SELECT t.*,b.kind AS resource FROM bookings b INDEXED BY booking_time
+            SELECT t.*,b.kind AS resource,b.ref_no FROM bookings b INDEXED BY booking_time
             CROSS JOIN talk_threads t ON t.booking_id=b.id
             WHERE b.closed_at IS NULL AND b.status NOT IN ('closed','expired','declined','cancelled')
         )
-        SELECT t.id,t.owner,t.booking_id,t.resource,t.title,t.closed,t.waiting,
+        SELECT t.id,t.owner,t.booking_id,t.resource,t.ref_no,t.title,t.closed,t.waiting,
             (SELECT count(*) FROM talk_messages m
              WHERE m.thread=t.id AND m.sender<>? AND (m.private=0 OR t.owner<>?)
              AND NOT EXISTS (SELECT 1 FROM talk_reads r WHERE r.user_id=? AND r.message=m.id)) AS unread
@@ -120,10 +132,15 @@ def counters(c):
             continue
         result["staffUnread"] += count
         if t["waiting"] is not None and not t["closed"]:
-            b = {"id": t["booking_id"], "kind": t["resource"]} if t["booking_id"] else None
+            b = {"kind": t["resource"], "ref_no": t["ref_no"]} if t["booking_id"] else None
             result["waiting"] += 1
             result["oldest"].append(
-                {"route": route(t), "title": title_of(t, b), "waitingAt": iso(t["waiting"])}
+                {
+                    "route": route(t),
+                    "title": title_of(t, b),
+                    "displayNo": t["ref_no"],
+                    "waitingAt": iso(t["waiting"]),
+                }
             )
     result["oldest"] = sorted(result["oldest"], key=lambda x: x["waitingAt"])[:5]
     return result
@@ -155,9 +172,10 @@ def card(c, t, b, options):
         "route": route(t),
         "title": title_of(t, b),
         "booking": b["id"] if b else None,
+        "displayNo": b["ref_no"] if b else None,
         "event": b["title"] if b else None,
         "status": status,
-        "topic": t["topic"],
+        "topic": b["kind"] if b else t["topic"],
         "source": t["origin"],
         "mine": mine,
         "anonymous": bool(t["anonymous"]),
@@ -192,15 +210,22 @@ def listing(c, query=""):
     access.allow(c, "session")
     data = []
     opts = config(c)
+    requested = reference(query) if query else None
     for t, b in access_rows(c):
+        if requested:
+            kind, visible_no = requested
+            if kind and (not b or kind != b["kind"]):
+                continue
+            if visible_no != (b["ref_no"] if b else t["id"]):
+                continue
         item = card(c, t, b, opts)
-        if query:
+        if query and not requested:
             author = item["author"] or {}
             match = " ".join(
                 str(x or "")
                 for x in [
                     item["title"],
-                    t["id"],
+                    None if b else f"Обращение №{t['id']}",
                     item["event"],
                     author.get("name"),
                     author.get("username"),
@@ -359,6 +384,7 @@ def detail(c, t, b, page):
             "unread": 0,
             "closed": iso(closed_at(None, b)),
             "booking": b["id"],
+            "displayNo": b["ref_no"],
             "status": "none",
             "author": person(c, b["user_id"]),
             "handler": person(c, assigned(c, None, b)),

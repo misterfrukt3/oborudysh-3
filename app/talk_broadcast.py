@@ -4,8 +4,9 @@ import json
 from datetime import datetime
 
 from . import access
+from .booking_core import booking_label
 from .common import bad, conflict, hidden, iso, only, packed, require_version
-from .talk_core import FINAL, identifier, message_input, person
+from .talk_core import FINAL, identifier, message_input, number, person
 from .talk_delivery import MSK, fault
 
 USER_KEYS = ("org", "unit", "level", "staff")
@@ -22,6 +23,37 @@ STATUSES = (
     "problem",
     "closed",
 )
+
+
+def booking_refs(c, ids):
+    if not ids:
+        return []
+    rows = c.all(
+        """SELECT id,kind,ref_no FROM bookings
+                    WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id""",
+        packed(ids),
+    )
+    return [reference(r) for r in rows]
+
+
+def reference(r):
+    return {"id": r["id"], "displayNo": r["ref_no"], "kind": r["kind"], "label": booking_label(r)}
+
+
+def references(c, *, display_no=None, selected=None):
+    """Look up one visible number or a batch of already chosen internal IDs."""
+    access.allow(c, "senior")
+    if selected is not None:
+        ids = selected.split("-")
+        if len(ids) > 500:
+            bad("Выбери не больше 500 заявок.")
+        return {"items": booking_refs(c, [number(v) for v in ids])}
+    rows = c.all(
+        """SELECT id,kind,ref_no FROM bookings WHERE ref_no=?
+                    ORDER BY kind='equipment' DESC,kind""",
+        display_no,
+    )
+    return {"items": [reference(r) for r in rows]}
 
 
 def options(c):
@@ -149,6 +181,8 @@ def view(c, row, *, full=False):
         **data,
     }
     if full:
+        if "bookingRefs" not in out:
+            out["bookingRefs"] = booking_refs(c, out["filters"].get("booking"))
         out["excluded"] = excluded
         out["audience"] = [
             {
@@ -190,6 +224,10 @@ def preview(c, req):
     if not isinstance(excluded, list) or any(identifier(x) not in ids for x in excluded):
         bad("Проверь исключённых людей.")
     data = {"text": text, "photos": photos, "mode": req["mode"], "filters": filters}
+    if "booking" in filters:
+        data["bookingRefs"] = booking_refs(c, filters["booking"])
+        if len(data["bookingRefs"]) != len(filters["booking"]):
+            bad("Выбранная заявка недоступна. Проверь условия рассылки.")
     n = c.sql(
         """INSERT INTO talk_broadcasts(actor,at,data,audience,excluded) VALUES(?,?,?,?,?)""",
         c.uid,
@@ -208,9 +246,12 @@ def send(c, n, req):
     only(req, "version", "action", "confirm")
     if req.get("confirm") is not True:
         bad("Сначала проверь сообщение и список адресатов.")
-    filters = json.loads(row["data"])["filters"]
+    data = json.loads(row["data"])
+    filters = data["filters"]
     current = audience(c, filters)
     if req.get("action") == "send" and not row["sent"]:
+        if "bookingRefs" in data and data["bookingRefs"] != booking_refs(c, filters["booking"]):
+            conflict("Бронь переместили. Проверь условия и список получателей ещё раз.")
         if current != json.loads(row["audience"]):
             conflict("Аудитория изменилась. Проверь новый список перед отправкой.")
         selected = set(current) - set(json.loads(row["excluded"]))

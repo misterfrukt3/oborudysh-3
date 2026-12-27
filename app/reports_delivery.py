@@ -292,12 +292,14 @@ def channel_card(c, n):
     raw = c.one("SELECT * FROM report_cards WHERE booking=?", n)
     if not raw:
         hidden()
-    row = c.one("SELECT * FROM bookings WHERE id=?", n)
+    row = c.one("SELECT version,ref_no FROM bookings WHERE id=?", n)
+    body = json.loads(raw["body"])
     return {
         "number": n,
+        "displayNo": body.get("displayNo", row["ref_no"]),
         "version": raw["version"],
         "current": row["version"] == raw["version"],
-        "body": json.loads(raw["body"]),
+        "body": body,
         "updated": iso(raw["updated"]),
         "generation": raw["generation"],
     }

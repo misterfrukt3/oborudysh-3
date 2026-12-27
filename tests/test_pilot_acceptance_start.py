@@ -179,11 +179,11 @@ def test_1506_new_database_without_accounts_or_demo_inventory():
         assert sample == (0, 0, 0, 0)
 
 
-def test_1506_t12_coexisting_number_42_after_export_retry(pilot):
+def test_1506_t12_coexisting_number_14_after_export_retry(pilot):
     p = pilot
     p.store.run(seed, 14, False)
-    # Обе строки вымышлены. Идентификатор совпал, происхождение и ключи разные.
-    old = ("legacy:42", "Заявки", '{"number":42,"source":"Учебный архив"}', NOW - 1)
+    # Обе строки вымышлены. Номер на экране совпал, происхождение и ключи разные.
+    old = ("legacy:14", "Заявки", '{"number":14,"source":"Учебный архив"}', NOW - 1)
     p.store.run(lambda c: c.sql("INSERT INTO report_sheet VALUES(?,?,?,?)", *old))
     p.store.run(lambda c: c.sql("INSERT INTO report_faults VALUES('final',1,'lost',1)"))
     p.store.run(reports_scores.sync, True)
@@ -194,17 +194,17 @@ def test_1506_t12_coexisting_number_42_after_export_retry(pilot):
     p.store.run(reports_scores.sync, True)
     assert p.store.run(lambda c: c.one("SELECT count(*) FROM report_sheet")[0]) == 43
     assert (
-        p.store.run(lambda c: tuple(c.one("SELECT * FROM report_sheet WHERE key='legacy:42'"))) == old
+        p.store.run(lambda c: tuple(c.one("SELECT * FROM report_sheet WHERE key='legacy:14'"))) == old
     )
-    assert (
-        p.store.run(
-            lambda c: c.one(
-                """SELECT json_extract(content,'$.number') FROM report_sheet
+    assert p.store.run(
+        lambda c: tuple(
+            c.one(
+                """SELECT json_extract(content,'$.number'),json_extract(content,'$.id'),
+                   json_extract(content,'$.displayNo') FROM report_sheet
            WHERE key='v3:equipment:42' AND sheet='Заявки'"""
-            )[0]
+            )
         )
-        == 42
-    )
+    ) == (14, 42, 14)
     assert not p.store.run(lambda c: c.one("SELECT 1 FROM report_exports WHERE state!='sent'"))
 
 

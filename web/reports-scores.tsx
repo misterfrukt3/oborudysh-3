@@ -21,6 +21,7 @@ type Score = {
   label: string
   at: string
   booking?: number
+  bookingLabel?: string
   day?: string
   kind: string
   amount: number
@@ -37,7 +38,7 @@ type Winner = {
   uid: number
   name: string
   count: number
-  actions: { kind: string; booking: number; at?: number }[]
+  actions: { kind: string; booking: number; bookingLabel: string; at?: number }[]
 }
 type RateKey = 'equipment' | 'open626' | 'receive626' | 'open628' | 'receive628' | 'bonus'
 type Rates = Record<RateKey, number> & { enabled: boolean }
@@ -197,8 +198,7 @@ function Journal({ data: x }: { data: Data }) {
       (!filter.kind || r.kind === filter.kind) &&
       (!filter.from || day(r.at) >= filter.from) &&
       (!filter.to || day(r.at) <= filter.to) &&
-      (!search ||
-        [r.label, r.id, r.booking ? '№' + r.booking : ''].join(' ').toLowerCase().includes(search)),
+      (!search || [r.label, r.id, r.bookingLabel || ''].join(' ').toLowerCase().includes(search)),
   )
   const totals = new Map<number, { label: string; amount: number }>()
   for (const r of rows)
@@ -304,7 +304,7 @@ function Journal({ data: x }: { data: Data }) {
                 <Tag>{states[r.state as keyof typeof states]}</Tag>
                 {r.booking && (
                   <button type="button" className="textlink" onClick={() => go('booking/' + r.booking)}>
-                    Заявка №{r.booking}
+                    {r.bookingLabel}
                   </button>
                 )}
                 {r.day && (
@@ -384,7 +384,7 @@ function Journal({ data: x }: { data: Data }) {
                     className="textlink"
                     onClick={() => go('booking/' + a.booking)}
                   >
-                    {actions[a.kind]} №{a.booking} ·{' '}
+                    {actions[a.kind]} · {a.bookingLabel} ·{' '}
                     {a.at ? date(new Date(a.at * 1000).toISOString()) : 'время неизвестно'}
                   </button>
                 ))}

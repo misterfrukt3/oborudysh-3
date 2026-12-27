@@ -30,7 +30,7 @@ type Exchange = {
   sent: number
   waiting: number
   error: number
-  errors: { id: string; message: string }[]
+  errors: { id: string; message: string; bookingLabel?: string }[]
 }
 export type Exchanges = Exchange[]
 type Problem = {
@@ -271,7 +271,7 @@ export function ExchangeStatus({ data }: { data: Exchanges }) {
                       type="button"
                       onClick={() => go(e.kind === 'points' ? 'scores' : 'booking/' + r.id)}
                     >
-                      {r.id}
+                      {r.bookingLabel || r.id}
                     </button>{' '}
                     · {r.message}
                   </p>

@@ -45,7 +45,7 @@ def test_openapi_bytes_routes_and_components():
     assert contract.OUTPUT.read_bytes() == contract.render().encode("utf-8")
     assert SPEC["openapi"] == "3.1.0"
     assert SPEC["servers"] == [{"url": "/api/v3"}]
-    assert SPEC["info"]["x-storage-schema"] == len(backup.migrations()) == 16
+    assert SPEC["info"]["x-storage-schema"] == len(backup.migrations()) == 17
     assert SPEC["info"]["version"] == BUILD
     check_references(SPEC)
     assert len({re.sub(r"{\w+}", "{}", p) for p in PATHS}) == len(PATHS)
@@ -108,7 +108,7 @@ def test_openapi_bytes_routes_and_components():
         "planning": 1,
         "work": 8,
         "tasks": 10,
-        "talk": 23,
+        "talk": 25,
         "reports": 39,
         "sim": 18,
         "training": 3,
@@ -232,6 +232,8 @@ async def test_real_responses_from_all_modules(pilot):
         "/talk/bot",
         "/talk/stats",
         "/talk/broadcasts",
+        "/talk/broadcasts/find/1",
+        "/talk/broadcasts/selected/1-2-3",
         "/talk/find/61",
         "/reports/inbox",
         "/reports/personal",

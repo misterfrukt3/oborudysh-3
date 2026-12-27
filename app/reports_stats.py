@@ -707,7 +707,7 @@ def report(c, parts):
     sec, a, b, p, q, kind, org, unit = scope(parts)
     if sec == "support" and (org or unit or kind != "all"):
         bad("Статистика поддержки доступна только без отбора по участникам.")
-    key = digest(packed([c.uid, parts]))
+    key = digest(packed(["displayNo", c.uid, parts]))
     cached = c.one(
         "SELECT body FROM report_snapshots WHERE key=? AND revision=? AND updated>?",
         key,
@@ -719,6 +719,13 @@ def report(c, parts):
     rows = select(c, kind, org, unit) if sec != "support" else {}
     current, tables = calculate(c, rows, a, b, sec, kind, org, unit)
     prev, _ = calculate(c, rows, p, q, sec, kind, org, unit)
+    for t in tables:
+        t["linkLabels"] = {
+            link: ref(rows[int(link.split("/")[1])])
+            for group in t["links"]
+            for link in group
+            if link.startswith(("booking/", "work/"))
+        }
     result = {
         "section": sec,
         "updated": iso(c.now),

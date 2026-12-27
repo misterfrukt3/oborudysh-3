@@ -6,7 +6,7 @@ import type { BotView, Topic } from './talk-shared'
 type Options = {
   topics: Topic[]
   targets: { id: number; name: string }[]
-  bookings: { id: number; title: string; kind: string }[]
+  bookings: { id: number; displayNo: number; title: string; kind: string }[]
 }
 export function BotInbox({ close }: { close: () => void }) {
   const { b, go } = useApp()
@@ -272,7 +272,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
                       <option value={0}>Без привязки</option>
                       {opt.bookings.map((v) => (
                         <option value={v.id} key={v.id}>
-                          {bookLabel(v.kind)} №{v.id} · {v.title}
+                          {bookLabel(v.kind)} №{v.displayNo} · {v.title}
                         </option>
                       ))}
                     </select>

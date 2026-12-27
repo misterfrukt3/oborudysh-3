@@ -47,7 +47,9 @@ type Options = Record<Exclude<Key, 'has' | 'dates' | 'booking' | 'model'>, strin
   model: { id: number; name: string }[]
 }
 type Draft = { text: string; photos: number[]; mode: 'all' | 'groups' | ''; filters: Filters }
+type BookingRef = { id: number; displayNo: number; kind: string; label: string }
 type Batch = Draft & {
+  bookingRefs: BookingRef[]
   number: number
   version: number
   at: string
@@ -65,37 +67,23 @@ function label(options: Options, key: Key, val: Value) {
   if (key === 'model') return options.model.find((x) => x.id === val)?.name || 'Модель №' + val
   if (key === 'has') return has[val] || String(val)
   if (key === 'dates') return String(val).split('-').reverse().join('.')
-  if (key === 'booking') return '№' + val
   return names[val] || String(val)
 }
-function AddValue({
-  kind,
-  values,
-  add,
-}: {
-  kind: 'dates' | 'booking'
-  values: Value[]
-  add: (v: Value) => void
-}) {
-  const [raw, set] = useState('')
-  const value = kind === 'dates' ? raw : Number(raw)
-  const ok =
-    !!raw &&
-    !values.includes(value) &&
-    (kind === 'dates' || (Number.isSafeInteger(value) && Number(value) > 0))
+function AddDate({ values, add }: { values: Value[]; add: (v: Value) => void }) {
+  const [value, set] = useState('')
+  const ok = !!value && !values.includes(value)
   const submit = () => {
-    if (ok) {
-      add(value)
-      set('')
-    }
+    if (!ok) return
+    add(value)
+    set('')
   }
   return (
     <div className="stack tight">
       <input
-        aria-label={labels[kind]}
-        type={kind === 'dates' ? 'date' : 'number'}
-        value={raw}
-        min={kind === 'dates' ? '2000-01-01' : '1'}
+        aria-label={labels.dates}
+        type="date"
+        min="2000-01-01"
+        value={value}
         onChange={(e) => set(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
@@ -105,8 +93,83 @@ function AddValue({
         }}
       />
       <Button kind="secondary" disabled={!ok} onClick={submit}>
-        {kind === 'dates' ? 'Добавить дату' : 'Добавить номер'}
+        Добавить дату
       </Button>
+    </div>
+  )
+}
+
+function BookingSearch({ values, add }: { values: Value[]; add: (v: Value) => void }) {
+  const { b } = useApp()
+  const [input, setInput] = useState('')
+  const [query, find] = useState('')
+  const valid = /^[1-9][0-9]{0,15}$/.test(input)
+  const lookup = useLoad<{ items: BookingRef[] }>(
+    query ? '/talk/broadcasts/find/' + query : null,
+    b.revision,
+  )
+  return (
+    <div className="stack tight">
+      <input
+        type="text"
+        inputMode="numeric"
+        maxLength={16}
+        aria-label={labels.booking}
+        value={input}
+        onChange={(e) => {
+          setInput(e.target.value)
+          find('')
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            if (valid) find(input)
+          }
+        }}
+      />
+      <Button kind="secondary" disabled={!valid} onClick={() => find(input)}>
+        Найти заявку
+      </Button>
+      {query &&
+        (!lookup.data ? (
+          <Loading error={lookup.error} retry={lookup.retry} />
+        ) : lookup.data.items.length ? (
+          <div className="chips">
+            {lookup.data.items.map((x) => (
+              <button
+                type="button"
+                key={x.id}
+                disabled={values.includes(x.id) || values.length >= 500}
+                onClick={() => add(x.id)}
+              >
+                {values.includes(x.id) ? 'Выбрано' : 'Добавить'} · {x.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <small>Заявок с таким номером нет.</small>
+        ))}
+    </div>
+  )
+}
+
+const bookingPage = 100
+function ChosenBookings({ values, remove }: { values: Value[]; remove: (v: Value) => void }) {
+  const { b } = useApp()
+  const selection = useLoad<{ items: BookingRef[] }>(
+    '/talk/broadcasts/selected/' + values.join('-'),
+    b.revision,
+  )
+  if (!selection.data) return <Loading error={selection.error} retry={selection.retry} />
+  const names = new Map(selection.data.items.map((item) => [item.id, item.label]))
+  return (
+    <div className="chips">
+      {values.map((id) => (
+        <button type="button" key={id} aria-pressed="true" onClick={() => remove(id)}>
+          {names.get(Number(id)) || 'Заявка недоступна'}
+          <X size={15} />
+        </button>
+      ))}
     </div>
   )
 }
@@ -115,9 +178,11 @@ function Conditions({
   value: f,
   options,
   edit,
+  bookingRefs,
 }: {
   value: Filters
   options: Options
+  bookingRefs?: BookingRef[]
   edit?: (v: Filters) => void
 }) {
   const used = Object.keys(f) as Key[]
@@ -154,7 +219,22 @@ function Conditions({
                 </button>
               )}
             </div>
-            {!edit ? (
+            {k === 'booking' ? (
+              edit ? (
+                <>
+                  <BookingSearch values={values} add={toggle} />
+                  {Array.from({ length: Math.ceil(values.length / bookingPage) }, (_, i) => (
+                    <ChosenBookings
+                      key={i}
+                      values={values.slice(i * bookingPage, (i + 1) * bookingPage)}
+                      remove={toggle}
+                    />
+                  ))}
+                </>
+              ) : (
+                <p>{bookingRefs?.map((x) => x.label).join(', ') || 'Заявка недоступна'}</p>
+              )
+            ) : !edit ? (
               <p>{values.map((v) => label(options, k, v)).join(', ')}</p>
             ) : k === 'has' ? (
               <select
@@ -168,9 +248,9 @@ function Conditions({
                   </option>
                 ))}
               </select>
-            ) : k === 'dates' || k === 'booking' ? (
+            ) : k === 'dates' ? (
               <>
-                <AddValue kind={k} values={values} add={toggle} />
+                <AddDate values={values} add={toggle} />
                 <div className="chips">
                   {values.map((item) => (
                     <button type="button" key={item} aria-pressed="true" onClick={() => toggle(item)}>
@@ -273,7 +353,7 @@ function Preview({
         )}
       </div>
       <b>{x.mode === 'all' ? 'Всем подтверждённым участникам' : 'По группам'}</b>
-      <Conditions value={x.filters} options={options} />
+      <Conditions value={x.filters} options={options} bookingRefs={x.bookingRefs} />
       {x.sent && (
         <>
           <div className="tk-results">
@@ -426,7 +506,8 @@ export default function Broadcast() {
                   ) : (
                     <>
                       <p>
-                        Можно заменить условия отбора номерами этих заявок. Текст и фотографии сохранятся.
+                        Можно выбрать авторов этих заявок вместо текущих условий отбора. Текст и фотографии
+                        сохранятся.
                       </p>
                       <Button
                         kind="secondary"

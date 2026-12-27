@@ -49,12 +49,13 @@ type Card = {
     status: string
     lines: string[]
     warnings: string[]
+    tags?: string
     route: string
     work: string
     chat: string
   }
 }
-type History = { event: string; number: number; tags: string; photo?: number; at: string }
+type History = { event: string; number: number; label: string; tags: string; photo?: number; at: string }
 type ChannelData = { cards: Card[]; history: History[]; messages: Sent[] }
 
 function CardBody({ card: x, stale }: { card: Card; stale?: boolean }) {
@@ -71,6 +72,7 @@ function CardBody({ card: x, stale }: { card: Card; stale?: boolean }) {
       {x.body.lines.map((s, i) => (
         <p key={i}>{s}</p>
       ))}
+      {x.body.tags && <small>{x.body.tags}</small>}
       {x.body.warnings.map((x) => (
         <Notice key={x}>{x}</Notice>
       ))}
@@ -92,6 +94,7 @@ function Arrival({ n, close }: { n: number; close: () => void }) {
     starts: string
     ends: string
     version: number
+    label: string
     available: boolean
     arrival?: string
   }>('/reports/arrival/' + n, b.revision)
@@ -99,7 +102,7 @@ function Arrival({ n, close }: { n: number; close: () => void }) {
   const [error, fail] = useState('')
   const x = q.data
   return (
-    <Modal title={'Опаздываю · №' + n} close={close}>
+    <Modal title={q.data ? 'Опаздываю · ' + q.data.label : 'Опаздываю'} close={close}>
       {!x ? (
         <Loading error={q.error} retry={q.retry} />
       ) : !x.available ? (
@@ -334,7 +337,7 @@ export function Channel() {
                   {date(h.at)} · {h.tags}
                 </small>
                 <Button kind="secondary" onClick={() => go((h.photo ? 'work/' : 'booking/') + h.number)}>
-                  Открыть №{h.number}
+                  Открыть · {h.label}
                 </Button>
               </article>
             ))

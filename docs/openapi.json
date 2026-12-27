@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.2",
+    "version": "3.0.0-pilot.3",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
-    "x-storage-schema": 16
+    "x-storage-schema": 17
   },
   "servers": [
     {
@@ -2123,6 +2123,7 @@
         "type": "object",
         "required": [
           "number",
+          "displayNo",
           "version",
           "kind",
           "status",
@@ -2132,7 +2133,24 @@
         ],
         "properties": {
           "number": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Постоянный идентификатор брони в маршрутах и командах"
+          },
+          "displayNo": {
+            "type": "integer",
+            "description": "Номер для показа вместе с видом ресурса или студией"
+          },
+          "linkedDisplayNo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "linkedKind": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "type": "integer"
@@ -2181,6 +2199,48 @@
               "integer",
               "null"
             ]
+          }
+        }
+      },
+      "BookingReference": {
+        "type": "object",
+        "required": [
+          "id",
+          "displayNo",
+          "kind",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "displayNo": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "equipment",
+              "626",
+              "628"
+            ]
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "BookingReferences": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookingReference"
+            }
           }
         }
       },
@@ -3649,6 +3709,7 @@
         "type": "object",
         "required": [
           "number",
+          "displayNo",
           "version",
           "kind",
           "status",
@@ -3659,7 +3720,24 @@
         ],
         "properties": {
           "number": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Постоянный идентификатор брони в маршрутах и командах"
+          },
+          "displayNo": {
+            "type": "integer",
+            "description": "Номер для показа вместе с видом ресурса или студией"
+          },
+          "linkedDisplayNo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "linkedKind": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "type": "integer"
@@ -3698,6 +3776,7 @@
         "type": "object",
         "required": [
           "number",
+          "displayNo",
           "version",
           "kind",
           "status",
@@ -3707,7 +3786,24 @@
         ],
         "properties": {
           "number": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Постоянный идентификатор брони в маршрутах и командах"
+          },
+          "displayNo": {
+            "type": "integer",
+            "description": "Номер для показа вместе с видом ресурса или студией"
+          },
+          "linkedDisplayNo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "linkedKind": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "type": "integer"
@@ -10388,6 +10484,141 @@
                 "$ref": "#/components/schemas/Broadcast"
               }
             }
+          }
+        }
+      }
+    },
+    "/talk/broadcasts/find/{displayNo}": {
+      "get": {
+        "tags": [
+          "talk"
+        ],
+        "operationId": "get_talk_broadcasts_find_displayNo",
+        "summary": "Найти брони для рассылки по видимому номеру",
+        "description": "Старший администратор. У одного номера до трёх совпадений. Выбери тип ресурса и передай постоянный id в критериях рассылки.",
+        "x-access": "Старший администратор",
+        "x-idempotency": "none",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "displayNo",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999999999999999
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingReferences"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/talk/broadcasts/selected/{ids}": {
+      "get": {
+        "tags": [
+          "talk"
+        ],
+        "operationId": "get_talk_broadcasts_selected_ids",
+        "summary": "Показать подписи выбранных броней",
+        "description": "Старший администратор. До 500 постоянных идентификаторов через дефис. Чтобы ограничить длину адреса, интерфейс запрашивает до 100 за раз.",
+        "x-access": "Старший администратор",
+        "x-idempotency": "none",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ids",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,15}(-[1-9][0-9]{0,15}){0,499}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingReferences"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
           }
         }
       }

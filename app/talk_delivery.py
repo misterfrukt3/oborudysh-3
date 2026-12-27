@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from . import access
+from .booking_core import booking_label
 from .common import hidden, iso
 from .talk_core import assigned, closed_at, config, public_id, route, staff_access, thread
 
@@ -76,10 +77,10 @@ def photo(c, n):
 
 
 def queue(c, t, body, *, author=False, message=None, key=None, to=None):
+    row = c.one("SELECT * FROM bookings WHERE id=?", t["booking_id"]) if t["booking_id"] else None
     if author:
         recipients = [t["owner"]]
     else:
-        row = c.one("SELECT * FROM bookings WHERE id=?", t["booking_id"]) if t["booking_id"] else None
         owner = to or assigned(c, t, row)
         key_for_topic = "complaint" if t["subject"] else t["topic"]
         category = next((x for x in config(c)["categories"] if x["key"] == key_for_topic), None)
@@ -97,7 +98,7 @@ def queue(c, t, body, *, author=False, message=None, key=None, to=None):
                 )
             ]
         recipients = [uid for uid in recipients if uid not in (t["owner"], t["subject"])]
-    caption = f"Бронь №{t['booking_id']}" if t["booking_id"] else f"Обращение №{t['id']}"
+    caption = booking_label(row) if row else f"Обращение №{t['id']}"
     for uid in recipients or [None]:
         c.sql(
             """INSERT OR IGNORE INTO talk_delivery(thread,message,event_key,recipient,audience,body,at)

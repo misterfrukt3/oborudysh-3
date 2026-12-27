@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 
 from . import access, talk_core
-from .booking_core import assigned, name
+from .booking_core import assigned, booking_label, name
 from .common import bad, iso
 from .reports_config import VISITS, clock, date_id, options, reminder_time
 from .reports_scores import leaders
@@ -33,7 +33,7 @@ PERIODS = ("morning", "evening")
 
 
 def ref(row):
-    return ("Техника" if row["kind"] == "equipment" else row["kind"]) + f" №{row['id']}"
+    return booking_label(row)
 
 
 def hm(t, day=None):
@@ -82,6 +82,7 @@ def line(c, row, key, group, text, uid=None, **kw):
         text,
         f"booking/{n}",
         number=n,
+        displayNo=row["ref_no"],
         kind=row["kind"],
         version=row["version"],
         employee=name(c, uid),

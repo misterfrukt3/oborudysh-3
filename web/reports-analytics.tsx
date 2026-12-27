@@ -14,7 +14,14 @@ import {
 } from './reports-common'
 
 type Metric = string | number | null
-type Table = { title: string; columns: string[]; rows: Metric[][]; links: string[][]; heat?: boolean }
+type Table = {
+  title: string
+  columns: string[]
+  rows: Metric[][]
+  links: string[][]
+  linkLabels: Record<string, string>
+  heat?: boolean
+}
 type Report = {
   from: string
   to: string
@@ -190,7 +197,8 @@ function DataTable({ table: t, open = false }: { table: Table; open?: boolean })
           <div className="stack tight">
             {selected.map((url) => (
               <Button kind="secondary" key={url} onClick={() => go(url)}>
-                {url.startsWith('talk') ? 'Обращение' : 'Заявка'} №{url.split('/').pop()}
+                {t.linkLabels[url] ||
+                  (url.startsWith('talk/') ? 'Обращение №' + url.split('/').pop() : 'Открыть заявку')}
               </Button>
             ))}
           </div>
@@ -250,6 +258,7 @@ function Outcome({ months }: { months: NonNullable<Report['months']> }) {
               columns: ['Месяц', ...labels],
               rows: [...months.map((m) => m.values), ['Всего', ...total]],
               links: [],
+              linkLabels: {},
             }}
             open
           />

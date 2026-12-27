@@ -114,7 +114,7 @@ def points(rows):
                         r["at"],
                         r["uid"],
                         r["label"],
-                        r["booking"],
+                        r.get("bookingLabel"),
                         r["day"],
                         r["title"],
                         r["rate"] / 1000,

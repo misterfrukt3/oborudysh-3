@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 PILOT_VERSION = json.loads((OUTPUT.parents[1] / "package.json").read_text())["version"]
 T = {"type": "string"}
 INT = {"type": "integer"}
@@ -379,8 +379,11 @@ schemas.update(
         ),
         "CartUpdate": object_("version data", version=INT, data={"type": ["object", "null"]}),
         "BookingBrief": object_(
-            "number version kind status title start end",
-            number=INT,
+            "number displayNo version kind status title start end",
+            number={**INT, "description": "Постоянный идентификатор брони в маршрутах и командах"},
+            displayNo={**INT, "description": "Номер для показа вместе с видом ресурса или студией"},
+            linkedDisplayNo=NINT,
+            linkedKind={"type": ["string", "null"]},
             version=INT,
             kind=KIND,
             status=T,
@@ -390,6 +393,10 @@ schemas.update(
             org=T,
         ),
         "BookingList": object_("items", items=array("BookingBrief"), next=NINT),
+        "BookingReference": object_(
+            "id displayNo kind label", id=INT, displayNo=INT, kind=KIND, label=T
+        ),
+        "BookingReferences": object_("items", items=array("BookingReference")),
         "RentalHome": object_(
             "items total draft", items=array("BookingBrief"), total=INT, draft=ref("Cart"), board=INT
         ),
@@ -809,6 +816,7 @@ PARAMETERS = {
     },
 }
 PARAM_TYPES = {
+    "ids": {**T, "pattern": "^[1-9][0-9]{0,15}(-[1-9][0-9]{0,15}){0,499}$"},
     "key": KEY,
     "date": DATE,
     "from": DATE,
@@ -828,6 +836,7 @@ PARAM_TYPES = {
 }
 for name in (
     "number",
+    "displayNo",
     "id",
     "unit",
     "model",
@@ -1224,6 +1233,20 @@ post(
 get("talk/photo/{photo}", "Открыть образец вложения диалога", DIALOG)
 get("talk/broadcasts", "Фильтры и история учебных рассылок", SENIOR)
 post("talk/broadcasts", "Подготовить предпросмотр рассылки", SENIOR, "Broadcast")
+get(
+    "talk/broadcasts/find/{displayNo}",
+    "Найти брони для рассылки по видимому номеру",
+    SENIOR,
+    "BookingReferences",
+    "У одного номера до трёх совпадений. Выбери тип ресурса и передай постоянный id в критериях рассылки.",
+)
+get(
+    "talk/broadcasts/selected/{ids}",
+    "Показать подписи выбранных броней",
+    SENIOR,
+    "BookingReferences",
+    "До 500 постоянных идентификаторов через дефис. Чтобы ограничить длину адреса, интерфейс запрашивает до 100 за раз.",
+)
 get("talk/broadcasts/{number}", "Карточка рассылки и результат доставки", SENIOR)
 post(
     "talk/broadcasts/{number}", "Подтвердить рассылку или повторить доставку", SENIOR, "BroadcastAction"

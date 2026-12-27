@@ -169,6 +169,8 @@ def owner_notices(c, s, row, opt, staff_opts, groups):
                     text,
                     f"booking/{n}",
                     number=n,
+                    displayNo=row["ref_no"],
+                    kind=row["kind"],
                     chat=f"chat/{n}",
                     version=row["version"],
                     **kwargs,
@@ -224,7 +226,11 @@ def owner_notices(c, s, row, opt, staff_opts, groups):
                             "event",
                             key + ":" + str(owner),
                             line(
-                                c, nxt, key, "Возможна задержка", text + f" Ожидается возврат по №{n}."
+                                c,
+                                nxt,
+                                key,
+                                "Возможна задержка",
+                                text + f" Ожидается возврат по заявке «{ref(row)}».",
                             ),
                         )
                 if access.rights(c, c.user(nxt["user_id"]))["member"]:
@@ -233,7 +239,16 @@ def owner_notices(c, s, row, opt, staff_opts, groups):
                         nxt["user_id"],
                         "owner",
                         key + ":holder",
-                        entry(key, "Возможна задержка", text, f"booking/{nxt['id']}"),
+                        entry(
+                            key,
+                            "Возможна задержка",
+                            text,
+                            f"booking/{nxt['id']}",
+                            number=nxt["id"],
+                            displayNo=nxt["ref_no"],
+                            kind=nxt["kind"],
+                            version=nxt["version"],
+                        ),
                     )
         if row["late"]:
             if receiver and not danger and "delay" in staff_opts[receiver]["data"]["events"]:
@@ -412,7 +427,15 @@ def events(c, s, staff_opts, groups, channel):
         if repeat:
             text += " Заявка снова на рассмотрении."
         item = entry(
-            key, "Статус заявки", text, f"booking/{n}", number=n, chat=f"chat/{n}", version=e["version"]
+            key,
+            "Статус заявки",
+            text,
+            f"booking/{n}",
+            number=n,
+            displayNo=e["ref_no"],
+            kind=e["kind"],
+            chat=f"chat/{n}",
+            version=e["version"],
         )
         if action in ("issue", "extra", "exchange"):
             item["dispute"] = True

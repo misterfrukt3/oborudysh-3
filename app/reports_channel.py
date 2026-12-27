@@ -55,6 +55,11 @@ def forecast(row):
     return None
 
 
+def tags(row):
+    resource = "Оборудование" if row["kind"] == "equipment" else "Студия" + row["kind"]
+    return f"#{resource} #{resource}_{row['ref_no']}"
+
+
 def card(c, row):
     n = row["id"]
     data = json.loads(row["data"])
@@ -112,6 +117,9 @@ def card(c, row):
     return {
         "title": ref(row),
         "number": n,
+        "displayNo": row["ref_no"],
+        "kind": row["kind"],
+        "tags": tags(row),
         "status": state,
         "next": next_step,
         "lines": lines,
@@ -125,7 +133,6 @@ def card(c, row):
 
 def history_tag(c, ev, row):
     event = ev["event"]
-    kind = "Оборудование" if row["kind"] == "equipment" else "Студия" + row["kind"]
     tag = {
         "Заявка отправлена": "Создание",
         "Бронь отменена": "Отмена",
@@ -140,22 +147,25 @@ def history_tag(c, ev, row):
     }.get(event, event.replace(" ", ""))
     if event == "Заявка согласована" and c.one(
         "SELECT 1 FROM booking_events WHERE booking_id=? AND version<? AND json_extract(detail,'$.approved')=1",
-        row["id"],
+        ev["number"],
         ev["version"],
     ):
         tag = "ПовторноеСогласование"
-    return f"#{kind} #{kind}_{row['id']} #{tag}"
+    return f"{tags(row)} #{tag}"
 
 
 def history(c):
     for h in c.all(
-        """SELECT * FROM channel_sim WHERE target='history' AND sent IS NULL
-       AND retry<=? ORDER BY created,rowid LIMIT 150""",
+        """SELECT s.*,b.kind,b.ref_no FROM channel_sim s JOIN bookings b
+       ON b.id=json_extract(s.body,'$.number') WHERE s.target='history' AND s.sent IS NULL
+       AND s.retry<=? ORDER BY s.created,s.rowid LIMIT 150""",
         c.now,
     ):
         ev = json.loads(h["body"])
-        row = c.one("SELECT * FROM bookings WHERE id=?", ev["number"])
-        ev["tags"] = history_tag(c, ev, row)
+        # Preserve the event's room and visible number even after a transfer.
+        ev.setdefault("kind", h["kind"])
+        ev.setdefault("displayNo", h["ref_no"])
+        ev["tags"] = history_tag(c, ev, {"kind": ev["kind"], "ref_no": ev["displayNo"]})
         if h["event_key"].startswith("history:"):
             for photo in ev["detail"].get("photos", []):
                 c.sql(
@@ -167,6 +177,8 @@ def history(c):
                         {
                             "event": ev["event"],
                             "number": ev["number"],
+                            "kind": ev["kind"],
+                            "displayNo": ev["displayNo"],
                             "version": ev["version"],
                             "tags": ev["tags"],
                             "photo": photo,
@@ -192,18 +204,18 @@ def history(c):
 def cards(c):
     history(c)
     for row in c.all(
-        """SELECT b.* FROM bookings b LEFT JOIN report_cards r ON r.booking=b.id
+        """SELECT b.*,r.generation,s.event_key FROM bookings b LEFT JOIN report_cards r ON r.booking=b.id
      LEFT JOIN channel_sim s ON s.event_key='work:'||b.id
-     WHERE (r.version IS NULL OR r.version!=b.version OR s.event_key IS NULL)
+     WHERE (r.version IS NULL OR r.version!=b.version OR s.event_key IS NULL
+         OR json_extract(r.body,'$.displayNo') IS NULL)
         AND coalesce(s.retry,0)<=? ORDER BY b.updated LIMIT 150""",
         c.now,
     ):
         n = row["id"]
         key = f"work:{n}"
-        old = c.one("SELECT * FROM report_cards WHERE booking=?", n)
-        generation = old["generation"] if old else 1
+        generation = row["generation"] or 1
         data = card(c, row)
-        if not c.one("SELECT 1 FROM channel_sim WHERE event_key=?", key) and old:
+        if not row["event_key"] and row["generation"]:
             generation += 1
         data["link"] = f"work:{n}:{generation}"
         body = packed(data)
@@ -242,23 +254,29 @@ def channel(c):
         "cards": [
             {
                 "number": r["booking"],
+                "displayNo": body.get("displayNo", r["ref_no"]),
                 "generation": r["generation"],
                 "updated": iso(r["updated"]),
-                "body": json.loads(r["body"]),
+                "body": body,
             }
-            for r in c.all("""SELECT r.* FROM report_cards r JOIN channel_sim s ON s.event_key='work:'||r.booking
+            for r in c.all("""SELECT r.*,b.ref_no FROM report_cards r JOIN bookings b ON b.id=r.booking
+                 JOIN channel_sim s ON s.event_key='work:'||r.booking
                  WHERE s.sent IS NOT NULL ORDER BY r.updated DESC LIMIT 100""")
+            if (body := json.loads(r["body"]))
         ],
         "history": [
             {
                 "event": d["event"],
                 "tags": d["tags"],
                 "number": d["number"],
+                "displayNo": visible,
+                "label": ref({"kind": d.get("kind", row["kind"]), "ref_no": visible}),
                 "photo": d.get("photo"),
                 "at": iso(row["created"]),
             }
-            for row in c.all("""SELECT * FROM channel_sim WHERE target='history' AND sent IS NOT NULL
-                      ORDER BY created DESC,rowid DESC LIMIT 150""")
-            if (d := json.loads(row["body"]))
+            for row in c.all("""SELECT s.*,b.kind,b.ref_no FROM channel_sim s JOIN bookings b
+                      ON b.id=json_extract(s.body,'$.number') WHERE s.target='history' AND s.sent IS NOT NULL
+                      ORDER BY s.created DESC,s.rowid DESC LIMIT 150""")
+            if (d := json.loads(row["body"])) and (visible := d.get("displayNo", row["ref_no"]))
         ],
     }

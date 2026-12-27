@@ -22,6 +22,7 @@ export type Message = {
 }
 export type Booking = {
   number: number
+  displayNo: number
   title: string
   kind: string
   starts: string
@@ -30,6 +31,7 @@ export type Booking = {
   opener: Person | null
   receiver: Person | null
   linked: number | null
+  linkedLabel: string | null
 }
 export type Card = {
   number: number
@@ -42,6 +44,7 @@ export type Card = {
   confidential?: boolean
   topic: string
   booking?: number
+  displayNo?: number
   mine: boolean
   closed?: string
   author: Person | null

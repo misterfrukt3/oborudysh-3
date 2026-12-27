@@ -38,7 +38,8 @@ def read(c, parts):
                 bookings = [
                     dict(r)
                     for r in c.all(
-                        "SELECT id,title,kind FROM bookings WHERE user_id=? ORDER BY id DESC", c.uid
+                        "SELECT id,title,kind,ref_no AS displayNo FROM bookings WHERE user_id=? ORDER BY id DESC",
+                        c.uid,
                     )
                 ]
             return {"topics": topics(c), "targets": targets(c), "bookings": bookings}
@@ -46,6 +47,10 @@ def read(c, parts):
             return inbox(c)
         case ["broadcasts"]:
             return talk_broadcast.read(c)
+        case ["broadcasts", "find", value]:
+            return talk_broadcast.references(c, display_no=number(value))
+        case ["broadcasts", "selected", ids]:
+            return talk_broadcast.references(c, selected=ids)
         case ["broadcasts", n]:
             return talk_broadcast.read(c, number(n))
         case ["find", encoded]:
