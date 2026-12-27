@@ -1,6 +1,7 @@
 """07.05–08. Parameterized, paged order register and a private search history."""
 
 import json
+import unicodedata
 
 from . import rental_views
 from .booking_core import key, name, team
@@ -177,7 +178,11 @@ def preferences(c, b):
 
 
 def clauses(c, f, group, search):
-    where = ["b.closed_at IS NOT NULL" if group == "archive" else "b.closed_at IS NULL"]
+    where = (
+        []
+        if group is None
+        else ["b.closed_at IS NOT NULL" if group == "archive" else "b.closed_at IS NULL"]
+    )
     args = {k: int(v) if k in IDS else v for k, v in f.items()}
     for k, column in {
         "kind": "kind",
@@ -265,6 +270,16 @@ def clauses(c, f, group, search):
         elif group == "active":
             where.extend(["b.kind='equipment'", "NOT " + HELD])
     q = norm(f.get("query", ""))
+    if group is None:
+        # All groups share one filtered set in _search_page. Each of the two
+        # equipment branches must match a single model or a single actual unit.
+        args["q"] = q
+        where.append("""(task_booking(u.required,b.id,b.title,b.org,b.kind)
+            OR (EXISTS(SELECT 1 FROM found_models) AND EXISTS(
+                SELECT 1 FROM json_each(b.items) z WHERE CAST(z.key AS INTEGER) IN found_models))
+            OR (EXISTS(SELECT 1 FROM found_units) AND EXISTS(
+                SELECT 1 FROM holdings h WHERE h.booking_id=b.id AND h.unit_id IN found_units)))""")
+        return " FROM bookings b JOIN authors u ON u.id=b.user_id WHERE " + " AND ".join(where), args
     if q:
         args["q"] = q
         where.append("""(task_match(:q, b.id,b.title,b.org,b.kind,u.username,
@@ -277,6 +292,62 @@ def clauses(c, f, group, search):
     return " FROM bookings b JOIN users u ON u.id=b.user_id WHERE " + " AND ".join(where), args
 
 
+def _required(needle, *author):
+    """Terms already present on the author need not occur in the booking itself."""
+    text = clean(" ".join(str(x) for x in author if x is not None)).casefold().replace("ё", "е")
+    return " ".join(word for word in needle.split() if word not in text)
+
+
+def _booking_match(needed, number, title, org, kind):
+    if not needed:
+        return True
+    # Terms are already split. Spaces between fields prevent cross-field substrings.
+    text = unicodedata.normalize("NFC", f"{number} {title} {org} {kind}").casefold().replace("ё", "е")
+    return needed in text if " " not in needed else all(word in text for word in needed.split())
+
+
+def _search_page(c, f, group, offset):
+    """Reuse one pass for all counters and the requested page, even on a miss."""
+    c.db.create_function("task_required", -1, _required, deterministic=True)
+    c.db.create_function("task_booking", 5, _booking_match, deterministic=True)
+    where, args = clauses(c, f, None, True)
+    groups = {
+        "active": "m.closed_at IS NULL AND m.kind='equipment' AND NOT m.held",
+        "held": "m.closed_at IS NULL AND m.held",
+        "studio": "m.closed_at IS NULL AND m.kind!='equipment'",
+        "archive": "m.closed_at IS NOT NULL",
+    }
+    totals = ", ".join(
+        f"count(*) FILTER(WHERE {condition}) AS {name}" for name, condition in groups.items()
+    )
+    query = f"""WITH authors AS MATERIALIZED (
+        SELECT id,profile,task_required(:q,username,json_extract(profile,'$.first'),
+               json_extract(profile,'$.middle'),json_extract(profile,'$.last'),
+               json_extract(profile,'$.org'),json_extract(profile,'$.unit')) AS required FROM users),
+        found_models AS MATERIALIZED (
+            SELECT id FROM models WHERE task_match(:q,name,full,brand,tags)),
+        found_units AS MATERIALIZED (
+            SELECT i.id FROM units i JOIN models m ON m.id=i.model_id
+            WHERE task_match(:q,m.name,m.full,i.inventory,i.serial)),
+        matched AS MATERIALIZED (
+            SELECT b.id,b.kind,b.closed_at,CASE WHEN b.closed_at IS NULL THEN {HELD} ELSE 0 END AS held
+            {where}),
+        totals AS (SELECT {totals} FROM matched m)
+    """
+    if group == "people":
+        result = c.db.execute(query + " SELECT * FROM totals", args).fetchone()
+        return dict(result), []
+    # Keep counters on empty pages. Sort only IDs before fetching the brief rows.
+    order = SORTS[f.get("sort", "nearest")] + ",b.id"
+    args.update(limit=PAGE, offset=offset)
+    query += f""", page_ids AS (
+        SELECT b.id FROM matched m JOIN bookings b ON b.id=m.id
+        WHERE {groups[group]} ORDER BY {order} LIMIT :limit OFFSET :offset)
+        SELECT totals.*,b.* FROM totals LEFT JOIN bookings b ON b.id IN page_ids ORDER BY {order}"""
+    result = c.db.execute(query, args).fetchall()
+    return {k: result[0][k] for k in groups}, [r for r in result if r["id"] is not None]
+
+
 def orders(c, b):
     only(b, "view", "group", "filters", "page")
     search = b["view"] == "search"
@@ -287,33 +358,39 @@ def orders(c, b):
     f = filters(b.get("filters", {}))
     offset = page * PAGE
     c.db.create_function("task_match", -1, matches, deterministic=True)
-    people = search_users(c, norm(f.get("query", ""))) if search else []
-    counts = {}
-    for category in SEARCH if search else (group,):
-        if category == "people":
-            counts[category] = len(people)
-            continue
-        where, args = clauses(c, f, category, search)
-        counts[category] = c.db.execute("SELECT COUNT(*)" + where, args).fetchone()[0]
-    rows = []
-    if group != "people":
-        where, args = clauses(c, f, group, search)
-        args.update(limit=PAGE, offset=offset)
-        order = SORTS[f.get("sort", "nearest")]
-        for row in c.db.execute(
-            "SELECT b.*" + where + " ORDER BY " + order + ",b.id LIMIT :limit OFFSET :offset", args
-        ):
-            item = rental_views.brief(c, row)
-            item.update(
-                applicant=row["user_id"],
-                user=name(c, row["user_id"]),
-                availableTask=bool(
-                    not row["closed_at"]
-                    and row["status"] in ("pending", "approved", "issued", "returned", "problem")
-                    and ((not row["issue_at"] and not item["opener"]) or not item["receiver"])
-                ),
+    needle = norm(f.get("query", ""))
+    people = search_users(c, needle) if search else []
+    if search and needle:
+        counts, records = _search_page(c, f, group, offset)
+    else:
+        counts = {}
+        for category in SEARCH if search else (group,):
+            if category != "people":
+                where, args = clauses(c, f, category, search)
+                counts[category] = c.db.execute("SELECT COUNT(*)" + where, args).fetchone()[0]
+        records = []
+        if group != "people":
+            where, args = clauses(c, f, group, search)
+            args.update(limit=PAGE, offset=offset)
+            order = SORTS[f.get("sort", "nearest")]
+            records = c.db.execute(
+                "SELECT b.*" + where + " ORDER BY " + order + ",b.id LIMIT :limit OFFSET :offset", args
             )
-            rows.append(item)
+    if search:
+        counts = {"people": len(people), **counts}
+    rows = []
+    for row in records:
+        item = rental_views.brief(c, row)
+        item.update(
+            applicant=row["user_id"],
+            user=name(c, row["user_id"]),
+            availableTask=bool(
+                not row["closed_at"]
+                and row["status"] in ("pending", "approved", "issued", "returned", "problem")
+                and ((not row["issue_at"] and not item["opener"]) or not item["receiver"])
+            ),
+        )
+        rows.append(item)
     return {
         "counts": counts,
         "rows": rows,
