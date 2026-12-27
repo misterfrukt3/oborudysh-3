@@ -5,7 +5,31 @@ from uuid import uuid4
 import pytest
 
 from app.common import Problem, iso, packed
-from tools.benchmark_pilot import DAY, KINDS, NOW, OWNERS, RARE, STAFF, count_sql, isolated, order, seed
+from tools.benchmark_pilot import (
+    DAY,
+    KINDS,
+    NOW,
+    OWNERS,
+    RARE,
+    STAFF,
+    benchmark,
+    count_sql,
+    isolated,
+    order,
+    seed,
+)
+
+
+@pytest.mark.parametrize("chats", [False, True])
+def test_service_measurement_checks_resource_numbers_across_partial_pages(chats):
+    # 183 records: a three-row tail and ties split by the 20-row page size.
+    result = benchmark(61, 1, chats)
+    assert result["unchanged"]
+    assert result["total_closed"] == 183
+    assert result["threads"] == (183 if chats else 0)
+    for role in STAFF:
+        assert result["checks"][role]["orders_page"] == 20
+        assert result["checks"][role]["search_page"] == 20
 
 
 @pytest.fixture

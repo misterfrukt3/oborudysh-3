@@ -217,6 +217,16 @@ def count_sql(pilot, role, path, body=None):
 def run_once(pilot, history, chats, samples, checks):
     active = pilot.store.run(seed, history, chats)
 
+    # Each day contains one booking of each resource. Equal visible numbers
+    # keep their insertion order even when a page ends in the middle of a day.
+    def check_archive(rows, start, size):
+        expected = []
+        for pos in range(start, min(history * 3, start + size)):
+            day, owner = divmod(pos, 3)
+            i = history - 1 - day
+            expected.append((KINDS[(i + owner) % 3], i + 1, i * 3 + owner + 1))
+        assert [(r["kind"], r["displayNo"], r["number"]) for r in rows] == expected
+
     def measure(case, func, *args, **kwargs):
         start = perf_counter_ns()
         result = func(*args, **kwargs)
@@ -260,11 +270,11 @@ def run_once(pilot, history, chats, samples, checks):
             first = measure(view + ".1", pilot.orders, role, view, **filters)
             size = len(first["rows"])
             assert size and first["more"] and first["counts"]["archive"] == history * 3
+            check_archive(first["rows"], 0, size)
             last_page = (history * 3 - 1) // size
             for label, page in (("2", 1), ("last", last_page)):
                 data = measure(view + "." + label, pilot.orders, role, view, page=page, **filters)
-                hi = 3 * history - page * size
-                assert [r["number"] for r in data["rows"]] == list(range(hi, max(0, hi - size), -1))
+                check_archive(data["rows"], page * size, size)
                 assert data["more"] == (page < last_page)
             checks[role][view + "_page"] = size
         rare = measure("search.rare", pilot.orders, role, "search", query=RARE.upper())

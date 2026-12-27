@@ -235,9 +235,20 @@ async function trial(browser, config) {
   }
   async function card(element, name) {
     const title = await element.locator('b').innerText()
-    const id = Number((await element.innerText()).match(/№(\d+)/)?.[1])
-    assert(id)
-    await hit(element, { screen: 'booking/' + id, id, title }, name)
+    const displayNo = Number((await element.innerText()).match(/№(\d+)/)?.[1])
+    assert(displayNo)
+    // The test fixture uses distinct titles. Resolve the permanent link from
+    // the already loaded page, without adding requests to the measured client.
+    const lists = responses.filter((r) => /\/api\/v3\/(planning|rental)$/.test(r.url()))
+    for (const list of lists.reverse()) {
+      const row = (await list.json()).items?.find((r) => r.title === title)
+      if (!row) continue
+      assert.equal(row.displayNo, displayNo)
+      assert(Number.isInteger(row.number))
+      await hit(element, { screen: 'booking/' + row.number, id: row.number, title }, name)
+      return
+    }
+    assert.fail('Card not found in the loaded booking lists')
   }
   try {
     context = await browser.newContext({
