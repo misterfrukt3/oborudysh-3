@@ -25,6 +25,29 @@ from .common import ROOT, Problem, fixture, packed
 from .directory import sync
 from .store import Context, Store, create_user
 
+# A typed reference is not an invitation. Its number conveys no authority, and
+# the gateway must never look up the object or reveal its state in the reply.
+ROUTE_LABELS = {
+    "booking": "Открыть бронь",
+    "model": "Открыть модель",
+    "studio": "Открыть студию",
+    "chat": "Открыть чат",
+    "talk": "Открыть обращение",
+    "work": "Открыть передачу",
+    "review": "Открыть анкету",
+    "people": "Открыть профиль",
+    "problems": "Открыть проблему",
+    "amend": "Открыть изменение",
+}
+
+
+def link_target(kind, raw):
+    if kind not in ROUTE_LABELS or not re.fullmatch(r"[1-9][0-9]{0,15}", raw):
+        return None
+    if kind == "studio" and raw not in ("626", "628"):
+        return None
+    return int(raw)
+
 
 @dataclass
 class Gateway:
@@ -44,7 +67,7 @@ class Gateway:
     def tickets(self):
         if not self.bot or not self.live:
             return {}
-        self.invites = {secrets.token_urlsafe(27): name for name in ("match", "manual", "nick")}
+        self.invites = {"i-" + secrets.token_urlsafe(27): name for name in ("match", "manual", "nick")}
         return {
             name: f"https://t.me/{self.bot_name}?start={token}" for token, name in self.invites.items()
         }
@@ -272,11 +295,10 @@ def record_batch(c: Context, bot_id, updates, invitations):
             op, person, code = intent
             scenario = invitations.get(code) if code not in consumed else None
             previous = c.one("SELECT 1 FROM test_guests WHERE telegram_id=?", person["id"])
-            reserved = bool(code and code.startswith("booking_"))
-            booking = re.fullmatch(r"booking_([1-9][0-9]{0,15})", code) if reserved else None
-            if reserved:
-                # A calendar link never admits a new guest or consumes an invite.
-                if not previous or not booking:
+            kind, _, raw = (code or "").partition("_")
+            target = link_target(kind, raw)
+            if kind in ROUTE_LABELS:
+                if not previous or target is None:
                     finish_update(c, bot_id, number)
                     continue
                 scenario = None
@@ -290,13 +312,10 @@ def record_batch(c: Context, bot_id, updates, invitations):
                     bot_id,
                     number,
                 )
-                if booking:
-                    c.sql(
-                        "INSERT INTO telegram_booking_links VALUES(?,?,?)",
-                        bot_id,
-                        number,
-                        int(booking[1]),
-                    )
+                if target is not None:
+                    c.sql("INSERT INTO telegram_booking_links VALUES(?,?,?)", bot_id, number, target)
+                    if kind != "booking":
+                        c.sql("INSERT INTO telegram_route_kinds VALUES(?,?,?)", bot_id, number, kind)
                 continue
         finish_update(c, bot_id, number)
     if updates:
@@ -307,8 +326,8 @@ def record_batch(c: Context, bot_id, updates, invitations):
 def dispatch_one(c: Context, bot_id):
     # Provisioning a reply, applying any local effect and marking the update are atomic.
     item = c.one(
-        """SELECT i.*,l.booking FROM telegram_inbox i
-            LEFT JOIN telegram_booking_links l USING(bot_id,update_id)
+        """SELECT i.*,l.kind,l.object_no FROM telegram_inbox i
+            LEFT JOIN telegram_link_targets l USING(bot_id,update_id)
             WHERE i.bot_id=? AND i.done IS NULL ORDER BY i.update_id LIMIT 1""",
         bot_id,
     )
@@ -320,12 +339,13 @@ def dispatch_one(c: Context, bot_id):
         # Multiple /start commands before a successful greeting need one fresh
         # reply. A new /start after delivery is a deliberate request for a new button.
         waiting = c.one(
-            """SELECT w.id FROM telegram_welcome w LEFT JOIN telegram_booking_links l USING(bot_id,update_id)
-             WHERE w.bot_id=? AND w.telegram_id=? AND l.booking IS ?
+            """SELECT w.id FROM telegram_welcome w LEFT JOIN telegram_link_targets l USING(bot_id,update_id)
+             WHERE w.bot_id=? AND w.telegram_id=? AND l.kind IS ? AND l.object_no IS ?
                AND w.delivered IS NULL AND w.discarded IS NULL ORDER BY w.id LIMIT 1""",
             bot_id,
             tid,
-            item["booking"],
+            item["kind"],
+            item["object_no"],
         )
         # A second command cannot bypass the Bot API retry interval.
         if waiting:
@@ -351,7 +371,8 @@ def dispatch_one(c: Context, bot_id):
 
 def next_welcome(c: Context):
     item = c.one(
-        """SELECT w.*,l.booking FROM telegram_welcome w LEFT JOIN telegram_booking_links l USING(bot_id,update_id)
+        """SELECT w.*,l.kind,l.object_no FROM telegram_welcome w
+                LEFT JOIN telegram_link_targets l USING(bot_id,update_id)
                 WHERE delivered IS NULL AND discarded IS NULL AND next_attempt<=?
                  AND NOT EXISTS(SELECT 1 FROM telegram_welcome p WHERE p.telegram_id=w.telegram_id
                   AND p.delivered IS NULL AND p.discarded IS NULL AND p.id<w.id)
@@ -443,8 +464,9 @@ class TestBot:
     def button(self, route=""):
         url = self.gateway.origin + "/" + ("#" + route if route else "")
         label = "Открыть доску" if route == "board" else "Открыть Оборудыш"
-        if re.fullmatch(r"booking/[1-9][0-9]{0,15}", route):
-            label = "Открыть бронь"
+        kind, _, raw = route.partition("/")
+        if link_target(kind, raw) is not None:
+            label = ROUTE_LABELS[kind]
         return InlineKeyboardMarkup(
             inline_keyboard=[
                 [
@@ -474,11 +496,10 @@ class TestBot:
             "Это тестовая версия. Используй вымышленные данные. Открой приложение и проверь свой профиль."
         )
         route = ""
-        if item["booking"]:
-            # The application checks object rights at open time. The message must not
-            # disclose even whether a booking exists.
-            route = f"booking/{item['booking']}"
-            msg = "Открой бронь в приложении. При входе мы проверим доступ."
+        if item["kind"]:
+            # Always construct from the current origin and the stored typed reference.
+            route = f"{item['kind']}/{item['object_no']}"
+            msg = "Открой ссылку в приложении. При входе мы проверим доступ."
         try:
             image = ROOT / "fixtures/welcome.png"
             text_only = bool(route) or not image.is_file()
