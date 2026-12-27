@@ -93,6 +93,61 @@ const checkResume = async (p) => {
   await p.evaluate(() => delete document.hidden)
   console.log('✓', p.context().browser().browserType().name(), '· возврат из свёрнутого Mini App')
 }
+// Same account, through the private gateway and a separate reviewer origin.
+// No test-only role selector, demo token or local impersonation on the guest side.
+const pilotThroughBridge = async (p, staff) => {
+  const stage = new URL(p.url())
+  assert.equal(stage.origin, origin)
+  const tap = async (item) => {
+    const target = typeof item === 'string' ? btn(p, item) : item
+    await target.waitFor()
+    await p.waitForTimeout(460)
+    await target.tap()
+  }
+  await tap(p.locator('.launch-gear'))
+  await title(p, 'Техника')
+  await p.locator('.model-open').first().waitFor()
+  assert.equal(await p.locator('.model-open').count(), 12)
+  await p.evaluate(() => window.back())
+  await title(p, 'Главная')
+  await tap(p.locator('.launch-628'))
+  await title(p, 'Студия 628')
+  await tap('Завтра')
+  await p
+    .getByRole('button', { name: /Студия 628 · свободно/ })
+    .first()
+    .waitFor()
+  await p.getByLabel('Время · Начало', { exact: true }).fill('14:15')
+  await p.getByLabel('Время · Конец', { exact: true }).fill('15:15')
+  await tap('Далее')
+  await title(p, 'Бронь студии 628')
+  await p.locator('#field-title').fill('Учебная запись в студии')
+  await p.locator('#field-org').selectOption({ label: 'Media BMSTU' })
+  await tap('Отправить заявку')
+  await title(p, 'Студия 628 №1')
+  await p.getByText('Ожидает согласования', { exact: true }).first().waitFor()
+  assert.equal(await btn(p, 'Согласовать').count(), 0)
+  await staff.goto(review + '#booking/1')
+  await title(staff, 'Студия 628 №1')
+  await btn(staff, 'Согласовать').click()
+  await staff.locator('dialog .primary').click()
+  await staff.getByText('Согласована', { exact: true }).first().waitFor()
+  await p.evaluate(() => window.Telegram.WebApp.resume())
+  await p.getByText('Согласована', { exact: true }).first().waitFor()
+  assert.equal(await p.getByText(/Хронология/).count(), 0)
+  await p.reload()
+  await title(p, 'Студия 628 №1')
+  await p.getByText('Согласована', { exact: true }).first().waitFor()
+  assert.equal(await btn(p, 'Админка').count(), 0)
+  assert.equal(await btn(p, 'Согласовать').count(), 0)
+  assert(
+    !/auth_date|initData|Bearer|csrf/.test(
+      await p.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+    ),
+  )
+  console.log('✓ Тестовый шлюз · каталог → назад в Mini App → 628 → решение на другом адресе → перезапуск')
+}
+
 const checkTabs = async (browser) => {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: 'block' })
   try {
@@ -221,6 +276,7 @@ try {
   assert(!(await p.locator('body').innerText()).includes('Страница недоступна'))
   assert(!(await p.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).includes('auth_date'))
   console.log('✓ Локальный проверяющий → результат на экране приглашённого → повторный запуск')
+  await pilotThroughBridge(p, staff)
   await Promise.all([staff.waitForLoadState('networkidle'), p.waitForLoadState('networkidle')])
   await staff.close()
   await p.close()
