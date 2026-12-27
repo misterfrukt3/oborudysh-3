@@ -128,8 +128,36 @@ try {
   const later = new Date(await p.getByLabel('Дата · Возврат').inputValue())
   assert.equal(later - first, 86400000)
   await fits()
-  await p.getByLabel('Дата · Возврат').fill(new Date(+later + 86400000).toISOString().slice(0, 10))
+  // An availability check still in flight cannot swallow the tap that keeps the dates.
+  // This navigation is local. No booking or reservation is submitted.
+  const gate = Promise.withResolvers()
+  const requested = p.waitForRequest(
+    (r) => r.url().endsWith('/api/v3/planning') && !!r.postDataJSON().month,
+  )
+  let sent = 0
+  p.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/rental/bookings')) sent++
+  })
+  await p.route(route, async (r) => {
+    if (r.request().postDataJSON().month) {
+      await gate.promise
+    }
+    await r.continue()
+  })
+  const newDay = new Date(+later + 86400000).toISOString().slice(0, 10)
+  await p.getByLabel('Дата · Возврат').fill(newDay)
   assert.equal(await ret.inputValue(), '14:35')
+  try {
+    await p.getByText('Проверяем доступность…', { exact: true }).waitFor()
+    await requested
+    assert(await button('Применить срок').isEnabled())
+    await button('Применить срок').click()
+    await p.locator('.model-open').first().waitFor()
+    assert.equal(new URL(p.url()).hash, '#catalog')
+    assert.equal(sent, 0)
+  } finally {
+    gate.resolve()
+  }
   assert.deepEqual(errors, [])
   console.log(engine.name(), '02.11/17.03 · 930, 1435, ошибки, точные минуты, смена дня, сеть · OK')
 } catch (error) {

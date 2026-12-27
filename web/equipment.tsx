@@ -645,13 +645,23 @@ function GearForm({
               {model && <small>{caption(month)}</small>}
               {hasTime && !validTime && <Notice tone="error">Выбери возврат позже выдачи.</Notice>}
               <PlanNotices plan={data} pick={patch} />
-              {validTime && !data.error && !bad && !query.pending && (
-                <Notice tone="success">
-                  {amount || selected ? 'На этот срок всё доступно' : 'Передача разрешена. Выбери состав.'}
-                </Notice>
+              {validTime && query.pending && !query.error ? (
+                <Notice>Проверяем доступность…</Notice>
+              ) : (
+                validTime &&
+                !data.error &&
+                !bad &&
+                !query.error && (
+                  <Notice tone="success">
+                    {amount || selected
+                      ? 'На этот срок всё доступно'
+                      : 'Передача разрешена. Выбери состав.'}
+                  </Notice>
+                )
               )}
               {amount > 0 && inCart}
-              <Button arrow disabled={!validTime || query.pending} onClick={() => next(page)}>
+              {/* This only keeps the dates. The cart and final submission each recheck availability. */}
+              <Button arrow disabled={!validTime || !!query.error} onClick={() => next(page)}>
                 Применить срок
               </Button>
               <Button
