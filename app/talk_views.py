@@ -1,0 +1,365 @@
+"""One projection for the list, history search, dashboards and direct links."""
+
+from . import access
+from .common import hidden, iso
+from .talk_core import (
+    COMPLAINT,
+    assigned,
+    booking,
+    closed_at,
+    config,
+    number,
+    person,
+    route,
+    staff,
+    topics,
+    visible,
+)
+from .talk_delivery import expiration
+
+
+def booking_info(c, b):
+    if not b:
+        return None
+    other = c.one(
+        "SELECT * FROM bookings WHERE id=? OR linked=? ORDER BY id LIMIT 1", b["linked"], b["id"]
+    )
+    if other and other["user_id"] != c.uid and not access.rights(c)["admin"]:
+        other = None
+    return {
+        "number": b["id"],
+        "title": b["title"],
+        "kind": b["kind"],
+        "starts": iso(b["starts"]),
+        "ends": iso(b["ends"]),
+        "status": b["status"],
+        "opener": person(c, b["opener"] or (b["curator"] if b["kind"] == "equipment" else None)),
+        "receiver": person(c, b["receiver"] or (b["curator"] if b["kind"] == "equipment" else None)),
+        "linked": other["id"] if other else None,
+    }
+
+
+def access_rows(c):
+    # Filter unauthorized tickets before running a text search or deriving any aggregate.
+    perms = access.rights(c)
+    rows = c.all(
+        """SELECT * FROM talk_threads WHERE (owner=? AND (booking_id IS NULL OR ?))
+              OR (? AND owner<>? AND (subject IS NULL OR (? AND subject<>?)))""",
+        c.uid,
+        perms["member"],
+        perms["admin"],
+        c.uid,
+        perms["senior"],
+        c.uid,
+    )
+    for t in rows:
+        b = c.one("SELECT * FROM bookings WHERE id=?", t["booking_id"]) if t["booking_id"] else None
+        yield t, b
+
+
+def unread(c, t):
+    return c.one(
+        """SELECT count(*) AS total,min(m.id) AS first FROM talk_messages m
+         WHERE thread=? AND sender<>? AND (private=0 OR ?)
+         AND NOT EXISTS (SELECT 1 FROM talk_reads r WHERE r.user_id=? AND r.message=m.id)""",
+        t["id"],
+        c.uid,
+        t["owner"] != c.uid,
+        c.uid,
+    )
+
+
+def title_of(t, b):
+    return (
+        (("Техника" if b["kind"] == "equipment" else "Студия " + b["kind"]) + f" №{b['id']}")
+        if b
+        else t["title"]
+    )
+
+
+def counters(c):
+    access.allow(c, "session")
+    result = {"personal": 0, "unread": 0, "waiting": 0, "staffUnread": 0, "oldest": [], "bookings": {}}
+    for t, b in access_rows(c):
+        count = unread(c, t)["total"]
+        result["unread"] += count
+        if b:
+            result["bookings"][str(b["id"])] = count
+        if t["owner"] == c.uid:
+            result["personal"] += count
+            continue
+        result["staffUnread"] += count
+        if t["waiting"] is not None and not closed_at(t, b):
+            result["waiting"] += 1
+            result["oldest"].append(
+                {"route": route(t), "title": title_of(t, b), "waitingAt": iso(t["waiting"])}
+            )
+    result["oldest"] = sorted(result["oldest"], key=lambda x: x["waitingAt"])[:5]
+    return result
+
+
+def card(c, t, b, options):
+    mine = c.uid == t["owner"]
+    last = c.one(
+        "SELECT * FROM talk_messages WHERE thread=? AND (private=0 OR ?) ORDER BY id DESC LIMIT 1",
+        t["id"],
+        not mine,
+    )
+    status = (
+        "closed"
+        if closed_at(t, b)
+        else (
+            "received"
+            if t["attention"] == "answered"
+            else "processing"
+            if t["attention"] == "working"
+            else "sent"
+        )
+        if mine
+        else t["attention"]
+    )
+    uid = assigned(c, t, b)
+    out = {
+        "number": t["id"],
+        "route": route(t),
+        "title": title_of(t, b),
+        "booking": b["id"] if b else None,
+        "event": b["title"] if b else None,
+        "status": status,
+        "topic": t["topic"],
+        "source": t["origin"],
+        "mine": mine,
+        "anonymous": bool(t["anonymous"]),
+        "confidential": bool(t["subject"]),
+        "author": None if t["anonymous"] else person(c, t["owner"]),
+        "created": iso(t["created"]),
+        "closed": iso(closed_at(t, b)),
+        "unread": unread(c, t)["total"],
+        "handler": person(c, uid),
+        "preview": (last["body"][:140] or "Фотография") if last else "",
+        "last": iso(last["at"] if last else t["created"]),
+    }
+    if not mine:
+        waiting = t["waiting"] if not out["closed"] else None
+        seconds = c.now - waiting if waiting is not None else 0
+        out.update(
+            {
+                "waitingAt": iso(waiting),
+                "minutes": seconds // 60,
+                "priority": 2
+                if seconds >= options["urgentMinutes"] * 60
+                else 1
+                if seconds >= options["warnMinutes"] * 60
+                else 0,
+                "lastPrivate": bool(last and last["private"]),
+            }
+        )
+    return out
+
+
+def listing(c, query=""):
+    access.allow(c, "session")
+    data = []
+    opts = config(c)
+    for t, b in access_rows(c):
+        item = card(c, t, b, opts)
+        if query:
+            author = item["author"] or {}
+            match = " ".join(
+                str(x or "")
+                for x in [
+                    item["title"],
+                    t["id"],
+                    item["event"],
+                    author.get("name"),
+                    author.get("username"),
+                ]
+            )
+            if query not in match.casefold():
+                rows = c.sql(
+                    """SELECT body FROM talk_messages WHERE thread=? AND (private=0 OR ?)
+                          ORDER BY id DESC""",
+                    t["id"],
+                    not item["mine"],
+                )
+                hit = next((x[0] for x in rows if query in x[0].casefold()), None)
+                if hit is None:
+                    continue
+                start = max(0, hit.casefold().find(query) - 32)
+                item["match"] = hit[start : start + 150]
+        data.append(item)
+    data.sort(key=lambda i: i["last"], reverse=True)
+    return {"items": data, "topics": topics(c), "team": staff(c) if access.rights(c)["admin"] else []}
+
+
+def message_view(c, t, m, expires):
+    def photos():
+        for p in c.all("SELECT * FROM talk_photos WHERE message=? ORDER BY slot", m["id"]):
+            removed = p["removed"] or (expires and expires <= c.now)
+            status = (
+                "expired"
+                if removed
+                else "sent"
+                if p["delivered"]
+                else "retry"
+                if p["attempts"]
+                else "sending"
+            )
+            yield {
+                "id": p["id"],
+                "status": status,
+                "slot": p["slot"],
+                "available": not removed and (bool(p["delivered"]) or c.uid == m["sender"]),
+            }
+
+    reply = None
+    if m["reply"]:
+        ref = c.one(
+            "SELECT * FROM talk_messages WHERE id=? AND thread=? AND (private=0 OR ?)",
+            m["reply"],
+            t["id"],
+            t["owner"] != c.uid,
+        )
+        if ref:
+            reply = {
+                "id": ref["public_id"],
+                "name": ref["name"],
+                "text": ref["body"][:140] or "Фотография",
+            }
+    out = {
+        "id": m["public_id"],
+        "text": m["body"],
+        "at": iso(m["at"]),
+        "name": m["name"],
+        "role": m["role"],
+        "self": m["sender"] == c.uid,
+        "private": bool(m["private"]),
+        "reply": reply,
+        "source": m["source"],
+        "unread": m["sender"] != c.uid and not m["seen"],
+        "photos": list(photos()),
+    }
+    if m["sender"] == c.uid and not m["private"]:
+        ds = c.all("SELECT delivered,attempts FROM talk_delivery WHERE message=?", m["id"])
+        out["delivery"] = (
+            "sent"
+            if ds and all(d["delivered"] for d in ds)
+            else "retry"
+            if any(d["attempts"] for d in ds)
+            else "sending"
+        )
+    return out
+
+
+def history(c, t, b, page):
+    mine = t["owner"] == c.uid
+    direction = "before"
+    pivot = 10**18
+    first = unread(c, t)["first"]
+    if page == ["unread"] and first:
+        direction = "after"
+        pivot = first - 1
+    elif page and page != ["unread"]:
+        if len(page) != 2 or page[0] not in ("before", "after"):
+            hidden()
+        anchor = c.one(
+            "SELECT id FROM talk_messages WHERE public_id=? AND thread=? AND (private=0 OR ?)",
+            number(page[1]),
+            t["id"],
+            not mine,
+        )
+        if not anchor:
+            hidden()
+        direction = page[0]
+        pivot = anchor["id"]
+    op, order = ("<", "DESC") if direction == "before" else (">", "ASC")
+    rows = c.all(
+        f"""SELECT m.*,r.at AS seen FROM talk_messages m LEFT JOIN talk_reads r
+                   ON m.id=r.message AND r.user_id=? WHERE m.thread=? AND (m.private=0 OR ?)
+                   AND m.id {op} ? ORDER BY m.id {order} LIMIT 30""",
+        c.uid,
+        t["id"],
+        not mine,
+        pivot,
+    )
+    if direction == "before":
+        rows.reverse()
+
+    def more(op, edge):
+        return bool(
+            rows
+            and c.one(
+                f"""SELECT 1 FROM talk_messages WHERE thread=? AND
+                        (private=0 OR ?) AND id {op} ? LIMIT 1""",
+                t["id"],
+                not mine,
+                rows[edge]["id"],
+            )
+        )
+
+    expires = expiration(c, t, b)
+    return {
+        "messages": [message_view(c, t, m, expires) for m in rows],
+        "earlier": more("<", 0),
+        "later": more(">", -1),
+    }
+
+
+def detail(c, t, b, page):
+    if t and not visible(c, t):
+        hidden()
+    if not b and t and t["booking_id"]:
+        b = booking(c, t["booking_id"])
+    if t:
+        data = card(c, t, b, config(c))
+        data.update(history(c, t, b, page))
+        data.update({"version": t["version"], "subject": person(c, t["subject"])})
+    else:
+        if page:
+            hidden()
+        data = {
+            "number": None,
+            "version": 0,
+            "route": f"chat/{b['id']}",
+            "title": title_of(None, b),
+            "mine": c.uid == b["user_id"],
+            "anonymous": False,
+            "messages": [],
+            "unread": 0,
+            "closed": iso(closed_at(None, b)),
+            "booking": b["id"],
+            "status": "none",
+            "author": person(c, b["user_id"]),
+            "handler": person(c, assigned(c, None, b)),
+        }
+    data["about"] = booking_info(c, b)
+    if t and t["related"] and access.rights(c)["member"]:
+        data["related"] = booking_info(c, booking(c, t["related"]))
+    if t and not b and t["closed"] and data["mine"]:
+        rating = c.one(
+            "SELECT solved,comment FROM talk_reviews WHERE thread=? AND cycle=?", t["id"], t["cycle"]
+        )
+        data["rating"] = dict(rating) if rating else None
+    if not data["mine"]:
+        data["team"] = staff(
+            c, confidential=bool(t and t["subject"]), exclude=t["subject"] if t else None
+        )
+        data["templates"] = config(c)["templates"]
+        data["topics"] = [x for x in topics(c) if x["key"] != COMPLAINT or (t and t["subject"])]
+    return data
+
+
+def stats(c):
+    access.allow(c, "senior")
+    result = {"yes": 0, "no": 0, "comments": []}
+    for row in c.all(
+        """SELECT r.*,t.subject,t.owner FROM talk_reviews r JOIN talk_threads t
+                        ON t.id=r.thread WHERE t.owner<>? AND (t.subject IS NULL OR t.subject<>?)
+                        ORDER BY r.at DESC""",
+        c.uid,
+        c.uid,
+    ):
+        result["yes" if row["solved"] else "no"] += 1
+        if row["comment"] and len(result["comments"]) < 30:
+            result["comments"].append(row["comment"])
+    return result
