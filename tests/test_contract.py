@@ -12,7 +12,7 @@ from test_foundation import env as env
 from test_gateway import HEADERS
 from test_gateway import tg as tg
 
-from app import auth
+from app import BUILD, auth
 from app.http import STORE
 from tools import backup, contract
 
@@ -45,7 +45,8 @@ def test_openapi_bytes_routes_and_components():
     assert contract.OUTPUT.read_bytes() == contract.render().encode("utf-8")
     assert SPEC["openapi"] == "3.1.0"
     assert SPEC["servers"] == [{"url": "/api/v3"}]
-    assert SPEC["info"]["x-storage-schema"] == 15
+    assert SPEC["info"]["x-storage-schema"] == len(backup.migrations()) == 16
+    assert SPEC["info"]["version"] == BUILD
     check_references(SPEC)
     assert len({re.sub(r"{\w+}", "{}", p) for p in PATHS}) == len(PATHS)
     seen = set()

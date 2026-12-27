@@ -6,7 +6,8 @@ import re
 from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
+PILOT_VERSION = json.loads((OUTPUT.parents[1] / "package.json").read_text())["version"]
 T = {"type": "string"}
 INT = {"type": "integer"}
 B = {"type": "boolean"}
@@ -1376,7 +1377,7 @@ spec = {
     "openapi": "3.1.0",
     "info": {
         "title": "Оборудыш · API пилота",
-        "version": f"3.0.0-pilot.{SCHEMA_VERSION}",
+        "version": PILOT_VERSION,
         "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
         "x-storage-schema": SCHEMA_VERSION,
     },

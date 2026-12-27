@@ -16,10 +16,16 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
     TelegramUnauthorizedError,
 )
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, WebAppInfo
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LinkPreviewOptions,
+    MenuButtonWebApp,
+    WebAppInfo,
+)
 from aiogram.types.input_file import FSInputFile
 
-from . import auth, jobs, tasks
+from . import auth, jobs, private_questions, tasks
 from .access import maintenance, rights
 from .common import ROOT, Problem, fixture, packed
 from .directory import sync
@@ -249,7 +255,7 @@ def discard(c, jid, key):
 
 
 def for_private_user(update):
-    """Recognize only private commands. Other message contents never leave this function."""
+    """Handle only the entry and directory commands here. Drafts have their own private-chat checks."""
     m = update.message
     if (
         not m
@@ -291,6 +297,8 @@ def record_batch(c: Context, bot_id, updates, invitations):
             continue
         start_update(c, bot_id, number)
         intent = for_private_user(update)
+        if not intent:
+            private_questions.receive(c, update, bot_id)
         if intent:
             op, person, code = intent
             scenario = invitations.get(code) if code not in consumed else None
@@ -449,7 +457,9 @@ def pending(c: Context):
          (SELECT count(*) FROM telegram_welcome WHERE delivered IS NULL AND discarded IS NULL) AS greetings,
          (SELECT count(*) FROM outbox o JOIN users u ON u.id=o.recipient
            JOIN test_guests g ON g.telegram_id=u.telegram_id
-           WHERE o.delivered IS NULL AND o.discarded IS NULL) AS notifications""")
+           WHERE o.delivered IS NULL AND o.discarded IS NULL)
+          + (SELECT count(*) FROM telegram_question_queue
+             WHERE delivered IS NULL AND discarded IS NULL) AS notifications""")
     )
 
 
@@ -461,30 +471,61 @@ class TestBot:
     def __init__(self, bot: Bot, store: Store, gateway: Gateway):
         self.bot, self.store, self.gateway = bot, store, gateway
 
-    def button(self, route=""):
+    def button(self, route="", *, help_button=False):
         url = self.gateway.origin + "/" + ("#" + route if route else "")
         label = "Открыть доску" if route == "board" else "Открыть Оборудыш"
         kind, _, raw = route.partition("/")
         if link_target(kind, raw) is not None:
             label = ROUTE_LABELS[kind]
-        return InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    InlineKeyboardButton(
-                        text=label,
-                        web_app=WebAppInfo(url=url),
-                    )
-                ]
-            ]
-        )
+        rows = [[InlineKeyboardButton(text=label, web_app=WebAppInfo(url=url))]]
+        if help_button:
+            title, action = private_questions.ASK
+            rows.append([InlineKeyboardButton(text=title, callback_data=action)])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
 
     async def accept(self, updates):
         async with self.gateway.invite_lock:
             used = await self.store.call(record_batch, self.bot.id, updates, dict(self.gateway.invites))
             for code in used:
                 self.gateway.invites.pop(code, None)
+        for update in updates:
+            q = private_questions.callback(update, self.bot.id)
+            if q:
+                try:
+                    await self.bot.answer_callback_query(callback_query_id=q.id)
+                except (TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter, TimeoutError):
+                    # An expired spinner cannot invalidate an already committed action.
+                    pass
         while await self.store.call(dispatch_one, self.bot.id):
             pass
+
+    async def question(self):
+        item = await self.store.call(private_questions.next_prompt)
+        if not item:
+            return False
+        rows = [
+            [InlineKeyboardButton(text=label, web_app=WebAppInfo(url=self.gateway.origin + "/"))]
+            if action == "app"
+            else [InlineKeyboardButton(text=label, callback_data=action)]
+            for label, action in item["buttons"]
+        ]
+        markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+        try:
+            await self.bot.send_message(
+                item["telegram_id"],
+                item["message"],
+                reply_markup=markup,
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
+            )
+        except (TelegramForbiddenError, TelegramBadRequest):
+            await self.store.call(private_questions.result, item["id"], "discard")
+        except TelegramUnauthorizedError:
+            raise
+        except Exception as exc:
+            await self.store.call(private_questions.result, item["id"], "retry", retry_delay(exc))
+        else:
+            await self.store.call(private_questions.result, item["id"], "sent")
+        return True
 
     async def welcome(self):
         item = await self.store.call(next_welcome)
@@ -506,12 +547,14 @@ class TestBot:
             if not text_only:
                 try:
                     await self.bot.send_photo(
-                        tid, FSInputFile(image), caption=msg, reply_markup=self.button()
+                        tid, FSInputFile(image), caption=msg, reply_markup=self.button(help_button=True)
                     )
                 except (TelegramBadRequest, FileNotFoundError, PermissionError):
                     text_only = True
             if text_only:
-                await self.bot.send_message(tid, msg, reply_markup=self.button(route))
+                await self.bot.send_message(
+                    tid, msg, reply_markup=self.button(route, help_button=not route)
+                )
         except TelegramForbiddenError:
             await self.store.call(welcome_sent, item["id"], "blocked")
         except TelegramUnauthorizedError:
@@ -553,7 +596,7 @@ class TestBot:
                     pass
                 offset = await self.store.call(cursor, self.bot.id)
                 updates = await self.bot.get_updates(
-                    offset=offset, timeout=22, allowed_updates=["message"]
+                    offset=offset, timeout=22, allowed_updates=["message", "callback_query"]
                 )
                 if updates:
                     await self.accept(updates)
@@ -573,9 +616,10 @@ class TestBot:
         await self.store.call(local_delivery)
         greeted = await self.welcome()
         refreshed = await self.menu()
+        answered = await self.question()
         job = await self.store.call(next_message)
         if not job:
-            return greeted or refreshed
+            return greeted or refreshed or answered
         try:
             await self.bot.send_message(
                 job["telegram_id"], job["message"], reply_markup=self.button(job["route"])

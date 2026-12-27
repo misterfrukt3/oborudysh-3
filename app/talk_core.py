@@ -88,14 +88,14 @@ def topics(c):
     return [{"key": x["key"], "title": x["title"]} for x in config(c)["categories"]]
 
 
-def targets(c):
+def targets(c, *, author=None):
     # Support must still work when maintenance disables the staff interface.
     return [
         {"id": x[0], "name": person(c, x[0])["name"]}
         for x in c.all(
             "SELECT u.id FROM users u JOIN grants g ON u.id=g.user_id WHERE g.staff='admin' "
             "AND u.verified IS NOT NULL AND u.archived IS NULL AND u.id<>? ORDER BY u.id",
-            c.uid,
+            c.uid if author is None else author,
         )
     ]
 

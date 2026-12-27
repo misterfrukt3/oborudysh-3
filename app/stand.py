@@ -165,7 +165,7 @@ class Stand:
                     return {"error": "У бота уже настроен webhook. Нужен отдельный новый тестовый бот."}
                 # Probe without an offset. This confirms no incoming update, the
                 # normal receiver reads and acknowledges the same batch durably.
-                await bot.get_updates(timeout=0, allowed_updates=["message"])
+                await bot.get_updates(timeout=0, allowed_updates=["message", "callback_query"])
             if self.exit.is_set() or not self.info()["ready"]:
                 return {"error": "Туннель остановлен. Повтори запуск теста."}
             await self.public[STORE].call(activate, me.id)

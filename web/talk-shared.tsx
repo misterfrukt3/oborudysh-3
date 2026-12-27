@@ -1,3 +1,4 @@
+import samples from '../fixtures/talk_samples.json'
 import { useState } from 'react'
 import { Camera, Cable, BatteryCharging, Lightbulb, Image, Mic2, Clapperboard, Check } from 'lucide-react'
 import { Loading, Modal, Notice, useApp, useLoad } from './ui'
@@ -174,7 +175,6 @@ export function TextBox({
     </label>
   )
 }
-const samples = ['Кабель', 'Камера', 'Аккумулятор', 'Свет', 'Микрофон', 'Студия']
 const glyphs = [Cable, Camera, BatteryCharging, Lightbulb, Mic2, Clapperboard]
 export function SampleTile({ sample }: { sample: number }) {
   const Glyph = glyphs[sample - 1] || Image
