@@ -86,7 +86,7 @@ def login(ctx: Context, body, secret, invited_only=False, trusted_username=None)
     transport = body.get("transport", "cookie")
     if transport not in ("cookie", "memory"):
         bad()
-    user = verify(body.get("initData"), secret, ctx.now)
+    user = verify(body.get("initData"), secret, ctx.wall)
     if invited_only and not ctx.one("SELECT 1 FROM test_guests WHERE telegram_id=?", user["id"]):
         raise Problem(403, "INVITE", "Вход по приглашению. Открой личную ссылку от владельца теста.")
     if (
@@ -123,8 +123,8 @@ def login(ctx: Context, body, secret, invited_only=False, trusted_username=None)
             ctx.audit(uid, "Данные Telegram обновлены", {"username": [old["username"], username]})
     token = secrets.token_urlsafe(32)
     csrf = secrets.token_urlsafe(32)
-    until = ctx.now + SESSION_TTL
-    ctx.sql("DELETE FROM sessions WHERE expires<=?", ctx.now)
+    until = ctx.wall + SESSION_TTL
+    ctx.sql("DELETE FROM sessions WHERE expires<=?", ctx.wall)
     ctx.sql(
         "INSERT INTO sessions VALUES (?,?,?,?,?)",
         digest(token),
@@ -146,7 +146,7 @@ def authenticate(ctx: Context, token, transport, csrf):
         "SELECT * FROM sessions WHERE hash=? AND transport=? AND expires>?",
         digest(token),
         ("local:" if ctx.demo else "tg:") + transport,
-        ctx.now,
+        ctx.wall,
     )
     if not s:
         raise Problem(401, "SESSION", "Сеанс истёк. Войди снова, чтобы продолжить.")

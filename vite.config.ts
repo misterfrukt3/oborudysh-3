@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 
@@ -13,24 +13,44 @@ const privateDesign = hasDesign && existsSync('web/local-fonts.css') && !process
 
 export default defineConfig({
   root: 'web',
-  publicDir: 'public',
+  publicDir: privateDesign ? 'public' : false,
   define: { __LOCAL_ART__: JSON.stringify(privateDesign) },
   plugins: [
     {
       name: 'optional-local-art',
+      generateBundle() {
+        if (privateDesign) {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'art/local-fonts.css',
+            source: readFileSync('web/local-fonts.css'),
+          })
+          return
+        }
+        // Public builds always use the reviewed, original illustrations only.
+        for (const name of readdirSync('web/public/art')) {
+          if (/^(iris|equipment-[a-z]+)\.svg$/.test(name)) {
+            this.emitFile({
+              type: 'asset',
+              fileName: 'art/' + name,
+              source: readFileSync('web/public/art/' + name),
+            })
+          }
+        }
+      },
       transformIndexHtml: {
-        order: 'pre',
+        order: 'post',
         handler(html) {
           if (!privateDesign) return html
           return html
             .replace('type="image/svg+xml" href="/art/iris.svg"', 'type="image/png" href="/art/brand.png"')
             .replace(
               '</head>',
-              '<link rel="stylesheet" href="/local-fonts.css" />\n<link rel="preload" href="/art/ALS-Sector-Preview.woff2" as="font" type="font/woff2" crossorigin />\n</head>',
+              '<link rel="stylesheet" href="/art/local-fonts.css" />\n<link rel="preload" href="/art/ALS-Sector-Preview.woff2" as="font" type="font/woff2" crossorigin />\n</head>',
             )
         },
       },
     },
   ],
-  build: { outDir: '../dist-pilot', emptyOutDir: false, assetsDir: 'assets', sourcemap: false },
+  build: { outDir: '../dist-pilot', emptyOutDir: true, assetsDir: 'assets', sourcemap: false },
 })

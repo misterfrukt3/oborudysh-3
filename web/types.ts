@@ -235,6 +235,7 @@ export type Boot = {
   now: string
   revision: number
   demo: boolean
+  training?: { generation: string; offset: number }
   inbox: { id: number; message: string; at: string; route: string }[]
 }
 export type Command = (

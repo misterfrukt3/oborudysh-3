@@ -171,6 +171,14 @@ export function Home() {
           )}
           <div className="panel stack">
             <h2>Полезное</h2>
+            {b.training && demo && !reviewer && (
+              <Tile
+                icon={MessagesSquare}
+                label="Команды тестового бота"
+                caption="Без отправки в Telegram"
+                action={() => go('sim')}
+              />
+            )}
             <Tile
               icon={BookOpen}
               label="Правила"
@@ -398,6 +406,14 @@ export function Admin() {
                 caption="Регистрация, правила, контакты и сверка"
                 action={() => go('settings')}
               />
+              {b.training && demo && !reviewer && (
+                <Tile
+                  icon={Clock3}
+                  label="Учебные часы"
+                  caption="Выдача, просрочка и сводки"
+                  action={() => go('training')}
+                />
+              )}
               <Backup />
               <Button onClick={() => go('sync/check')}>
                 <RefreshCcw size={19} />

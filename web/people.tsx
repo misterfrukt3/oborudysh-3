@@ -153,13 +153,13 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
         : NaN
       : term === 'none'
         ? null
-        : Date.now() + Number(term) * 3600000
+        : Date.parse(b.now) + Number(term) * 3600000
   const submit = () => {
     const errors: Errors = {}
     if (!reason.trim()) errors.reason = 'Укажи основание действия'
     if (action === 'restrict') {
       if (!sel.length) errors.scopes = 'Выбери область ограничения'
-      if (!term || (expiry !== null && (!Number.isFinite(expiry) || expiry <= Date.now())))
+      if (!term || (expiry !== null && (!Number.isFinite(expiry) || expiry <= Date.parse(b.now))))
         errors.until = 'Укажи будущую дату и время по Москве'
     }
     if (action === 'level' && !level) errors.level = 'Выбери уровень'
@@ -490,7 +490,9 @@ function Details({ id }: { id: number }) {
                   <small>
                     {r.actor} · {date(r.from, true)}
                     {r.until &&
-                      ' · осталось ' + Math.ceil((Date.parse(r.until) - Date.now()) / 60000) + ' мин'}
+                      ' · осталось ' +
+                        Math.ceil((Date.parse(r.until) - Date.parse(b.now)) / 60000) +
+                        ' мин'}
                   </small>
                   <div className="toolbar">
                     <Button kind="plain" onClick={() => setMode({ name: 'restrict', restriction: r })}>

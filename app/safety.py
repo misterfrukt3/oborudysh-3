@@ -99,7 +99,7 @@ def save(c, b):
 
 def tick(c):
     row = c.one("SELECT due FROM safety_state")
-    if not row or c.now < row[0] or not (instance := source(c)):
+    if not row or c.wall < row[0] or not (instance := source(c)):
         return
     try:
         record, created = backup.weekly(instance)
@@ -112,9 +112,9 @@ def tick(c):
             c.changed()
     except backup.ERRORS:
         # Never roll back domain events because the backup medium is unavailable.
-        c.sql("UPDATE safety_state SET failed=?,due=?", c.now, c.now + 3600)
+        c.sql("UPDATE safety_state SET failed=?,due=?", c.wall, c.wall + 3600)
         c.seniors(
-            f"weekly-backup:{c.now // 86400}",
+            f"weekly-backup:{c.wall // 86400}",
             "Не удалось проверить недельную копию. Следующая попытка через час.",
             "admin",
         )

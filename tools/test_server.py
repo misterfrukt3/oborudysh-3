@@ -25,6 +25,10 @@ async def main():
             def clock():
                 return 1820000000
 
+        if os.environ.get("TEST_BACKUPS") == "1":
+            from tools import backup
+
+            backup.VAR = Path(work)
         app = create_app(Path(work) / "test.sqlite", demo=True, clock=clock)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()

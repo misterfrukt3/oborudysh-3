@@ -135,6 +135,21 @@ export async function connect(found = false, retry = false): Promise<Boot> {
     auth = await request(prefix + '/session', 'POST', { initData, transport })
     const boot = await read<Boot>('/bootstrap')
     if (auth.account !== boot.me.id) throw new ApiError(401, 'SESSION', 'Сеанс изменился.')
+    if (boot.training && demo && !reviewer) {
+      try {
+        const previous = sessionStorage.getItem('ob3.generation')
+        if (previous && previous !== boot.training.generation) {
+          for (const k of Object.keys(sessionStorage)) {
+            if (/^(ob3\.|test\.username|work[.-]|draft-|studio-draft-|booking-edit-|gear-draft-)/.test(k))
+              sessionStorage.removeItem(k)
+          }
+          pending.clear()
+        }
+        sessionStorage.setItem('ob3.generation', boot.training.generation)
+      } catch {
+        /* Storage may be disabled in a private WebView. */
+      }
+    }
     return boot
   }
   if (demo || !(await canUseCookie())) return session('memory')

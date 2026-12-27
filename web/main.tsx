@@ -12,7 +12,7 @@ import {
   ArrowUpRight,
   FlaskConical,
 } from 'lucide-react'
-import { actor, asError, command, connect, demo, read, tg, ApiError } from './api'
+import { actor, asError, command, connect, demo, reviewer, read, tg, ApiError } from './api'
 import { Avatar, Brand, Button, Ctx, Loading, Mascot, Modal, ThemeSwitch } from './ui'
 import { Admin, Home, OtherAccount } from './account'
 import { Entry } from './entry'
@@ -21,6 +21,8 @@ import { HelpDialog } from './ui'
 import './style.css'
 import './rental.css'
 import { clearFilters, useInputLimits } from './fields'
+const SimCommands = lazy(() => import('./simCommands'))
+const Training = lazy(() => import('./training'))
 const Rental = lazy(() => import('./rental'))
 const Inventory = lazy(() => import('./inventory'))
 const Talk = lazy(() => import('./talk'))
@@ -36,8 +38,10 @@ const rentPath =
   /^(catalog|gear-time|gear-cart|gear-details|kits|model\/\d+|studio\/(626|628)(\/details)?|mine|archive|booking\/\d+|amend\/\d+|schedule)$/
 const publicTalk = /^(ask|talk(\/(mine|\d+))?)$/
 const staffArea =
-  /^(queue|review|people|settings|sync|schedule|admin|inventory|reports|scores|tasks|orders|desk|day|deliveries|reminders|digest|week|state|search|problems|work-settings|broadcasts)(\/|$)/
+  /^(queue|review|people|settings|sync|schedule|training|admin|inventory|reports|scores|tasks|orders|desk|day|deliveries|reminders|digest|week|state|search|problems|work-settings|broadcasts)(\/|$)/
 function extra(route: string) {
+  if (route === 'sim') return <SimCommands />
+  if (route === 'training') return <Training />
   if (talkPath.test(route)) return <Talk />
   if (workPath.test(route)) return <Work key={route} />
   if (taskPath.test(route)) return <Tasks />
@@ -254,6 +258,14 @@ function Landing({ toggle }: { toggle: () => void }) {
           <h2>Тестовые аккаунты</h2>
           <p className="muted">Данные вымышлены. Отправки в Telegram отключены.</p>
         </div>
+        <div className="toolbar">
+          <a className="button secondary" href="/?as=senior#sim">
+            Команды тестового бота
+          </a>
+          <a className="button secondary" href="/?as=senior#training">
+            Учебные часы
+          </a>
+        </div>
         <div className="role-list">
           {roles.map(([id, n, label, avatar]) => (
             <a href={url(id)} key={id} className="tile">
@@ -312,10 +324,12 @@ function Splash({ error, retry }: { error?: ApiError; retry: () => void }) {
 
 function safeRoute(b: Boot, want: string): string {
   const a = b.application
+  if (want === 'sim' && b.training && demo && !reviewer) return 'sim'
   if (publicTalk.test(want)) return want
   if (/^work\/\d+$/.test(want) && b.stage !== 'maintenance' && b.me.verified) return want
   if (b.stage !== 'member')
     return b.stage === 'waiting' && want === 'correct' && a?.status !== 'approved' ? 'correct' : 'entry'
+  if (want === 'training') return b.training && demo && !reviewer && b.rights.senior ? 'training' : 'home'
   if (!want || want === 'entry') return b.me.start
   if (/^(schedule|work-settings|broadcasts|reports|scores|deliveries|reminders)$/.test(want))
     return b.rights.senior ? want : 'home'
@@ -380,7 +394,10 @@ function put(r: string, replace = false) {
 function Member({ s }: { s: Shell }) {
   const { route, go, b } = s
   const me = b.me
-  const staff = staffArea.test(route) || route === 'talk/inbox'
+  const staff =
+    staffArea.test(route) ||
+    route === 'talk/inbox' ||
+    (b.rights.admin && (route === 'talk' || /^talk\/\d+$/.test(route)))
   const nav = (
     <nav aria-label="Основное меню">
       {[
@@ -407,7 +424,7 @@ function Member({ s }: { s: Shell }) {
       <header className="apphead">
         <div className="wrap-head">
           <button type="button" className="brand-link" onClick={() => go('home')}>
-            <Brand />
+            <Brand clock={b.training?.offset ? b.now : undefined} />
           </button>
           {nav}
           <div className="user-tools">
@@ -520,7 +537,9 @@ function App() {
         const target = hash()
         apply(data)
         const start =
-          data.stage === 'waiting' && !publicTalk.test(target) ? 'entry' : safeRoute(data, target)
+          data.stage === 'waiting' && !publicTalk.test(target) && target !== 'sim'
+            ? 'entry'
+            : safeRoute(data, target)
         if (target && start === 'home' && target !== 'home' && data.stage === 'member')
           toast('Страница недоступна')
         setRoute(start)
@@ -556,6 +575,8 @@ function App() {
       if (trail.current.at(-1) === dest) trail.current.pop()
       else trail.current = [...trail.current.slice(-15), from]
     }
+    // Saving a correction replaces the form with its parent. Do not retain the parent twice.
+    if (replace && trail.current.at(-1) === dest) trail.current.pop()
     if (replace && /^booking\/\d+$/.test(dest) && /^(gear-|amend\/|studio\/)/.test(from)) {
       while (
         trail.current.length &&
@@ -618,9 +639,15 @@ function App() {
     const pop = () => {
       const v = bootRef.current
       if (!v) return
-      showHelp(false)
       const current = safeRoute(v, hash())
       const prior = document.querySelector<HTMLElement>('[data-screen]')?.dataset.screen
+      const dialog = document.querySelector('dialog[open]')
+      if (dialog) {
+        if (prior) put(v.stage === 'member' || extra(prior) ? prior : 'entry')
+        dialog.querySelector<HTMLButtonElement>('[aria-label="Закрыть"]')?.click()
+        return
+      }
+      showHelp(false)
       if (
         prior &&
         prior !== current &&

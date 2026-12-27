@@ -88,14 +88,17 @@ export function date(t?: string | null, full = false) {
 export function display(v: unknown) {
   return Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Да' : 'Нет') : String(v || '—')
 }
-export function Brand() {
+export function Brand({ clock }: { clock?: string } = {}) {
   return (
     <span className="brand">
       <span className="mark">
         <img width={22} height={27} alt="" src={__LOCAL_ART__ ? '/art/brand.png' : '/art/iris.svg'} />
       </span>
       <span>
-        Оборудыш<small className="build-label">Тестовая версия</small>
+        Оборудыш
+        <small className="build-label" title={clock ? date(clock, true) : undefined}>
+          {clock ? 'Тест · ' + date(clock).replace(' мск', '').replace(' в ', ' ') : 'Тестовая версия'}
+        </small>
       </span>
     </span>
   )

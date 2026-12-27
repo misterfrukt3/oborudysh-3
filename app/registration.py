@@ -109,6 +109,11 @@ def bootstrap(c: Context):
         "starts": starts(c),
         "needsConsent": needs_rules(c, c.uid),
         "demo": c.demo,
+        **(
+            {"training": {"generation": c.training["generation"], "offset": c.training["offset_sec"]}}
+            if c.training and not c.one("SELECT 1 FROM test_owner")
+            else {}
+        ),
         "inbox": [
             {"id": r["id"], "at": iso(r["delivered"]), "message": r["message"], "route": r["route"]}
             for r in c.all(

@@ -177,7 +177,7 @@ async def api(req):
         transport = "memory"
     if not token:
         raise Problem(401, "SESSION", "Нужен вход через Telegram.")
-    if req.app[REVIEWER] and path == "test-table":
+    if req.app[REVIEWER] and path.split("/", 1)[0] in {"test-table", "sim", "training"}:
         hidden()
     if method not in ("GET", "POST", "PUT"):
         hidden()
@@ -206,7 +206,11 @@ async def index(req):
         raise Problem(503, "BUILD", "Сначала собери клиент.")
     if req.app.get(GATEWAY):
         html = page.read_text(encoding="utf-8").replace('data-mode="local"', 'data-mode="telegram"')
-        html = "\n".join(line for line in html.splitlines() if "ALS-Sector-Preview" not in line)
+        html = "\n".join(
+            line
+            for line in html.splitlines()
+            if "ALS-Sector-Preview" not in line and "local-fonts.css" not in line
+        )
         from html import escape
 
         html = html.replace(
@@ -229,7 +233,7 @@ async def assets(req):
     folder = req.match_info["group"]
     root = (ROOT / "dist-pilot" / folder).resolve()
     file = (root / req.match_info["name"]).resolve()
-    if req.app.get(GATEWAY) and file.name.lower() == "als-sector-preview.woff2":
+    if req.app.get(GATEWAY) and file.name.lower() in {"als-sector-preview.woff2", "local-fonts.css"}:
         hidden()
     if not file.is_relative_to(root) or not file.is_file():
         hidden()

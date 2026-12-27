@@ -154,8 +154,10 @@ class Store:
 class Context:
     def __init__(self, db, now, demo):
         self.db = db
-        self.now = now
+        self.wall = now
         self.demo = demo
+        self.training = self.one("SELECT * FROM training") if demo else None
+        self.now = now + (self.training["offset_sec"] if self.training else 0)
         s = self.one("SELECT * FROM settings")
         self.cfg = json.loads(s["data"])
         self.settings_version = s["version"]

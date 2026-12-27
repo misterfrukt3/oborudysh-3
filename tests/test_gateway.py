@@ -109,6 +109,8 @@ async def test_mount_production_has_no_local_impersonation(tg):
     assert response.status == 200 and 'data-mode="telegram"' in html
     assert "telegram-web-app.js" in html and "ALS-Sector-Preview" not in html
     assert g.bot.token not in html
+    assert "local-fonts.css" not in html
+    assert (await c.get("/art/local-fonts.css", headers=HEADERS)).status == 404
     assert (await c.get("/art/ALS-Sector-Preview.woff2", headers=HEADERS)).status == 404
     assert (await c.get("/guide/", headers=HEADERS)).status == 404
     assert (await c.get("/guide/phone-01.png", headers=HEADERS)).status == 404

@@ -45,4 +45,4 @@ def tick(c):
     reminders(c)
     summary_tick(c)
     deliver(c)
-    c.sql("DELETE FROM sessions WHERE expires<=?", c.now)
+    c.sql("DELETE FROM sessions WHERE expires<=?", c.wall)

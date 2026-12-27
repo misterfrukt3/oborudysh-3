@@ -22,12 +22,14 @@ def receipt(c, key):
     return r
 
 
-EXTENSIONS = {"stock", "work", "talk", "rental", "tasks", "reports"}
+EXTENSIONS = {"stock", "work", "talk", "rental", "tasks", "reports", "sim", "training"}
 
 
 def extension(name):
     if name not in EXTENSIONS:
         hidden()
+    if name == "sim":
+        name = "sim_commands"
     return import_module(f".{name}", __package__)
 
 
@@ -148,6 +150,8 @@ def execute(c: Context, token, transport, csrf, method, path, body, key):
     if not KEY_PATTERN.fullmatch(key):
         raise Problem(422, "KEY", "Для действия нужен уникальный ключ.")
     parts = path.split("/")
+    if parts[0] in ("sim", "training"):
+        extension(parts[0]).ensure_demo(c)
     gate = gate_for(parts, body)
     access.allow(c, gate)
     signature = digest(packed([method, path, body]))
@@ -157,6 +161,9 @@ def execute(c: Context, token, transport, csrf, method, path, body, key):
             raise Problem(409, "KEY_CONFLICT", "Ключ уже использован для другого действия.")
         return json.loads(old["result"])
     result = {"ok": True, **command(c, method, parts, body)}
+    if path == "training/reset" and result.get("fresh"):
+        # The new scenario has no old sessions or account records.
+        return result
     c.sql(
         "INSERT INTO operation_results VALUES(?,?,?,?,?,?)",
         c.uid,
