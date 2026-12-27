@@ -1,0 +1,546 @@
+"""Private test adapter. Only invited testers in explicit private chats. Never uses the old bot."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import secrets
+from dataclasses import dataclass, field
+
+from aiogram import Bot
+from aiogram.exceptions import (
+    TelegramBadRequest,
+    TelegramConflictError,
+    TelegramForbiddenError,
+    TelegramRetryAfter,
+    TelegramUnauthorizedError,
+)
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, WebAppInfo
+from aiogram.types.input_file import FSInputFile
+
+from . import auth, jobs, tasks
+from .access import maintenance, rights
+from .common import ROOT, Problem, fixture, packed
+from .directory import sync
+from .store import Context, Store, create_user
+
+
+@dataclass
+class Gateway:
+    origin: str = ""
+    bot: Bot | None = field(default=None, repr=False)
+    bot_name: str = ""
+    live: bool = False
+    fault: str = ""
+    retrying: bool = False
+    invite_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    invites: dict[str, str] = field(default_factory=dict, repr=False)
+
+    async def rotate(self):
+        async with self.invite_lock:
+            return self.tickets()
+
+    def tickets(self):
+        if not self.bot or not self.live:
+            return {}
+        self.invites = {secrets.token_urlsafe(27): name for name in ("match", "manual", "nick")}
+        return {
+            name: f"https://t.me/{self.bot_name}?start={token}" for token, name in self.invites.items()
+        }
+
+
+def enqueue_menu(c: Context, tid=None):
+    """Schedule an idempotent update for invited private chats. Never persist an origin."""
+    c.sql(
+        """INSERT INTO telegram_menu(telegram_id)
+           SELECT telegram_id FROM test_guests WHERE (? IS NULL OR telegram_id=?)
+           ON CONFLICT(telegram_id) DO UPDATE SET generation=generation+1,attempts=0,
+           next_attempt=0,delivered=NULL,discarded=NULL
+           WHERE telegram_menu.discarded IS NULL OR ? IS NOT NULL""",
+        tid,
+        tid,
+        tid,
+    )
+
+
+def activate(c: Context, bot_id: int):
+    owner = c.one("SELECT bot_id FROM test_owner")
+    if owner and owner[0] != bot_id:
+        raise Problem(409, "WRONG_BOT", "В этом экземпляре уже был другой тестовый бот.")
+    if not owner:
+        if c.one("SELECT 1 FROM users LIMIT 1"):
+            raise Problem(409, "DB", "Для Telegram нужен отдельный чистый экземпляр.")
+        c.sql("INSERT INTO test_owner VALUES(1,?)", bot_id)
+        actor = auth.ACTORS["senior"]
+        uid = create_user(c.db, actor, c.now)
+        p = {
+            "last": "Ветрова",
+            "first": "Ирина",
+            "org": ["Media BMSTU"],
+            "unit": ["Дизайн"],
+            "level": "Активист",
+        }
+        c.sql(
+            """UPDATE users SET profile=?,profile_version=1,verified=?,step='member',source='manual' WHERE id=?""",
+            packed(p),
+            c.now,
+            uid,
+        )
+        c.sql("UPDATE grants SET staff='senior',reason='Локальный проверяющий' WHERE user_id=?", uid)
+        c.sql("INSERT INTO consents SELECT ?,id,version,? FROM documents", uid, c.now)
+        # Exclude unbound demo IDs from the Telegram table. An invitation creates at most one row.
+        sheet = fixture("organization")
+        sheet["rows"] = [r for r in sheet["rows"] if r[0] in ("r07", "r08", "r09")]
+        c.sql("UPDATE mock_sheet SET data=?", packed(sheet))
+        c.sql("UPDATE sync_state SET snapshot=?,last_success=?", packed(sheet["rows"]), c.now)
+    # The public origin can change on each restart, including after a clean shutdown.
+    enqueue_menu(c)
+    # A previous run's cookies and local reviewer keys cannot be used after the listener restarts.
+    c.sql("DELETE FROM sessions")
+    c.changed()
+
+
+def admit(c: Context, person: dict, scenario):
+    tid = person["id"]
+    if c.one("SELECT 1 FROM test_guests WHERE telegram_id=?", tid):
+        return True
+    if scenario not in ("manual", "match", "nick") or any(a["id"] == tid for a in auth.ACTORS.values()):
+        return False
+    c.sql("INSERT INTO test_guests VALUES(?,?,?)", tid, c.now, scenario)
+    if scenario != "manual":
+        sheet = json.loads(c.one("SELECT data FROM mock_sheet")[0])
+        key = f"t{len(sheet['rows']) + 1}"
+        sheet["rows"].append(
+            [
+                key,
+                tid if scenario == "match" else None,
+                person.get("username") or "",
+                "Смирнова" if scenario == "match" else "Чужакова",
+                "Анна" if scenario == "match" else "Ева",
+                "",
+                ["Media BMSTU"],
+                ["Видеоотдел"],
+                "Стажёр",
+            ]
+        )
+        c.sql("UPDATE mock_sheet SET data=?", packed(sheet))
+    c.changed()
+    return True
+
+
+def start_update(c: Context, bot_id, update_id):
+    c.sql(
+        "INSERT OR IGNORE INTO telegram_inbox(bot_id,update_id,received,done) VALUES (?,?,?,NULL)",
+        bot_id,
+        update_id,
+        c.now,
+    )
+    return (
+        c.one("SELECT done FROM telegram_inbox WHERE bot_id=? AND update_id=?", bot_id, update_id)[0]
+        is None
+    )
+
+
+def finish_update(c: Context, bot_id, update_id):
+    c.sql("UPDATE telegram_inbox SET done=? WHERE bot_id=? AND update_id=?", c.now, bot_id, update_id)
+
+
+def staff_sync(c: Context, tid):
+    user = c.one("SELECT id FROM users WHERE telegram_id=?", tid)
+    if not user:
+        return None
+    c.signed_in(user[0])
+    if not rights(c)["senior"]:
+        return None
+    return sync(c)
+
+
+def next_message(c: Context):
+    if maintenance(c):
+        return None
+    # Only the head of each recipient's queue may be sent. A deferred attempt for
+    # one guest must neither overtake a greeting nor stall unrelated recipients.
+    for _ in range(40):
+        job = c.one(
+            """SELECT o.*,u.telegram_id FROM outbox o JOIN users u ON u.id=o.recipient
+               JOIN test_guests g ON g.telegram_id=u.telegram_id
+               WHERE o.delivered IS NULL AND o.discarded IS NULL AND o.next_attempt<=?
+               AND NOT EXISTS (SELECT 1 FROM outbox p WHERE p.recipient=o.recipient AND p.id<o.id
+                              AND p.delivered IS NULL AND p.discarded IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM telegram_welcome w WHERE w.telegram_id=g.telegram_id
+                              AND w.delivered IS NULL AND w.discarded IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM telegram_inbox i WHERE i.telegram_id=g.telegram_id
+                              AND i.intent='start' AND i.done IS NULL)
+               ORDER BY o.id LIMIT 1""",
+            c.now,
+        )
+        if job is None:
+            return None
+        if not tasks.before_delivery(c, job):
+            continue
+        # Re-evaluate the *current* permission for every attempt, including deferred ones.
+        if (
+            job["staff_only"]
+            and not rights(c, c.user(job["recipient"]))["admin" if job["staff_only"] == 2 else "senior"]
+        ):
+            c.sql("UPDATE outbox SET discarded=? WHERE id=?", c.now, job["id"])
+            continue
+        return dict(job)
+    return None
+
+
+def sent(c: Context, jid, success, key=None, delay=0):
+    # A board notification may be withdrawn while the request is in flight.
+    where = " WHERE id=? AND (? IS NULL OR event_key=?) AND delivered IS NULL AND discarded IS NULL"
+    if success:
+        if c.sql("UPDATE outbox SET delivered=?" + where, c.now, jid, key, key).rowcount:
+            c.changed()
+    else:
+        c.sql(
+            "UPDATE outbox SET attempts=attempts+1,next_attempt=?+max(?,min(900,10*(1<<min(attempts,6))))"
+            + where,
+            c.now,
+            delay,
+            jid,
+            key,
+            key,
+        )
+
+
+def local_delivery(c):
+    # The sole local reviewer has no Telegram recipient.
+    uid = c.one("SELECT id FROM users WHERE telegram_id=?", auth.ACTORS["senior"]["id"])
+    if uid:
+        jobs.deliver(c, local_reviewer=uid[0])
+
+
+def discard(c, jid, key):
+    if c.sql(
+        "UPDATE outbox SET discarded=? WHERE id=? AND event_key=? AND delivered IS NULL AND discarded IS NULL",
+        c.now,
+        jid,
+        key,
+    ).rowcount:
+        c.changed()
+
+
+def for_private_user(update):
+    """Recognize only private commands. Other message contents never leave this function."""
+    m = update.message
+    if (
+        not m
+        or not m.from_user
+        or m.from_user.is_bot
+        or m.chat.type != "private"
+        or m.chat.id != m.from_user.id
+    ):
+        return None
+    text = (m.text or "").strip()
+    match = re.fullmatch(r"/start(?:@[A-Za-z0-9_]+)?(?: ([a-zA-Z0-9_-]{1,64}))?", text)
+    if not match and text != "/membersync":
+        return None
+    return (
+        "start" if match else "membersync",
+        {"id": m.from_user.id, "username": m.from_user.username},
+        match.group(1) if match else None,
+    )
+
+
+def cursor(c, bot_id):
+    r = c.one(
+        "SELECT next_offset FROM telegram_cursor WHERE bot_id=? AND recorded>?", bot_id, c.now - 604800
+    )
+    return r[0] if r else None
+
+
+def record_batch(c: Context, bot_id, updates, invitations):
+    # This transaction also consumes each invitation at most once within the batch.
+    # A crash invalidates all volatile invitations but leaves admitted guests and work intact.
+    if not c.one("SELECT 1 FROM test_owner WHERE bot_id=?", bot_id):
+        raise Problem(409, "WRONG_BOT", "Запущен другой тестовый бот.")
+    consumed = set()
+    last = cursor(c, bot_id) or 0
+    for update in updates:
+        number = update.update_id
+        last = max(last, number + 1)
+        if c.one("SELECT 1 FROM telegram_inbox WHERE bot_id=? AND update_id=?", bot_id, number):
+            continue
+        start_update(c, bot_id, number)
+        intent = for_private_user(update)
+        if intent:
+            op, person, code = intent
+            scenario = invitations.get(code) if code not in consumed else None
+            previous = c.one("SELECT 1 FROM test_guests WHERE telegram_id=?", person["id"])
+            if admit(c, person, scenario):
+                if not previous and scenario:
+                    consumed.add(code)
+                c.sql(
+                    "UPDATE telegram_inbox SET intent=?,telegram_id=? WHERE bot_id=? AND update_id=?",
+                    op,
+                    person["id"],
+                    bot_id,
+                    number,
+                )
+                continue
+        finish_update(c, bot_id, number)
+    if updates:
+        c.sql("INSERT OR REPLACE INTO telegram_cursor VALUES(?,?,?)", bot_id, last, c.now)
+    return consumed
+
+
+def dispatch_one(c: Context, bot_id):
+    # Provisioning a reply, applying any local effect and marking the update are atomic.
+    item = c.one(
+        "SELECT * FROM telegram_inbox WHERE bot_id=? AND done IS NULL ORDER BY update_id LIMIT 1",
+        bot_id,
+    )
+    if not item:
+        return False
+    tid = item["telegram_id"]
+    number = item["update_id"]
+    if item["intent"] == "start":
+        # Multiple /start commands before a successful greeting need one fresh
+        # reply. A new /start after delivery is a deliberate request for a new button.
+        waiting = c.one(
+            """SELECT id FROM telegram_welcome WHERE bot_id=? AND telegram_id=?
+                       AND delivered IS NULL AND discarded IS NULL ORDER BY id LIMIT 1""",
+            bot_id,
+            tid,
+        )
+        # A second command cannot bypass the Bot API retry interval.
+        if not waiting:
+            c.sql(
+                "INSERT OR IGNORE INTO telegram_welcome(bot_id,update_id,telegram_id) VALUES(?,?,?)",
+                bot_id,
+                number,
+                tid,
+            )
+    elif item["intent"] == "membersync":
+        result = staff_sync(c, tid)
+        if result:
+            message = (
+                result["error"]
+                or f"Сверка завершена. Изменений — {result['changed']}. Расхождений — {result['issues']}."
+            )
+            c.notify(f"membersync:{bot_id}:{number}", c.uid, message, "sync", staff=True)
+    finish_update(c, bot_id, number)
+    return True
+
+
+def next_welcome(c: Context):
+    item = c.one(
+        """SELECT * FROM telegram_welcome w
+                WHERE delivered IS NULL AND discarded IS NULL AND next_attempt<=?
+                 AND NOT EXISTS(SELECT 1 FROM telegram_welcome p WHERE p.telegram_id=w.telegram_id
+                  AND p.delivered IS NULL AND p.discarded IS NULL AND p.id<w.id)
+                ORDER BY id LIMIT 1""",
+        c.now,
+    )
+    return dict(item) if item else None
+
+
+def welcome_sent(c: Context, jid, state, delay=0):
+    if state == "sent":
+        c.sql("UPDATE telegram_welcome SET delivered=? WHERE id=?", c.now, jid)
+        enqueue_menu(c, c.one("SELECT telegram_id FROM telegram_welcome WHERE id=?", jid)[0])
+    elif state == "blocked":
+        c.sql("UPDATE telegram_welcome SET discarded=? WHERE id=?", c.now, jid)
+        tid = c.one("SELECT telegram_id FROM telegram_welcome WHERE id=?", jid)[0]
+        enqueue_menu(c, tid)
+        c.sql("UPDATE telegram_menu SET discarded=? WHERE telegram_id=?", c.now, tid)
+    else:
+        c.sql(
+            """UPDATE telegram_welcome SET attempts=attempts+1,next_attempt=?+max(?,min(900,5*(1<<min(attempts,7))))
+                 WHERE id=?""",
+            c.now,
+            delay,
+            jid,
+        )
+
+
+def next_menu(c: Context, tid=None):
+    item = c.one(
+        """SELECT * FROM telegram_menu m WHERE (? IS NULL OR m.telegram_id=?)
+         AND delivered IS NULL AND discarded IS NULL AND next_attempt<=?
+         AND NOT EXISTS(SELECT 1 FROM telegram_welcome p WHERE p.telegram_id=m.telegram_id
+             AND p.delivered IS NULL AND p.discarded IS NULL)
+         ORDER BY next_attempt,telegram_id LIMIT 1""",
+        tid,
+        tid,
+        c.now,
+    )
+    return dict(item) if item else None
+
+
+def menu_result(c: Context, item, state, delay=0):
+    params = (item["telegram_id"], item["generation"])
+    if state == "sent":
+        c.sql(
+            "UPDATE telegram_menu SET delivered=? WHERE telegram_id=? AND generation=?", c.now, *params
+        )
+    elif state == "blocked":
+        c.sql(
+            "UPDATE telegram_menu SET discarded=? WHERE telegram_id=? AND generation=?", c.now, *params
+        )
+    else:
+        c.sql(
+            """UPDATE telegram_menu SET attempts=attempts+1,next_attempt=?+max(?,min(900,5*(1<<min(attempts,7))))
+          WHERE telegram_id=? AND generation=?""",
+            c.now,
+            delay,
+            *params,
+        )
+
+
+def pending(c: Context):
+    """Only aggregate counts are returned to the local status command."""
+    return dict(
+        c.one("""SELECT
+         (SELECT count(*) FROM telegram_menu WHERE delivered IS NULL AND discarded IS NULL) AS menus,
+         (SELECT count(*) FROM telegram_welcome WHERE delivered IS NULL AND discarded IS NULL) AS greetings,
+         (SELECT count(*) FROM outbox o JOIN users u ON u.id=o.recipient
+           JOIN test_guests g ON g.telegram_id=u.telegram_id
+           WHERE o.delivered IS NULL AND o.discarded IS NULL) AS notifications""")
+    )
+
+
+def retry_delay(exc):
+    return int(exc.retry_after) if isinstance(exc, TelegramRetryAfter) else 0
+
+
+class TestBot:
+    def __init__(self, bot: Bot, store: Store, gateway: Gateway):
+        self.bot, self.store, self.gateway = bot, store, gateway
+
+    def button(self, route=""):
+        url = self.gateway.origin + "/" + ("#" + route if route else "")
+        return InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text="Открыть доску" if route == "board" else "Открыть Оборудыш",
+                        web_app=WebAppInfo(url=url),
+                    )
+                ]
+            ]
+        )
+
+    async def accept(self, updates):
+        async with self.gateway.invite_lock:
+            used = await self.store.call(record_batch, self.bot.id, updates, dict(self.gateway.invites))
+            for code in used:
+                self.gateway.invites.pop(code, None)
+        while await self.store.call(dispatch_one, self.bot.id):
+            pass
+
+    async def welcome(self):
+        item = await self.store.call(next_welcome)
+        if not item:
+            return False
+        tid = item["telegram_id"]
+        msg = (
+            "Привет! Я Оборудыш. Здесь можно забронировать съёмочную технику и студии 626 и 628 Media BMSTU.\n\n"
+            "Это тестовая версия. Используй вымышленные данные. Открой приложение и проверь свой профиль."
+        )
+        try:
+            image = ROOT / "fixtures/welcome.png"
+            text_only = not image.is_file()
+            if not text_only:
+                try:
+                    await self.bot.send_photo(
+                        tid, FSInputFile(image), caption=msg, reply_markup=self.button()
+                    )
+                except (TelegramBadRequest, FileNotFoundError, PermissionError):
+                    text_only = True
+            if text_only:
+                await self.bot.send_message(tid, msg, reply_markup=self.button())
+        except TelegramForbiddenError:
+            await self.store.call(welcome_sent, item["id"], "blocked")
+        except TelegramUnauthorizedError:
+            raise
+        except Exception as exc:
+            await self.store.call(welcome_sent, item["id"], "retry", retry_delay(exc))
+        else:
+            # Successful greeting and queued menu refresh commit together.
+            await self.store.call(welcome_sent, item["id"], "sent")
+            await self.menu(tid)
+        return True
+
+    async def menu(self, tid=None):
+        item = await self.store.call(next_menu, tid)
+        if not item:
+            return False
+        try:
+            result = await self.bot.set_chat_menu_button(
+                chat_id=item["telegram_id"],
+                menu_button=MenuButtonWebApp(
+                    text="Оборудыш", web_app=WebAppInfo(url=self.gateway.origin + "/")
+                ),
+            )
+            state = "retry" if result is False else "sent"
+        except TelegramForbiddenError:
+            state = "blocked"
+        except TelegramUnauthorizedError:
+            raise
+        except Exception as exc:
+            await self.store.call(menu_result, item, "retry", retry_delay(exc))
+            return True
+        await self.store.call(menu_result, item, state)
+        return True
+
+    async def poll(self):
+        while self.gateway.live:
+            try:
+                while await self.store.call(dispatch_one, self.bot.id):
+                    pass
+                offset = await self.store.call(cursor, self.bot.id)
+                updates = await self.bot.get_updates(
+                    offset=offset, timeout=22, allowed_updates=["message"]
+                )
+                if updates:
+                    await self.accept(updates)
+                self.gateway.retrying = False
+            except (TelegramConflictError, TelegramUnauthorizedError):
+                self.gateway.fault = (
+                    "Получатель остановлен. Проверь токен и закрой другие запуски тестового бота."
+                )
+                self.gateway.live = False
+                return
+            except Exception:
+                # A Bot API exception may contain a request URL with credentials. Never log it.
+                self.gateway.retrying = True
+                await asyncio.sleep(4)
+
+    async def drain_once(self):
+        await self.store.call(local_delivery)
+        greeted = await self.welcome()
+        refreshed = await self.menu()
+        job = await self.store.call(next_message)
+        if not job:
+            return greeted or refreshed
+        try:
+            await self.bot.send_message(
+                job["telegram_id"], job["message"], reply_markup=self.button(job["route"])
+            )
+        except TelegramForbiddenError:
+            await self.store.call(discard, job["id"], job["event_key"])
+        except TelegramUnauthorizedError:
+            raise
+        except Exception as exc:
+            await self.store.call(sent, job["id"], False, job["event_key"], retry_delay(exc))
+        else:
+            await self.store.call(sent, job["id"], True, job["event_key"])
+        return True
+
+    async def drain(self):
+        while self.gateway.live:
+            try:
+                if not await self.drain_once():
+                    await asyncio.sleep(1)
+            except TelegramUnauthorizedError:
+                self.gateway.fault = "Отправка остановлена. Проверь токен отдельного тестового бота."
+                self.gateway.live = False
+                return
+            except Exception:
+                await asyncio.sleep(3)
