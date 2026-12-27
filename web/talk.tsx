@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { Button, date, Loading, Modal, PageTitle, Tag, useApp, useLoad } from './ui'
 import type { Card, TalkList } from './talk-shared'
-import { clipped, local, readLocal, topicLabel, usePen } from './talk-shared'
+import { local, readLocal, topicLabel, usePen } from './talk-shared'
 import Ask, { BotInbox } from './talk-ask'
 import Thread from './talk-thread'
 import TalkSettings from './talk-settings'
@@ -193,9 +193,7 @@ function Directory({ selected, mine, inbox }: { selected: string; mine: boolean;
   const list = useRef<HTMLDivElement>(null)
   const id = b.me.id + '.offset.' + mode
   const [position, remember] = useState(() => readLocal(id, 0))
-  const hex = Array.from(new TextEncoder().encode(query.trim()), (x) =>
-    x.toString(16).padStart(2, '0'),
-  ).join('')
+  const hex = Array.from(new TextEncoder().encode(query), (x) => x.toString(16).padStart(2, '0')).join('')
   const result = useLoad<TalkList>('/talk' + (hex ? '/find/' + hex : ''), b.revision)
   useEffect(() => {
     const t = setTimeout(() => seek(f.q), 220)
@@ -232,7 +230,7 @@ function Directory({ selected, mine, inbox }: { selected: string; mine: boolean;
             aria-label="Поиск по истории"
             placeholder="Поиск по истории"
             value={f.q}
-            onChange={(e) => change({ ...f, q: clipped(e.target.value, 100) })}
+            onChange={(e) => change({ ...f, q: e.target.value })}
           />
         </label>
         <button

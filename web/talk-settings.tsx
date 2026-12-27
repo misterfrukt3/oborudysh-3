@@ -71,7 +71,7 @@ function Editor({ base, close }: { base: Data; close: () => void }) {
         const r = await send('/talk/settings', v, {
           method: 'PUT',
           message: 'Настройки переписок сохранены',
-          onError: (err) => fail(err.message),
+          onError: (err) => fail(Object.values(err.fields)[0] || err.message),
         })
         if (r) close()
       }}

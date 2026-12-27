@@ -6,7 +6,7 @@ from statistics import mean, median
 
 from . import schedule, stock_engine, talk_core
 from .booking_core import name
-from .common import bad, digest, hidden, iso, packed
+from .common import bad, digest, hidden, iso, packed, units
 from .reports_channel import STATUS
 from .reports_config import date_id
 from .reports_digest import doc, entry, ref
@@ -43,15 +43,18 @@ def table(title, columns, rows, links=None, **extra):
     return {"title": title, "columns": columns, "rows": list(rows), "links": links or [], **extra}
 
 
-def decode(s):
+def decode(s, limit):
     if s == "-":
         return ""
     try:
         if len(s) > 960:
             bad()
-        return bytes.fromhex(s).decode()
+        value = bytes.fromhex(s).decode()
     except (ValueError, UnicodeError):
         bad()
+    if units(value) > limit:
+        bad()
+    return value
 
 
 def scope(parts):
@@ -71,7 +74,7 @@ def scope(parts):
             bad("Проверь период сравнения.")
     else:
         before, previous_end = first - (end - first), first
-    return section, first, end, before, previous_end, kind, decode(org), decode(unit)
+    return section, first, end, before, previous_end, kind, decode(org, 120), decode(unit, 120)
 
 
 def config(c):
@@ -92,8 +95,6 @@ def config(c):
 
 
 def select(c, kind, org, unit):
-    if unit and len(unit) > 120:
-        bad()
     return {
         r["id"]: {**dict(r), "extra": json.loads(r["data"])}
         for r in c.all(

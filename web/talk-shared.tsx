@@ -96,8 +96,6 @@ export const delivery: Record<string, string> = {
   retry: 'Повторим доставку',
   expired: 'Срок хранения истёк',
 }
-export const textSize = (s: string) => Array.from(s).length
-export const clipped = (s: string, n: number) => Array.from(s).slice(0, n).join('')
 export function readLocal<T>(key: string, fallback: T): T {
   try {
     return JSON.parse(sessionStorage.getItem('ob3.talk.' + key) || 'null') ?? fallback
@@ -149,27 +147,28 @@ export function TextBox({
   error?: string
   rows?: number
 }) {
+  const warning = error || (value.length > limit ? `Сократи текст до ${limit} символов.` : '')
   return (
     <label className="field tk-text">
       <span className="row wrap">
         <b>{title}</b>
         <small aria-live="off">
-          {textSize(value)} / {limit}
+          {value.length} / {limit}
         </small>
       </span>
       <textarea
         rows={rows}
         value={value}
         disabled={disabled}
-        onChange={(e) => set(clipped(e.target.value, limit))}
+        onChange={(e) => set(e.target.value)}
         aria-label={title}
-        aria-invalid={!!error}
+        aria-invalid={!!warning}
         placeholder={placeholder}
-        maxLength={limit * 2}
+        maxLength={limit}
       />
-      {error && (
+      {warning && (
         <span className="error" role="alert">
-          {error}
+          {warning}
         </span>
       )}
     </label>

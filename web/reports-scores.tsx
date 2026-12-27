@@ -216,7 +216,7 @@ function Journal({ data: x }: { data: Data }) {
           Сотрудник, заявка или событие
           <input
             type="search"
-            maxLength={120}
+            maxLength={100}
             value={filter.q}
             onChange={(e) => apply({ ...filter, q: e.target.value })}
           />
@@ -259,7 +259,7 @@ function Journal({ data: x }: { data: Data }) {
             path={
               '/reports/scores/export/' +
               [
-                hex(search),
+                hex(filter.q),
                 filter.from || '-',
                 filter.to || '-',
                 filter.kind || '-',

@@ -98,7 +98,7 @@ def read(c, parts):
         case ["scores", "export", term, first, last, kind, state]:
             from .reports_config import date_id
 
-            q = reports_stats.decode(term).lower()
+            q = reports_stats.decode(term, 100).strip().lower()
             records = reports_scores.journal(c)["rows"]
             return reports_export.points(
                 [

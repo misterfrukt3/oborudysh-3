@@ -8,11 +8,10 @@ from . import access
 from .common import (
     Problem,
     bad,
-    clean,
     field_errors,
     hidden,
+    limited,
     names,
-    note,
     only,
     packed,
     require_version,
@@ -123,10 +122,11 @@ def configure(c, b):
     grants = {r[0]: r[1] for r in c.all("SELECT user_id,staff FROM grants WHERE staff!='none'")}
     for item in categories:
         only(item, "key", "title", "recipients")
-        key, title, ids = item.get("key"), clean(item.get("title")), item.get("recipients")
+        key, ids = item.get("key"), item.get("recipients")
+        title = limited(item.get("title"), 80, "title", required=True)
         if not isinstance(key, str) or not re.fullmatch("[a-z][a-z0-9_-]{0,39}", key) or key in keys:
             bad("Нужны разные категории.")
-        if not 1 <= len(title) <= 80 or title.casefold() in labels:
+        if title.casefold() in labels:
             bad("Укажи уникальное название каждой категории.")
         if not isinstance(ids, list) or len(ids) > 200:
             bad()
@@ -139,13 +139,12 @@ def configure(c, b):
     if COMPLAINT not in keys or "other" not in keys:
         bad("Сохрани категории жалоб и других вопросов.")
     templates = b.get("templates")
-    if (
-        not isinstance(templates, list)
-        or len(templates) > 50
-        or any(not 1 <= len(note(x)) <= 1000 for x in templates)
-    ):
+    if not isinstance(templates, list) or len(templates) > 50:
         bad("Проверь тексты быстрых ответов.")
-    out = {"categories": result, "templates": [note(x) for x in templates]}
+    out = {
+        "categories": result,
+        "templates": [limited(x, 1000, "templates", required=True, multiline=True) for x in templates],
+    }
     for key, limit in (
         ("chatMonths", 120),
         ("appealMonths", 120),
@@ -219,10 +218,8 @@ def assigned(c, t, b):
 
 def message_input(b, *, chat=False, anonymous=False):
     limit = 1000 if chat else 1600
-    body = note(b.get("text"))
+    body = limited(b.get("text", ""), limit, "text", multiline=True)
     photos = b.get("photos", [])
-    if "text" in b and not isinstance(b["text"], str):
-        bad()
     if (
         not isinstance(photos, list)
         or len(photos) > 5
@@ -233,6 +230,4 @@ def message_input(b, *, chat=False, anonymous=False):
         raise Problem(422, "ANONYMOUS", "В анонимной переписке нельзя отправлять фотографии.")
     if not body and not photos:
         field_errors({"text": "Напиши сообщение."})
-    if len(body) > limit:
-        field_errors({"text": f"Сократи сообщение до {limit} символов."})
     return body, photos

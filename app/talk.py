@@ -1,7 +1,7 @@
 """Local support API. No calls to the external bot or to the production outbox."""
 
 from . import access, talk_actions, talk_broadcast
-from .common import bad, hidden, only
+from .common import bad, hidden, only, units
 from .talk_core import booking, config, configure, number, staff, targets, thread, topics
 from .talk_delivery import inbox, photo, tick
 from .talk_views import counters, detail, listing, stats
@@ -52,12 +52,12 @@ def read(c, parts):
             try:
                 if len(encoded) > 800:
                     bad()
-                query = bytes.fromhex(encoded).decode().strip()
+                query = bytes.fromhex(encoded).decode()
             except (TypeError, ValueError):
                 bad("Проверь поисковый запрос.")
-            if len(query) > 100:
+            if units(query) > 100:
                 bad("Сократи запрос до 100 символов.")
-            return listing(c, query.casefold())
+            return listing(c, query.strip().casefold())
         case ["photo", n]:
             return photo(c, number(n))
         case ["chat", n, *page]:

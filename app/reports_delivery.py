@@ -4,7 +4,7 @@ import json
 from uuid import uuid4
 
 from . import access
-from .common import conflict, hidden, iso, packed
+from .common import conflict, hidden, iso, packed, units
 from .reports_config import date_id, fault
 from .reports_digest import entry
 from .reports_scores import daily
@@ -45,7 +45,7 @@ def splits(items):
     chunk = []
     chars = 0
     for item in items:
-        n = len(item["group"]) + len(item["text"]) + 60
+        n = units(item["group"]) + units(item["text"]) + 60
         if chunk and (len(chunk) >= PART_SIZE or n + chars > 3600):
             yield chunk
             chunk = []

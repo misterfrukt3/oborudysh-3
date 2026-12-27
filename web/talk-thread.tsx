@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { command } from './api'
 import { Button, date, Loading, Modal, Notice, ObjectLink, Submit, Tag, useApp, useLoad } from './ui'
-import { bookLabel, delivery, Photo, Picker, TextBox, topicLabel, usePen, clipped } from './talk-shared'
+import { bookLabel, delivery, Photo, Picker, TextBox, topicLabel, usePen } from './talk-shared'
 import type { Booking, Conversation, Message, Person } from './talk-shared'
 
 function Contact({ who, label }: { who?: Person | null; label: string }) {
@@ -557,8 +557,8 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
               )}
               {quote && (
                 <div className="row tk-quote">
-                  <blockquote>
-                    <b>{quote.name}</b> {quote.text.slice(0, 120) || 'Фото'}
+                  <blockquote className="text-four">
+                    <b>{quote.name}</b> {quote.text || 'Фото'}
                   </blockquote>
                   <button
                     type="button"
@@ -577,11 +577,11 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
                     value=""
                     onChange={(e) => {
                       const value = [text, e.target.value].filter(Boolean).join('\n')
-                      if (Array.from(value).length > limit) {
+                      if (value.length > limit) {
                         fail('Для этого шаблона не хватает места. Сократи сообщение.')
                         return
                       }
-                      update({ text: clipped(value, limit) })
+                      update({ text: value })
                       editor.current?.querySelector('textarea')?.focus()
                     }}
                   >

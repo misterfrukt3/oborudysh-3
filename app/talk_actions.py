@@ -1,7 +1,18 @@
 """Transactional actions on one support question or booking conversation."""
 
 from . import access
-from .common import Problem, bad, conflict, deny, field_errors, hidden, only, packed, require_version
+from .common import (
+    Problem,
+    bad,
+    conflict,
+    deny,
+    field_errors,
+    hidden,
+    only,
+    packed,
+    require_version,
+    units,
+)
 from .talk_core import (
     COMPLAINT,
     active_staff,
@@ -274,7 +285,7 @@ def apply(c, t, req):
             deny()
         solved = req.get("solved")
         comment = req.get("comment", "")
-        if type(solved) is not bool or not isinstance(comment, str) or len(comment) > 400:
+        if type(solved) is not bool or not isinstance(comment, str) or units(comment) > 400:
             raise Problem(422, "RATING", "Проверь оценку и комментарий.")
         if not c.sql(
             "INSERT OR IGNORE INTO talk_reviews VALUES(?,?,?,?,?)",
