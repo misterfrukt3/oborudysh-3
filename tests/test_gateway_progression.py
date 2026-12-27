@@ -155,7 +155,14 @@ async def test_old_profile_survives_and_can_book_through_private_stand(tmp_path,
             await request(c, h, "rental/bookings", body, status=403)
             assert (await request(c, h, app_path))["status"] == "correction"
             assert (await request(c, h, app_path + "/actions", FIX))["number"] == n
-            await request(review, rh, app_path + "/actions", APPROVE)
+            shown = await request(review, rh, app_path)
+            assert shown["version"] == APPROVE["version"]
+            await request(
+                review,
+                rh,
+                app_path + "/actions",
+                {**APPROVE, "reviewToken": shown["matches"]["reviewToken"]},
+            )
             info = await request(c, h, "bootstrap")
         assert info["stage"] == "member" and info["application"]["number"] == n
         assert info["me"]["profile"]["unit"] == ["Фотоотдел"]

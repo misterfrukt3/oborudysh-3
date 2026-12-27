@@ -10,6 +10,7 @@ from .common import (
     LEVELS,
     MB,
     NICK_PATTERN,
+    PERSON,
     Problem,
     affiliation_errors,
     clean,
@@ -145,7 +146,7 @@ def review_matches(c, u, data):
     try:
         rows, _ = read_sheet(c)
     except SheetUnavailable as e:
-        return {"error": str(e), "items": []}
+        return {"error": str(e), "items": [], "manualToken": manual_token(u, None)}
     linked = candidates(rows, u)
     result = []
     for row in rows.values():
@@ -154,11 +155,16 @@ def review_matches(c, u, data):
         full = names(data).casefold() == names(row["data"]).casefold()
         if not (strong or nick or full):
             continue
+        shown = row["data"].copy()
+        if row["disabled"]:
+            # read_sheet uses a stand-in to validate the rest of the row.
+            # It is neither the level in the source nor a recommendation.
+            shown.pop("level", None)
         result.append(
             {
                 "key": row["key"],
                 "username": row["username"],
-                "data": row["data"],
+                "data": shown,
                 "relation": (
                     "Несколько записей с этим ID" if len(linked) > 1 else "Совпадает Telegram ID"
                 )
@@ -166,6 +172,7 @@ def review_matches(c, u, data):
                 else "Только ник"
                 if nick
                 else "Только ФИО",
+                "exact": strong,
                 "eligible": bool(
                     strong and not row["disabled"] and not affiliation_errors(row["data"], c.cfg)
                 ),
@@ -173,12 +180,30 @@ def review_matches(c, u, data):
                 "disabled": row["disabled"],
                 "diff": differences(
                     {**data, "username": u["username"]},
-                    {**row["data"], "username": row["username"]},
-                    (*FORM[:-1], "username"),
+                    {**shown, "username": row["username"]},
+                    (*(PERSON if row["disabled"] else FORM[:-1]), "username"),
                 ),
             }
         )
-    return {"items": result}
+    return {"items": result, "manualToken": manual_token(u, linked)}
+
+
+def manual_token(u, linked):
+    """Match the staff decision to the exact profile and candidate rows shown in the dialog."""
+    signature = None if linked is None else selection_signature(linked, None)
+    return digest(packed(["manual", u["id"], u["version"], signature]))
+
+
+def confirm_manual(c, u, token):
+    # Re-read in the same writer transaction as the decision. An unavailable
+    # source is distinct from an available list that has no matching row.
+    try:
+        linked = candidates(read_sheet(c)[0], u)
+    except SheetUnavailable:
+        linked = None
+    if token != manual_token(u, linked):
+        conflict("Данные для проверки изменились. Открой карточку заново и проверь источник.")
+    save_profile(c, u, json.loads(u["profile"]), source="manual")
 
 
 def selection_signature(options, selection):

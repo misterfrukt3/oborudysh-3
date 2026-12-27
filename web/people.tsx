@@ -2,9 +2,10 @@ import { Responsibilities, TransferPlan, type Selection } from './handoff'
 import { useFilter } from './fields'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Filter, RefreshCw, Users } from 'lucide-react'
-import type { Audit, Diff, Errors, Person, Restriction, Staff } from './types'
+import type { Audit, Diff, Errors, Matches, Person, Restriction, Staff } from './types'
 import { attrs, Choices, Field, Radio } from './forms'
 import {
+  affiliations,
   Avatar,
   Button,
   date,
@@ -13,6 +14,7 @@ import {
   Facts,
   focusField,
   fullName,
+  labels,
   Loading,
   Modal,
   Notice,
@@ -143,6 +145,7 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
   const partial = u.staff === 'senior' && action === 'rights' && staff === 'admin'
   const changed =
     version !== u.version ||
+    (action === 'manual' && mode.token !== u.sync?.manualToken) ||
     ((release || partial || personal) &&
       stamp !== u.impact.version &&
       !(selection.urgent && !selection.cancel.length))
@@ -204,7 +207,7 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
         : {}),
       ...(action === 'lift' ? { restriction: mode.restriction?.id } : {}),
       ...(action === 'level' ? { level } : {}),
-      ...(action === 'bind' ? { token: mode.token } : {}),
+      ...(action === 'bind' || action === 'manual' ? { token: mode.token } : {}),
     }
     void send('/people/' + u.id + '/actions', data, {
       message: 'Изменения сохранены',
@@ -352,7 +355,13 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
           </Notice>
         )}
         {action === 'manual' && (
-          <Notice>Профиль сохранится. Изменения из таблицы перестанут применяться автоматически.</Notice>
+          <Notice>
+            {u.sync?.error
+              ? 'Таблица недоступна. Сохранишь текущий профиль и уровень. Когда таблица снова станет доступна, проверь совпадения.'
+              : u.source === 'manual'
+                ? 'Текущий профиль, уровень и права сохранятся. При следующем изменении записи понадобится новая сверка.'
+                : 'Профиль сохранится. Изменения из таблицы перестанут применяться автоматически.'}
+          </Notice>
         )}
         <Field name="reason" title="Основание" errors={errs}>
           <textarea
@@ -378,13 +387,55 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
   )
 }
 
+function ExactMatch({
+  row,
+  person,
+  bind,
+}: {
+  row: Matches['items'][number]
+  person: Person
+  bind: () => void
+}) {
+  const { data, diff } = row
+  const missing = affiliations
+    .filter(({ parent, field }) => data.org.includes(parent) && !data[field])
+    .map(({ field }) => '«' + labels[field] + '»')
+  return (
+    <details className="question">
+      <summary>
+        {row.relation}
+        {!row.eligible && ' · привязка недоступна'}
+        <ChevronRight />
+      </summary>
+      {row.disabled && <Notice>В таблице указан неактивный уровень.</Notice>}
+      {!!missing.length && <Notice>Для привязки заполни в таблице {missing.join(' и ')}.</Notice>}
+      <Facts
+        data={data}
+        username={row.username}
+        label={person.head && !row.disabled ? 'Глава' : undefined}
+      />
+      {(row.eligible || !!Object.keys(diff).length) && (
+        <DiffRows diff={diff} before="Профиль" after="Таблица" />
+      )}
+      {row.eligible && (person.issue || person.source !== 'sheet') && (
+        <Button kind="secondary" onClick={bind}>
+          Привязать запись
+        </Button>
+      )}
+    </details>
+  )
+}
+
 function Details({ id }: { id: number }) {
   const { b, send, go } = useApp()
   const { data: u, error, retry } = useLoad<Person>('/people/' + id, b.revision)
   const [mode, setMode] = useState<Mode>()
   if (!u) return <Loading error={error} retry={retry} />
   const action = (key: string, kind = 'secondary') => (
-    <Button kind={kind} onClick={() => setMode({ name: key })}>
+    <Button
+      kind={kind}
+      onClick={() => setMode({ name: key, token: key === 'manual' ? u.sync?.manualToken : undefined })}
+    >
       {actions[key]}
     </Button>
   )
@@ -463,26 +514,17 @@ function Details({ id }: { id: number }) {
                     </Button>
                     {u.sync?.error && <Notice>{u.sync.error}</Notice>}
                     {u.sync?.items
-                      .filter((x) => x.eligible)
+                      .filter((x) => x.exact)
                       .map((r) => (
-                        <details key={r.key} className="question">
-                          <summary>
-                            {r.relation}
-                            <ChevronRight />
-                          </summary>
-                          <Facts data={r.data} username={r.username} label={u.head ? 'Глава' : undefined} />
-                          <DiffRows diff={r.diff} before="Профиль" after="Таблица" />
-                          {(u.issue || u.source !== 'sheet') && (
-                            <Button
-                              kind="secondary"
-                              onClick={() => setMode({ name: 'bind', token: r.token })}
-                            >
-                              Привязать запись
-                            </Button>
-                          )}
-                        </details>
+                        <ExactMatch
+                          key={r.key}
+                          row={r}
+                          person={u}
+                          bind={() => setMode({ name: 'bind', token: r.token })}
+                        />
                       ))}
-                    {u.source === 'sheet' && action('manual', 'plain')}
+                    {(u.source === 'sheet' || (u.source === 'manual' && u.issue)) &&
+                      action('manual', 'plain')}
                   </div>
                 </>
               )}

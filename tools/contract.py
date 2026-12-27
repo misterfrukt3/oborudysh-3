@@ -88,12 +88,43 @@ schemas = {
         level=enum("СО/ССФ", "Стажёр", "Активист"),
         explanation=T,
     ),
+    "MatchRow": object_(
+        "key data relation exact eligible disabled token diff",
+        key=T,
+        data=ref("Data"),
+        username=T,
+        relation=T,
+        exact={**B, "description": "У строки совпал Telegram ID участника."},
+        eligible={**B, "description": "Строку можно выбрать для привязки после проверки."},
+        disabled={**B, "description": "Уровень неактивен. В data и diff его нет."},
+        token=T,
+        diff=OBJ,
+    ),
+    "ReviewMatches": object_(
+        "items manualToken",
+        items=array("MatchRow"),
+        error=T,
+        manualToken={
+            **T,
+            "description": "Для решения manual. Сохрани значение при открытии подтверждения.",
+        },
+    ),
+    "ApplicationMatches": object_(
+        "items reviewToken",
+        items=array("MatchRow"),
+        error=T,
+        reviewToken={
+            **T,
+            "description": "Снимок сравнения, включая совпадения ника и имени. Нужен для одобрения первой анкеты.",
+        },
+    ),
     "Person": object_(
         "id version",
         id=INT,
         version=INT,
         profileVersion=INT,
         impact=ref("Impact"),
+        sync={"anyOf": [ref("ReviewMatches"), {"type": "null"}]},
         verified=B,
         username=T,
         staff=enum("none", "admin", "senior"),
@@ -118,6 +149,7 @@ schemas = {
         kind=enum("registration", "change"),
         data=ref("Data"),
         history=array("Version"),
+        matches=ref("ApplicationMatches"),
         dueAt=T,
         username=T,
         submittedAt=T,
@@ -174,6 +206,7 @@ schemas = {
         "version action",
         version=INT,
         action=enum("approve", "reject", "return", "resubmit"),
+        reviewToken={**T, "description": "При approve для регистрации передай matches.reviewToken."},
         fields=L,
         level=T,
         reason=T,
@@ -208,7 +241,10 @@ schemas = {
         replace=INT,
         until={"type": ["string", "null"], "format": "date-time"},
         level=T,
-        token=T,
+        token={
+            **T,
+            "description": "При manual обязателен sync.manualToken. При bind нужен token строки.",
+        },
     ),
     "People": object_("items", items=array("Person")),
     "Queue": object_(
@@ -1004,7 +1040,7 @@ post(
     "Проверить или исправить анкету",
     "Автор для resubmit, старший для решения",
     "ApplicationAction",
-    "Нужна версия анкеты. При исправлении сведений профиля учитывается и profileVersion.",
+    "Нужна версия анкеты. Для одобрения регистрации передай matches.reviewToken. При исправлении сведений профиля учитывается и profileVersion.",
 )
 get("people", "Список пользователей", ADMIN, "People")
 get("people/{id}", "Рабочая карточка пользователя", ADMIN, "Person", "Старший видит impact и историю.")
@@ -1013,7 +1049,7 @@ post(
     "Изменить права, ограничения или профиль",
     SENIOR,
     "Manage",
-    "Учитывай version карточки. Передача поручений и выборочная отмена требуют актуальной impact.version в plan.",
+    "Учитывай version карточки. Для manual передай token=sync.manualToken, для bind — token выбранной строки. Передача поручений и выборочная отмена требуют актуальной impact.version в plan.",
 )
 get("settings", "Настройки, документы и история", SENIOR, "Settings")
 put("settings", "Обновить настройки", SENIOR, "SettingsUpdate")

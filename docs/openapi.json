@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.5",
+    "version": "3.0.0-pilot.6",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
     "x-storage-schema": 19
   },
@@ -364,6 +364,95 @@
           }
         }
       },
+      "MatchRow": {
+        "type": "object",
+        "required": [
+          "key",
+          "data",
+          "relation",
+          "exact",
+          "eligible",
+          "disabled",
+          "token",
+          "diff"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Data"
+          },
+          "username": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "string"
+          },
+          "exact": {
+            "type": "boolean",
+            "description": "У строки совпал Telegram ID участника."
+          },
+          "eligible": {
+            "type": "boolean",
+            "description": "Строку можно выбрать для привязки после проверки."
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "Уровень неактивен. В data и diff его нет."
+          },
+          "token": {
+            "type": "string"
+          },
+          "diff": {
+            "type": "object"
+          }
+        }
+      },
+      "ReviewMatches": {
+        "type": "object",
+        "required": [
+          "items",
+          "manualToken"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchRow"
+            }
+          },
+          "error": {
+            "type": "string"
+          },
+          "manualToken": {
+            "type": "string",
+            "description": "Для решения manual. Сохрани значение при открытии подтверждения."
+          }
+        }
+      },
+      "ApplicationMatches": {
+        "type": "object",
+        "required": [
+          "items",
+          "reviewToken"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchRow"
+            }
+          },
+          "error": {
+            "type": "string"
+          },
+          "reviewToken": {
+            "type": "string",
+            "description": "Снимок сравнения, включая совпадения ника и имени. Нужен для одобрения первой анкеты."
+          }
+        }
+      },
       "Person": {
         "type": "object",
         "required": [
@@ -382,6 +471,16 @@
           },
           "impact": {
             "$ref": "#/components/schemas/Impact"
+          },
+          "sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewMatches"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "verified": {
             "type": "boolean"
@@ -536,6 +635,9 @@
             "items": {
               "$ref": "#/components/schemas/Version"
             }
+          },
+          "matches": {
+            "$ref": "#/components/schemas/ApplicationMatches"
           },
           "dueAt": {
             "type": "string"
@@ -798,6 +900,10 @@
               "resubmit"
             ]
           },
+          "reviewToken": {
+            "type": "string",
+            "description": "При approve для регистрации передай matches.reviewToken."
+          },
           "fields": {
             "type": "array",
             "items": {
@@ -898,7 +1004,8 @@
             "type": "string"
           },
           "token": {
-            "type": "string"
+            "type": "string",
+            "description": "При manual обязателен sync.manualToken. При bind нужен token строки."
           }
         }
       },
@@ -4962,7 +5069,7 @@
         ],
         "operationId": "post_applications_number_actions",
         "summary": "Проверить или исправить анкету",
-        "description": "Автор для resubmit, старший для решения. Нужна версия анкеты. При исправлении сведений профиля учитывается и profileVersion.",
+        "description": "Автор для resubmit, старший для решения. Нужна версия анкеты. Для одобрения регистрации передай matches.reviewToken. При исправлении сведений профиля учитывается и profileVersion.",
         "x-access": "Автор для resubmit, старший для решения",
         "x-idempotency": "receipt",
         "parameters": [
@@ -5181,7 +5288,7 @@
         ],
         "operationId": "post_people_id_actions",
         "summary": "Изменить права, ограничения или профиль",
-        "description": "Старший администратор. Учитывай version карточки. Передача поручений и выборочная отмена требуют актуальной impact.version в plan.",
+        "description": "Старший администратор. Учитывай version карточки. Для manual передай token=sync.manualToken, для bind — token выбранной строки. Передача поручений и выборочная отмена требуют актуальной impact.version в plan.",
         "x-access": "Старший администратор",
         "x-idempotency": "receipt",
         "parameters": [

@@ -16,6 +16,7 @@ unset TASKS_IN_MEMORY TASKS_WIDTH STOCK_IN_MEMORY STOCK_WIDTH REPORT_ONLY REPORT
 function ob3_run_server_tests() {
   .venv/bin/ruff check app tools tests
   .venv/bin/ruff format --check app tools tests
+  .venv/bin/python -m tools.contract --check
   local test_dir
   test_dir="$(mktemp -d "$PWD/tmp/pytest-XXXXXXXX")"
   # Preserve failed runs for diagnosis. On success remove only our new disposable databases.
@@ -29,6 +30,7 @@ function ob3_run_foundation_tests() {
   node tests/browser.mjs
   .venv/bin/python -m tools.browser_suite independent-ui
   .venv/bin/python -m tools.browser_suite affiliations-ui
+  .venv/bin/python -m tools.browser_suite manual-profile-ui
   ob3_run_bridge_tests
 }
 function ob3_run_rental_tests() {
@@ -68,6 +70,8 @@ case "$mode" in
     if [[ "$mode" == all ]]; then ob3_run_server_tests; fi
     ob3_run_foundation_tests
     ob3_run_pilot_tests
+    node tests/compact-ui.mjs
+    node tests/staff-archive-ui.mjs
     ob3_check_guides ;;
   server) ob3_run_server_tests ;;
   foundation) ob3_run_foundation_tests ;;

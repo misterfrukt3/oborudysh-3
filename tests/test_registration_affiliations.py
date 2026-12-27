@@ -64,7 +64,16 @@ async def test_two_parents_draft_review_and_resubmission(env):
     await senior.cmd(
         act, {"action": "return", "version": 3, "fields": ["squad"], "reason": "Поле недоступно"}, 422
     )
-    await senior.cmd(act, {"action": "approve", "version": 3, "level": "Стажёр", "reason": "Проверено"})
+    await senior.cmd(
+        act,
+        {
+            "action": "approve",
+            "version": 3,
+            "level": "Стажёр",
+            "reason": "Проверено",
+            "reviewToken": card["matches"]["reviewToken"],
+        },
+    )
     after = await author.get()
     assert after["me"]["profile"] == updated and not after["rights"]["admin"]
     assert not after["rights"]["special"]
@@ -119,12 +128,19 @@ async def test_first_login_missing_detail_requires_explicit_submission_and_revie
     form["faculty"] = faculty
     app = await author.cmd(REG, base)
     path = "/applications/" + str(app["number"])
-    match = (await senior.get(path))["matches"]["items"][0]
+    matches = (await senior.get(path))["matches"]
+    match = matches["items"][0]
     assert not match["eligible"] and match["diff"]["faculty"] == [faculty, None]
     assert not (await author.get())["rights"]["member"]
     await senior.cmd(
         path + "/actions",
-        {"action": "approve", "version": 1, "reason": "Подтверждено", "level": line[8]},
+        {
+            "action": "approve",
+            "version": 1,
+            "reason": "Подтверждено",
+            "level": line[8],
+            "reviewToken": matches["reviewToken"],
+        },
     )
     assert (await author.get())["me"]["profile"] == form
     assert not (await senior.cmd("/sync", {}))["issues"]
@@ -192,7 +208,16 @@ async def test_legacy_form_original_history_and_unfilled_child_review(env, drop_
         json.loads(await env.scalar("SELECT data FROM application_versions WHERE version=1"))
         == original
     )
-    await senior.cmd(act, {"version": 3, "action": "approve", "level": "Стажёр", "reason": "Проверено"})
+    await senior.cmd(
+        act,
+        {
+            "version": 3,
+            "action": "approve",
+            "level": "Стажёр",
+            "reason": "Проверено",
+            "reviewToken": revised["matches"]["reviewToken"],
+        },
+    )
     assert (await author.get())["me"]["profile"] == form
 
 
@@ -273,3 +298,137 @@ async def test_pending_draft_projects_renamed_department_without_filling_in_a_fa
         422,
     )
     assert set(failure["fields"]) == {"faculty"}
+
+
+async def pending_registration(env, actor):
+    author, senior = await env.actor(actor), await env.actor("senior")
+    if actor == "auto":
+        preview = await author.enroll()
+        assert preview["stage"] == "match"
+        await author.cmd(
+            REG,
+            {"action": "branch", "scenario": "wrong", "version": preview["me"]["version"]},
+        )
+        form = await author.get()
+        assert form["stage"] == "wrong"
+        receipt = await author.cmd(
+            REG,
+            {"action": "submit", "scenario": "wrong", "version": form["me"]["version"], "data": FORM},
+        )
+    else:
+        receipt = await author.submit(FORM)
+    path = f"/applications/{receipt['number']}"
+    return author, senior, path
+
+
+def approval(card):
+    token = card["matches"]["reviewToken"]
+    assert isinstance(token, str) and token
+    return {
+        "action": "approve",
+        "version": card["version"],
+        "level": "Стажёр",
+        "reason": "Состав сверили",
+        "reviewToken": token,
+    }
+
+
+async def assert_not_decided(env, author, path, original):
+    account = await author.get()
+    assert account["stage"] == "waiting" and not account["me"]["verified"]
+    assert account["me"]["profile"] is None
+    assert not any(account["rights"][key] for key in ("member", "admin", "senior", "special"))
+    for card in (account["application"], await author.get(path)):
+        assert "matches" not in card and "reviewToken" not in json.dumps(card)
+        assert card["version"] == original["version"] and card["status"] == "pending"
+        assert not card["review"] and not card["history"][-1]["review"]
+    assert await env.scalar("SELECT count(*) FROM reviews") == 0
+    assert await env.scalar("SELECT count(*) FROM dispute_resolutions WHERE user_id=?", author.uid) == 0
+
+
+async def assert_decided_once(env, author, senior, path, shown):
+    await senior.cmd(path + "/actions", approval(shown))
+    account = await author.get()
+    assert account["rights"]["member"] and not account["rights"]["admin"]
+    assert account["me"]["profile"] == FORM and account["me"]["source"] == "manual"
+    assert account["application"]["status"] == "approved"
+    assert account["application"]["version"] == shown["version"] + 1
+    assert "matches" not in account["application"] and "matches" not in await author.get(path)
+    assert await env.scalar("SELECT count(*) FROM reviews WHERE action='approve'") == 1
+
+
+async def test_initial_approval_requires_seen_comparison_even_without_candidates(env):
+    author, senior, path = await pending_registration(env, "new")
+    shown = await senior.get(path)
+    assert shown["matches"]["items"] == []
+    body = approval(shown)
+    body.pop("reviewToken")
+    for field in ("level", "reason"):
+        failure = await senior.cmd(path + "/actions", {**body, field: ""}, 422)
+        assert set(failure["fields"]) == {field}
+    await senior.cmd(path + "/actions", body, 409)
+    await assert_not_decided(env, author, path, shown)
+    await assert_decided_once(env, author, senior, path, await senior.get(path))
+
+
+@pytest.mark.parametrize(
+    "actor,key,index,relation",
+    [("auto", "r11", 9, "Совпадает Telegram ID"), ("nick", "r02", 10, "Только ник")],
+)
+async def test_initial_approval_rechecks_exact_and_weak_rows(env, actor, key, index, relation):
+    author, senior, path = await pending_registration(env, actor)
+    shown = await senior.get(path)
+    (first,) = shown["matches"]["items"]
+    assert first["key"] == key and first["relation"] == relation
+    table = await senior.get("/test-table")
+    line = next(r for r in table["data"]["rows"] if r[0] == key)
+    config = (await senior.get())["config"]
+    values = config["faculties" if index == 9 else "squads"]
+    line[index] = next(v for v in values if v != line[index])
+    await senior.cmd("/test-table", table, method="PUT")
+    await senior.cmd(path + "/actions", approval(shown), 409)
+    await assert_not_decided(env, author, path, shown)
+    fresh = await senior.get(path)
+    assert fresh["version"] == shown["version"]
+    assert fresh["matches"]["reviewToken"] != shown["matches"]["reviewToken"]
+    (current,) = fresh["matches"]["items"]
+    assert current["relation"] == relation and current["token"] != first["token"]
+    assert current["data"]["faculty" if index == 9 else "squad"] == line[index]
+    await assert_decided_once(env, author, senior, path, fresh)
+
+
+async def test_initial_approval_rechecks_loss_and_return_of_the_source(env):
+    author, senior, path = await pending_registration(env, "auto")
+    current = await senior.get(path)
+    original = current["matches"]
+    assert original["items"] and not original.get("error")
+    for available in (False, True):
+        table = await senior.get("/test-table")
+        table["data"]["available"] = available
+        await senior.cmd("/test-table", table, method="PUT")
+        await senior.cmd(path + "/actions", approval(current), 409)
+        await assert_not_decided(env, author, path, current)
+        fresh = await senior.get(path)
+        matches = fresh["matches"]
+        assert matches["reviewToken"] != current["matches"]["reviewToken"]
+        assert fresh["version"] == current["version"]
+        if available:
+            assert matches == original
+        else:
+            assert matches["error"] and matches["items"] == []
+        current = fresh
+    await assert_decided_once(env, author, senior, path, current)
+
+
+async def test_initial_approval_ignores_changes_to_unrelated_rows(env):
+    author, senior, path = await pending_registration(env, "nick")
+    shown = await senior.get(path)
+    assert [r["key"] for r in shown["matches"]["items"]] == ["r02"]
+    table = await senior.get("/test-table")
+    line = next(r for r in table["data"]["rows"] if r[0] == "r11")
+    before = line[3]
+    line[3] = "Северный"
+    assert line[3] != before
+    await senior.cmd("/test-table", table, method="PUT")
+    assert (await senior.get(path))["matches"] == shown["matches"]
+    await assert_decided_once(env, author, senior, path, shown)

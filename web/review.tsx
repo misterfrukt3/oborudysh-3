@@ -33,7 +33,10 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
   const [fields, setFields] = useState<string[]>([]),
     [errors, setErrors] = useState<Errors>({})
   const [template, setTemplate] = useState('')
+  const [reviewToken, setReviewToken] = useState<string>()
   const change = a.kind === 'change'
+  const changedSource =
+    mode === 'approve' && !change && (!reviewToken || reviewToken !== a.matches?.reviewToken)
   const config = useLoad<Settings>('/settings', b.revision)
   const incomplete = affiliations.filter(
     ({ parent, field, choices }) =>
@@ -53,6 +56,7 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
   ]
   const choose = (key: string) => {
     setMode(key)
+    setReviewToken(a.matches?.reviewToken)
     setFields([])
     setReason('')
     setErrors({})
@@ -71,6 +75,10 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
   }
   const submit = () => {
     const errs: Errors = {}
+    if (changedSource) {
+      fail({ general: 'Данные для сверки изменились. Закрой подтверждение и проверь совпадения.' })
+      return
+    }
     if (mode === 'approve' && blocked)
       errs.general = 'Данные изменились. Закрой подтверждение и проверь анкету.'
     if (mode === 'approve' && !change && !level) errs.level = 'Выбери уровень доступа'
@@ -93,7 +101,7 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
         version: a.version,
         action: mode,
         reason: explanation,
-        ...(mode === 'approve' ? (change ? {} : { level }) : { fields }),
+        ...(mode === 'approve' ? (change ? {} : { level, reviewToken }) : { fields }),
       },
       {
         message:
@@ -237,9 +245,15 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
                 }}
               />
             </Field>
-            {errors.general && <Notice tone="error">{errors.general}</Notice>}
+            {changedSource ? (
+              <Notice tone="error">
+                Данные для сверки изменились. Закрой подтверждение и проверь совпадения.
+              </Notice>
+            ) : errors.general ? (
+              <Notice tone="error">{errors.general}</Notice>
+            ) : null}
             <div className="dialog-actions">
-              <Submit>
+              <Submit disabled={changedSource}>
                 {mode === 'approve'
                   ? change
                     ? 'Применить изменения'
@@ -362,6 +376,9 @@ export function Review({ number }: { number: number }) {
             a.matches.items.map((r) => (
               <section className="stack tight subcard" key={r.key}>
                 <b>{r.relation}</b>
+                {r.disabled && (
+                  <Notice>Уровень из таблицы отключён. Автоматически подтвердить его нельзя.</Notice>
+                )}
                 <Facts data={r.data} username={r.username} label={a.head ? 'Глава' : undefined} />
                 <DiffRows diff={r.diff} before="Анкета" after="Таблица" />
               </section>

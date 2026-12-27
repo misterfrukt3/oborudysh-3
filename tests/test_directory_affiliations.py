@@ -121,7 +121,7 @@ def test_old_manual_resolution_survives_rename_only(trial):
     t.row("member")[7] = ["Дизайн"]
     t.publish()
     assert t.sync()["changed"] == 1
-    t.manage("member", "manual")
+    t.manage("member", "manual", token=t.card("member")["sync"]["manualToken"])
     rows, _ = t.as_user("senior", directory.read_sheet)
     legacy = rows[t.row("member")[0]]
     legacy["data"]["unit"] = ["Дизайн"]
@@ -170,3 +170,25 @@ def test_binding_and_preexisting_discrepancy_kept_across_rename(trial):
     assert t.sync()["changed"] == 1
     assert not t.card("member")["issueText"] and choice(t) == original
     assert t.card("member")["profile"]["unit"] == ["Прод"]
+
+
+def test_disabled_source_level_is_not_replaced_in_staff_comparison(trial):
+    t = trial
+    who = "member"
+    original = t.card(who)["profile"]
+    row = t.row(who)
+    row[8] = "Production"
+    row[4] = "Тамара"
+    t.publish()
+    assert t.sync()["issues"] == 1
+    card = t.card(who)
+    assert card["profile"] == original
+    (item,) = card["sync"]["items"]
+    assert item["disabled"] and item["exact"] and not item["eligible"]
+    assert "level" not in item["data"] and "level" not in item["diff"]
+    assert item["data"]["first"] == "Тамара"
+    assert item["diff"]["first"] == [original["first"], "Тамара"]
+    with pytest.raises(Problem) as failure:
+        t.manage(who, "bind", token=item["token"])
+    assert failure.value.status == 409
+    assert t.card(who)["profile"] == original

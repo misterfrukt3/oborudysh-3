@@ -96,12 +96,19 @@ def test_t16_unit_only_change_and_explanation_preserve_number(pilot):
         denied(p, "new", cmd, attempt, status=422)
         revised = {**attempt, "data": {**correction["data"], **change}, "explanation": reason}
         assert p.request("new", cmd, revised)["number"] == n
-        latest = p.request("senior", path)["history"][-1]
+        reviewed = p.request("senior", path)
+        latest = reviewed["history"][-1]
         assert set(latest["diff"]) == set(change) and latest["explanation"] == reason
     p.request(
         "senior",
         cmd,
-        {"action": "approve", "version": latest["version"], "reason": "Проверено", "level": "Стажёр"},
+        {
+            "action": "approve",
+            "version": latest["version"],
+            "reason": "Проверено",
+            "level": "Стажёр",
+            "reviewToken": reviewed["matches"]["reviewToken"],
+        },
     )
     boot = p.request("new", "bootstrap")
     assert boot["stage"] == "member" and boot["me"]["profile"]["level"] == "Стажёр"

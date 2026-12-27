@@ -140,6 +140,8 @@ export type Review = {
 }
 export type Matches = {
   error?: string
+  manualToken?: string
+  reviewToken?: string
   items: {
     key: string
     username: string
@@ -147,6 +149,7 @@ export type Matches = {
     relation: string
     disabled: boolean
     eligible: boolean
+    exact: boolean
     token: string
     diff: Diff
   }[]

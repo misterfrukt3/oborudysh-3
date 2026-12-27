@@ -163,8 +163,14 @@ async def test_private_application_and_receipt(client, actor):
     viewer = await login(client, actor)
     await viewer.get(path, 404)
     await viewer.get(f"/operations/{key}", 404)
+    senior = await login(client, "senior")
+    seen = await senior.get(path)
+    assert "matches" not in original and seen["version"] == original["version"]
+    # Even possession of the current review token cannot replace staff rights.
     await viewer.write(
-        path + "/actions", {**DECISION, "version": original["version"]}, expected=(403, 404)
+        path + "/actions",
+        {**DECISION, "version": original["version"], "reviewToken": seen["matches"]["reviewToken"]},
+        expected=(403, 404),
     )
     for endpoint in ("/bootstrap", "/registration"):
         assert FORM["note"] not in json.dumps(await viewer.get(endpoint), ensure_ascii=False)
@@ -306,7 +312,9 @@ async def test_revocation_also_covers_open_card_and_previous_key(client):
         },
     )
     await senior.write(
-        path + "/actions", {**DECISION, "version": pending["version"]}, expected=(403, 404)
+        path + "/actions",
+        {**DECISION, "version": pending["version"], "reviewToken": pending["matches"]["reviewToken"]},
+        expected=(403, 404),
     )
     await senior.write(path + "/actions", action, key=key, expected=(403, 404))
     await senior.get(f"/operations/{key}", (403, 404))
@@ -326,7 +334,14 @@ async def test_second_senior_cannot_overwrite_first_decision(client):
     author, path = await submit_manual(client)
     first, second = await login(client, "senior"), await login(client, "second")
     open_first, open_second = await first.get(path), await second.get(path)
-    await first.write(path + "/actions", {**DECISION, "version": open_first["version"]})
+    await first.write(
+        path + "/actions",
+        {
+            **DECISION,
+            "version": open_first["version"],
+            "reviewToken": open_first["matches"]["reviewToken"],
+        },
+    )
     approved = await first.get(path)
     await second.write(
         path + "/actions",

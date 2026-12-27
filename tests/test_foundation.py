@@ -344,8 +344,17 @@ async def test_denial_resubmit_approval_does_not_infer_staff(env):
             "explanation": "Это мой отдел",
         },
     )
+    reviewed = await s.get(f"/applications/{response['number']}")
+    assert reviewed["version"] == posted["version"]
     await s.cmd(
-        p, {"action": "approve", "version": posted["version"], "level": "Стажёр", "reason": "Проверено"}
+        p,
+        {
+            "action": "approve",
+            "version": posted["version"],
+            "level": "Стажёр",
+            "reason": "Проверено",
+            "reviewToken": reviewed["matches"]["reviewToken"],
+        },
     )
     after = await a.get()
     assert len(after["application"]["history"]) == 2 and after["application"]["number"] == app["number"]

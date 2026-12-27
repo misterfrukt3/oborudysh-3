@@ -21,7 +21,7 @@ from .common import (
     timestamp,
     units,
 )
-from .directory import bind, review_matches, save_profile, sync
+from .directory import bind, confirm_manual, review_matches, sync
 
 SCOPES = {
     "equipment": "Техника",
@@ -295,7 +295,7 @@ def manage(c, uid, b):
         if action == "bind":
             bind(c, u, b.get("token"))
         else:
-            save_profile(c, u, json.loads(u["profile"]), source="manual")
+            confirm_manual(c, u, b.get("token"))
         c.audit(uid, "Источник данных изменён", {"reason": reason, "source": action})
         message = "Подтверждён источник данных профиля."
     else:

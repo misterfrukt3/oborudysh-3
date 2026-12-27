@@ -13,6 +13,7 @@ from .common import (
     conflict,
     deny,
     differences,
+    digest,
     field_errors,
     hidden,
     iso,
@@ -331,6 +332,15 @@ def get_application(c, number):
     return a
 
 
+def comparison(c, u, data):
+    """The reviewer decides against the exact and weak matches seen with this submission."""
+    matches = review_matches(c, u, data)
+    source = matches.pop("manualToken")
+    shown = sorted((item["token"], item["relation"]) for item in matches["items"])
+    matches["reviewToken"] = digest(packed([source, data, shown, matches.get("error")]))
+    return matches
+
+
 def card(c, a, *, staff=False):
     u = c.user(a["user_id"])
     if staff:
@@ -397,7 +407,7 @@ def card(c, a, *, staff=False):
         obj.update(
             {
                 "id": u["id"],
-                "matches": review_matches(c, u, obj["data"]),
+                "matches": comparison(c, u, obj["data"]),
                 "profile": json.loads(u["profile"]) if u["profile"] else None,
                 "submittedUsername": a["username"],
                 "head": bool(u["head"]),
@@ -515,7 +525,7 @@ def decide(c, a, b):
         )[0]
     )
     if action == "approve":
-        only(b, "version", "action", "reason", *([] if change else ["level"]))
+        only(b, "version", "action", "reason", *([] if change else ["level", "reviewToken"]))
         # A previous release may have accepted parent organizations alone.
         # Keep the submitted snapshot intact and require correction before approval.
         data = current_units(data)
@@ -548,6 +558,8 @@ def decide(c, a, b):
         if change:
             save_profile(c, u, {**data, "level": json.loads(u["profile"])["level"]})
         else:
+            if b.get("reviewToken") != comparison(c, u, data)["reviewToken"]:
+                conflict("Данные для сверки изменились. Открой анкету заново и проверь совпадения.")
             save_profile(c, u, {**data, "level": level}, source="manual")
     c.sql(
         "INSERT INTO reviews VALUES(?,?,?,?,?,?,?,?)",
