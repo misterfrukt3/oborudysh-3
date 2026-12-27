@@ -1,5 +1,6 @@
 // Reload a real page in the middle of an uncertain submission, before and after the server commit.
 import assert from 'node:assert/strict'
+import { repeatCommand } from './repeat-command.mjs'
 import { chromium, webkit } from 'playwright'
 const site = new URL(process.env.BASE_URL)
 assert(site.protocol === 'http:' && site.hostname === '127.0.0.1')
@@ -71,11 +72,12 @@ async function draft(room, label) {
   await p.locator('#field-org').selectOption({ label: 'Media BMSTU' })
 }
 async function uncertain() {
-  await hit(send)
-  await p
-    .getByText(/Связь прервалась/)
-    .first()
-    .waitFor()
+  await repeatCommand(p, button(send), 'rental/bookings', () =>
+    p
+      .getByText(/Связь прервалась/)
+      .first()
+      .waitFor(),
+  )
   const records = await p.evaluate(() =>
     Object.entries(sessionStorage).filter(([k]) => k.startsWith('ob3.retry.')),
   )
@@ -92,8 +94,13 @@ try {
   assert.equal(await title.inputValue(), 'Кадр')
   assert.equal(writes.length, 1)
   assert(checks.length >= 2)
-  await hit(send)
-  await p.getByRole('heading', { name: 'Студия 626 №1' }).waitFor()
+  await repeatCommand(
+    p,
+    button(send),
+    'rental/bookings',
+    () => p.getByRole('heading', { name: 'Студия 626 №1' }).waitFor(),
+    { after: true },
+  )
   assert.equal(writes.length, 2)
   assert.equal(writes[0].key, writes[1].key)
   assert(checks.every((k) => k === writes[0].key))

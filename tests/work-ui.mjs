@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline'
 import { mkdirSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
+import { repeatCommand } from './repeat-command.mjs'
 
 const root = resolve('tmp/work-screens')
 mkdirSync(root, { recursive: true })
@@ -86,10 +87,23 @@ const run = async (engine, browser, width, theme) => {
   page.on('pageerror', (e) => errors.push(e.message))
   let offline = false,
     failedUploads = 0,
-    recoveredUploads = 0
+    recoveredUploads = 0,
+    uploadKey = '',
+    missesAfterReload = 0
   page.on('response', (r) => {
-    if (offline && r.status() === 404 && new URL(r.url()).pathname.includes('/operations/')) return
-    if (r.status() >= 400) errors.push([r.status(), new URL(r.url()).pathname])
+    const path = new URL(r.url()).pathname
+    // After losing an upload before commit a 404 for this precise receipt is expected,
+    // both before reloading and when explicitly resuming the same photo.
+    if (
+      r.status() === 404 &&
+      uploadKey &&
+      !recoveredUploads &&
+      path === '/api/v3/operations/' + uploadKey
+    ) {
+      if (!offline) missesAfterReload++
+      return
+    }
+    if (r.status() >= 400) errors.push([r.status(), path.replace(/operations\/.+$/, 'operations')])
   })
   await page.route('**/*', (r) => {
     if (new URL(r.request().url()).origin === server.url) return r.continue()
@@ -159,14 +173,20 @@ const run = async (engine, browser, width, theme) => {
     await click(rows.nth(0).getByRole('button', { name: '№1', exact: true }))
     await click(rows.nth(1).getByRole('button', { name: '№2', exact: true }))
     await check('issue')
-    await click('Выдать')
-    await page.getByText('Сейчас на руках', { exact: true }).waitFor()
+    const repeat = (caption, result) =>
+      repeatCommand(
+        page,
+        btn(caption),
+        'work/1',
+        () => page.getByText(result, { exact: true }).first().waitFor(),
+        { after: true },
+      )
+    await repeat('Выдать', 'Сейчас на руках')
     await click(page.locator('.wk-check').first())
     assert(await btn('Принять часть').isDisabled())
     await upload()
     await check('partial')
-    await click('Принять часть')
-    await page.getByText('1 шт.', { exact: true }).waitFor()
+    await repeat('Принять часть', '1 шт.')
     await click(page.getByText('Разрешить самостоятельную сдачу', { exact: true }))
     await click('Разрешить одну сдачу')
     await btn('Отозвать разрешение').waitFor()
@@ -176,6 +196,9 @@ const run = async (engine, browser, width, theme) => {
     assert.equal(await page.getByText('Шкаф 5', { exact: true }).count(), 0)
     const photoPath = server.url + '/api/v3/work/1/photos'
     await page.route(photoPath, (r) => {
+      const current = r.request().headers()['idempotency-key']
+      if (!uploadKey) uploadKey = current
+      if (!current || current !== uploadKey) errors.push('Неверный ключ возобновления фото')
       if (offline) {
         failedUploads++
         return r.abort('failed')
@@ -197,13 +220,13 @@ const run = async (engine, browser, width, theme) => {
     await page.reload()
     await page.locator('.wk-frame img').waitFor()
     assert.equal(await page.locator('.wk textarea').first().inputValue(), 'Комплект на стойке')
+    assert.equal(missesAfterReload, 1)
     assert.equal(recoveredUploads, 1)
     await click('Отправить на проверку')
     await page.getByText('Фото от автора', { exact: true }).waitFor()
     await open('admin', 'work/1')
     await click(page.locator('.wk-check').first())
-    await click('Принять комплект')
-    await page.getByText('Проверка завершена. Бронь закрыта.', { exact: true }).waitFor()
+    await repeat('Принять комплект', 'Проверка завершена. Бронь закрыта.')
     await check('closed')
     await click('К брони')
     await page.waitForURL(/#booking\/1$/)

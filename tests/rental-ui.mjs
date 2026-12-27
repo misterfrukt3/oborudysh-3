@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { repeatCommand } from './repeat-command.mjs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
@@ -190,8 +191,9 @@ async function scenario(browser, engine, width, theme) {
     await p.locator('.toast').waitFor({ state: 'hidden' })
     await p.getByRole('button', { name: 'Отправить заявку', exact: true }).scrollIntoViewIfNeeded()
     await check(p, '06-confirm', true)
-    await hit(p, 'Отправить заявку')
-    await title(p, 'Техника №1')
+    await repeatCommand(p, locate(p, 'Отправить заявку'), 'rental/bookings', () => title(p, 'Техника №1'), {
+      after: true,
+    })
     await seen(p, 'Ожидает согласования')
     await check(p, '07-booking', true)
     assert(!(await p.getByText(/Хронология/).count()))
@@ -199,7 +201,16 @@ async function scenario(browser, engine, width, theme) {
     await title(s, 'Техника №1')
     await check(s, '08-staff', true)
     await hit(s, 'Согласовать и взять')
-    await hit(s, s.locator('dialog .primary'))
+    await repeatCommand(
+      s,
+      s.locator('dialog .primary'),
+      'rental/booking/1',
+      async () => {
+        await s.locator('dialog').waitFor({ state: 'hidden' })
+        await seen(s, 'Согласована')
+      },
+      { after: true },
+    )
     await seen(p, 'Согласована')
     await check(p, '09-approved', true)
     await hit(p, 'Изменить заявку')
@@ -239,8 +250,13 @@ async function scenario(browser, engine, width, theme) {
     assert.equal(await p.locator('#field-title').inputValue(), 'Разговор с гостем')
     assert.equal(await locate(p, 'Белый фон').getAttribute('aria-pressed'), 'true')
     await check(p, '12-details', true)
-    await hit(p, 'Отправить заявку')
-    await title(p, 'Студия 626 №2')
+    await repeatCommand(
+      p,
+      locate(p, 'Отправить заявку'),
+      'rental/bookings',
+      () => title(p, 'Студия 626 №2'),
+      { after: true },
+    )
     await p
       .getByText(/09:00 – 15:00/)
       .first()
