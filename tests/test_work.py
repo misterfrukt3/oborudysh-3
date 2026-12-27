@@ -638,16 +638,22 @@ async def test_assembly_is_live_grouped_private_and_read_only(w):
     assert (await w.user.get(path))["held"][0]["number"] == 5
 
 
-async def test_curator_can_grant_single_use_permit_when_receiver_is_other_staff(w):
+async def test_transferred_receiver_can_grant_single_use_permit(w):
     path = await issue(w)
-    await w.app[STORE].call(
-        lambda c: c.sql("UPDATE bookings SET receiver=?,version=version+1", w.tech.uid)
+    await w.senior.cmd(
+        "/rental/booking/1",
+        {
+            "action": "assign",
+            "version": (await w.senior.get(path))["version"],
+            "slot": "receiver",
+            "target": w.tech.uid,
+        },
     )
     opts = {"place": "В рубке", "until": iso(w.now + 300)}
-    assert "permit" not in (await w.tech.get(path))["actions"]
-    await run(w.tech, path, "permit", 403, **opts)
-    await run(w.admin, path, "permit", **opts)
-    await run(w.tech, path, "revoke", 403)
+    assert "permit" not in (await w.admin.get(path))["actions"]
+    await run(w.admin, path, "permit", 403, **opts)
+    await run(w.tech, path, "permit", **opts)
+    await run(w.admin, path, "revoke", 403)
     await run(w.user, path, "submit", photos=[await photo(w.user, path, "submit")])
     await run(w.tech, path, "receive", units=[6])
     assert not (await w.user.get(path))["permit"]
@@ -664,10 +670,11 @@ async def test_real_split_visits_and_review_permissions(w):
     assert "issue" not in (await w.tech.get(path))["actions"]
     await run(w.tech, path, "issue", 403, units=[unit(6)])
     await run(w.admin, path, "issue", units=[unit(6), unit(7)])
-    await run(w.admin, path, "extra", units=[unit(8)])
-    review = (await w.admin.get(path))["reviews"][0]
-    await run(w.tech, path, "review", 403, event=review["id"], accept=True)
-    await run(w.admin, path, "review", event=review["id"], accept=True)
+    await run(w.admin, path, "extra", 403, units=[unit(8)])
+    await run(w.tech, path, "extra", units=[unit(8)])
+    review = (await w.tech.get(path))["reviews"][0]
+    await run(w.admin, path, "review", 403, event=review["id"], accept=True)
+    await run(w.tech, path, "review", event=review["id"], accept=True)
     opts = {"place": "У стойки", "until": iso(w.now + 300)}
     await run(w.admin, path, "permit", 403, **opts)
     await run(w.tech, path, "permit", **opts)
@@ -745,3 +752,61 @@ async def test_reports_use_actual_visits_one_card_and_separate_return_photos(w):
         )
         == "#Оборудование #Оборудование_1 #Возврат"
     )
+
+
+@pytest.mark.parametrize("urgent", [True, False])
+async def test_revoke_after_issue_reassigns_actual_followups_not_historical_issuer(w, urgent):
+    path = await issue(w)
+    await run(w.admin, path, "extra", units=[unit(8)])
+    old = await w.admin.get(path)
+    user = await w.senior.get("/people/" + str(w.admin.uid))
+    impact = user["impact"]
+    assert "receiver:1" in {j["key"] for j in impact["jobs"]}
+    plan = {
+        "urgent": urgent,
+        "version": impact["version"],
+        "targets": {} if urgent else {"receiver:1": w.tech.uid},
+    }
+    await w.senior.manage(
+        w.admin, {"action": "rights", "staff": "none", "head": False, "mediaTech": False, "plan": plan}
+    )
+    await w.admin.cmd(path, {"version": old["version"], "action": "extra", "units": [unit(10)]}, 403)
+    if urgent:
+        assert "extra" not in (await w.senior.get(path))["actions"]
+        await w.tech.cmd(
+            "/rental/booking/1",
+            {"action": "take", "version": (await w.tech.get(path))["version"], "slot": "receiver"},
+        )
+    assert {"extra", "exchange", "review", "permit", "receive"} <= set(
+        (await w.tech.get(path))["actions"]
+    )
+    assert {"extra", "exchange", "review", "permit", "receive"} <= set(
+        (await w.senior.get(path))["actions"]
+    )
+    await w.senior.manage(
+        w.admin, {"action": "rights", "staff": "admin", "head": False, "mediaTech": False}
+    )
+    assert not set((await w.admin.get(path))["actions"]) & {
+        "extra",
+        "review",
+        "exchange",
+        "permit",
+        "receive",
+    }
+    await run(w.tech, path, "review", event=old["reviews"][0]["id"], accept=True)
+    await run(
+        w.senior,
+        path,
+        "exchange",
+        old=6,
+        units=[unit(9)],
+        photos=[await photo(w.senior, path, "exchange")],
+    )
+    await run(w.tech, path, "extra", units=[unit(10)])
+    final = (await w.tech.get(path))["reviews"][0]["id"]
+    await run(w.senior, path, "review", event=final, accept=True)
+    await run(w.tech, path, "receive", units=[7, 8, 9, 10], photos=[await photo(w.tech, path)])
+    assert await w.scalar("SELECT issuer FROM holdings WHERE unit_id=6") == w.admin.uid
+    assert await w.scalar("SELECT receiver FROM holdings WHERE unit_id=6") == w.senior.uid
+    assert await w.scalar("SELECT issuer FROM holdings WHERE unit_id=10") == w.tech.uid
+    assert (await w.user.get(path))["status"] == "closed"

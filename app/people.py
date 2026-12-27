@@ -2,6 +2,7 @@
 
 import json
 
+from . import handoff
 from .access import allow, restrictions, rights, starts, summary
 from .common import (
     LEVELS,
@@ -50,10 +51,17 @@ def item(c, u, senior):
         if not senior:
             return {"id": u["id"], "verified": False, "profile": None, "version": u["version"]}
         data["pending"] = True
+    if u["staff"] != "none":
+        data.update(handoff.counters(c, u["id"]))
     if senior:
         data.update(
             {
                 "restricted": bool(restrictions(c, u["id"])),
+                "channelCheck": bool(
+                    c.one(
+                        "SELECT 1 FROM staff_channel_checks WHERE user_id=? AND done IS NULL", u["id"]
+                    )
+                ),
                 "issue": bool(c.one("SELECT 1 FROM discrepancies WHERE user_id=?", u["id"])),
                 "lastSeen": iso(u["last_seen"]),
             }
@@ -89,6 +97,7 @@ def detail(c, uid):
     issue = c.one("SELECT * FROM discrepancies WHERE user_id=?", uid)
     data.update(
         {
+            "impact": handoff.preview(c, uid),
             "restrictions": restrictions(c, uid),
             "history": c.history(uid),
             "grantAt": iso(u["since"]),
@@ -163,7 +172,7 @@ def grants(c, u, staff, head, tech, reason):
 
 
 def restrict(c, u, b, reason):
-    only(b, "action", "version", "scopes", "until", "reason", "replace")
+    only(b, "action", "version", "scopes", "until", "reason", "replace", "cancel", "plan")
     scopes = b.get("scopes")
     if not strings(scopes) or not scopes or set(scopes) - set(SCOPES):
         field_errors({"scopes": "Выбери область ограничения"})
@@ -174,6 +183,7 @@ def restrict(c, u, b, reason):
         field_errors({"until": "Укажи будущую дату и время по Москве"})
     if "account" in scopes:
         protect_last(c, u)
+    handoff.apply(c, u, b, full="account" in scopes and u["staff"] != "none", allow_cancel=True)
     if b.get("replace") is not None:
         lift(c, u, b["replace"], reason)
     for scope in dict.fromkeys(scopes):
@@ -211,6 +221,9 @@ def manage(c, uid, b):
     require_version(b, u["version"])
     reason = note(b.get("reason"))
     action = b.get("action")
+    if action == "channel_check":
+        only(b, "action", "version", "check")
+        return handoff.confirm(c, uid, b.get("check"))
     if action == "sync":
         only(b, "action", "version")
         return sync(c, uid)
@@ -222,7 +235,14 @@ def manage(c, uid, b):
         deny()
     message = "Права изменились. Проверь доступ в профиле."
     if action == "rights":
-        only(b, "action", "version", "staff", "head", "mediaTech", "reason")
+        only(b, "action", "version", "staff", "head", "mediaTech", "reason", "plan")
+        handoff.apply(
+            c,
+            u,
+            b,
+            full=b.get("staff") == "none" and u["staff"] != "none",
+            partial=b.get("staff") == "admin" and u["staff"] == "senior",
+        )
         grants(c, u, b.get("staff"), b.get("head"), b.get("mediaTech"), reason)
     elif action == "level":
         only(b, "action", "version", "level", "reason")
@@ -243,13 +263,23 @@ def manage(c, uid, b):
         message = "Уровень доступа изменён. Открой профиль."
     elif action == "restrict":
         restrict(c, u, b, reason)
-        message = "Доступ ограничен. " + reason
+        from .schedule import moscow
+
+        expiry = timestamp(b.get("until"))
+        term = moscow(expiry).strftime("до %d.%m.%Y %H:%M мск") if expiry is not None else "без срока"
+        labels = ", ".join(SCOPES[k] for k in b["scopes"])
+        contacts = c.cfg["contacts"] or [c.cfg["fallback"]]
+        message = (
+            f"Доступ ограничен · {labels} · {term}. {reason} Можно вернуть технику, сдать начатую студию и обратиться за помощью. Связь — "
+            + ", ".join("@" + x["username"] for x in contacts)
+        )
     elif action == "lift":
         only(b, "action", "version", "restriction", "reason")
         lift(c, u, b.get("restriction"), reason)
         message = "Ограничение снято. Открой профиль."
     elif action == "archive":
-        only(b, "action", "version", "reason")
+        only(b, "action", "version", "reason", "plan", "cancel")
+        handoff.apply(c, u, b, full=u["staff"] != "none", allow_cancel=True)
         if u["staff"] != "none" or u["head"] or u["media_tech"]:
             grants(c, u, "none", False, False, reason)
         c.sql("UPDATE users SET archived=? WHERE id=?", c.now, uid)
@@ -272,6 +302,7 @@ def manage(c, uid, b):
         bad()
     if action not in ("bind", "manual"):
         c.sql("UPDATE users SET version=version+1 WHERE id=?", uid)
+    handoff.refresh(c, uid)
     version = u["version"] + 1
     c.notify(f"account:{uid}:{version}", uid, message)
     return {"version": version}

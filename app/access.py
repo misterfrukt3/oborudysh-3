@@ -161,6 +161,10 @@ def expire(c: Context):
     for r in c.all("SELECT * FROM restrictions WHERE ended IS NULL AND until_at<=?", c.now):
         c.sql("UPDATE restrictions SET ended=? WHERE id=?", r["until_at"], r["id"])
         c.sql("UPDATE users SET version=version+1 WHERE id=?", r["user_id"])
+        if r["scope"] == "account":
+            from .handoff import reactivated
+
+            reactivated(c, r["user_id"])
         n = c.audit(
             r["user_id"], "Срок ограничения истёк", {"scope": r["scope"], "until": iso(r["until_at"])}
         )

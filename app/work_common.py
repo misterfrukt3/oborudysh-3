@@ -183,24 +183,24 @@ def allowed(c, row, action):
     elif action in ("permit", "revoke"):
         access.allow(c, "admin")
         # При разделении визитов общего куратора нет. Разрешение относится к приёму.
-        curator = row["curator"] or core.assigned(row, "receiver")
+        curator = core.assigned(row, "receiver")
         if c.uid != curator and not access.rights(c)["senior"]:
             deny()
         if action == "permit" and "receiver" in d.get("reconfirm", []):
             conflict("Сначала подтверди назначение на новое время.")
     elif action == "review":
         access.allow(c, "admin")
-        curator = core.assigned(row, "opener")
+        curator = core.assigned(row, "receiver")
         if c.uid == row["user_id"] or (curator and c.uid != curator and not access.rights(c)["senior"]):
             deny()
     else:
         access.allow(c, "admin")
-        slot = "opener" if action in ("open", "issue", "extra", "offer", "withdraw") else "receiver"
-        if not assigned(c, row, slot) or (action == "exchange" and not assigned(c, row, "opener")):
+        # После выдачи opener хранит прошлый визит. Для всех дальнейших действий
+        # отвечает текущий куратор приёма, включая передачу коллегам после отзыва.
+        slot = "opener" if action in ("open", "issue", "offer", "withdraw") else "receiver"
+        if not assigned(c, row, slot):
             deny()
-        if slot in d.get("reconfirm", []) or (
-            action == "exchange" and "opener" in d.get("reconfirm", [])
-        ):
+        if slot in d.get("reconfirm", []):
             conflict("Сначала подтверди назначение на новое время.")
     if row["closed_at"] is not None:
         conflict("Бронь уже завершена.")
@@ -234,8 +234,8 @@ def allowed(c, row, action):
                 conflict("Время студии ещё не наступило.")
             return
     if action in ("issue", "offer", "accept", "extra", "exchange"):
-        opener = core.assigned(row, "opener")
-        if not equip or not opener or not access.rights(c, c.user(opener))["admin"]:
+        curator = core.assigned(row, "receiver" if action in ("extra", "exchange") else "opener")
+        if not equip or not curator or not access.rights(c, c.user(curator))["admin"]:
             conflict("Для выдачи нужен действующий куратор.")
         if not access.rights(c, c.user(row["user_id"]))["member"] or any(
             r["scope"] in {"all", "equipment"} for r in access.restrictions(c, row["user_id"])
@@ -309,7 +309,7 @@ def operation(c, row, action, *, changes=None, details=None, message=None, photo
     )
     if review:
         c.sql("INSERT INTO work_reviews(booking_id,version) VALUES (?,?)", n, version)
-        recipient = core.assigned(row, "opener")
+        recipient = core.assigned(row, "receiver")
         if recipient and recipient != row["user_id"] and access.rights(c, c.user(recipient))["admin"]:
             c.notify(
                 f"work-review:{n}:{version}",
