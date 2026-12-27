@@ -393,3 +393,121 @@ def test_transfer_and_loss_have_distinct_time_actor_and_never_look_like_a_return
         assert events[2]["booking"] == first
 
     exercise(scenario)
+
+
+def _repair_shortages(c, uid):
+    return {r["id"]: r["shortage"] for r in get(c, f"units/{uid}")["bookings"]}
+
+
+@pytest.mark.parametrize(
+    ("removed", "delay", "short"), [(1, 600, False), (2, 600, True), (2, 1799, True), (2, 1800, False)]
+)
+def test_repair_forecast_counts_only_preparation_of_remaining_units(exercise, removed, delay, short):
+    def scenario(c):
+        previous = book(c, NOW - 3600, NOW, {"1": 1})
+        accept(c, issue(c, previous, 1, NOW - 3600), NOW)
+        start = NOW + delay
+        end = start + 3600
+        target = book(c, start, end, {"1": 1})
+        assert _repair_shortages(c, removed) == {target: short}
+        assert available(c, 1, start, end, exclude=target) == (1 if delay < 1800 else 2)
+        unit(c, removed, "state", state="repair", reason="Проверка крепления")
+        assert (available(c, 1, start, end, exclude=target) == 0) is short
+        assert _repair_shortages(c, removed) == {target: short}
+        assert c.one("SELECT status FROM bookings WHERE id=?", target)["status"] == "approved"
+
+    exercise(scenario)
+
+
+def test_removing_recent_return_does_not_skip_other_reservations_or_actual_holders(exercise):
+    def scenario(c):
+        previous = book(c, NOW - 3600, NOW, {"1": 1})
+        accept(c, issue(c, previous, 1, NOW - 3600), NOW)
+        target = book(c, NOW + 600, NOW + 3600, {"1": 1})
+        competing = book(c, NOW + 1200, NOW + 2400, {"1": 1}, owner="tech")
+        assert _repair_shortages(c, 1) == {target: True, competing: True}
+        c.sql("UPDATE bookings SET closed_at=?,status='cancelled' WHERE id=?", NOW, competing)
+        assert _repair_shortages(c, 1) == {target: False}
+        issued = book(c, NOW - 600, NOW + 900, {"1": 1}, owner="tech")
+        h = issue(c, issued, 2, NOW - 600)
+        assert _repair_shortages(c, 1) == {issued: False, target: True}
+        accept(c, h, NOW)
+        assert _repair_shortages(c, 1) == {target: True}
+        assert c.one("SELECT count(*) FROM holdings WHERE received=?", NOW)[0] == 2
+
+    exercise(scenario)
+
+
+def test_repair_forecast_preserves_preparation_after_the_next_booking(exercise):
+    def scenario(c):
+        first = book(c, NOW + 600, NOW + 1200, {"1": 1})
+        second = book(c, NOW + 3000, NOW + 3900, {"1": 1}, owner="tech")
+        assert _repair_shortages(c, 1) == {first: False, second: False}
+        c.sql("UPDATE bookings SET starts=starts-1 WHERE id=?", second)
+        assert _repair_shortages(c, 1) == {first: True, second: True}
+
+    exercise(scenario)
+
+
+def test_repair_forecast_releases_the_loan_limit_before_physical_preparation(exercise):
+    def scenario(c):
+        uid = c.one("SELECT id FROM units WHERE model_id=11 AND number=5")[0]
+        first = book(c, NOW + 600, NOW + 1200, {"11": 3})
+        second = book(c, NOW + 1200, NOW + 3900, {"11": 3}, owner="tech")
+        # Twelve cards, but the rental limit permits only three simultaneous loans.
+        assert _repair_shortages(c, uid) == {first: False, second: False}
+        c.sql("UPDATE bookings SET starts=starts-1 WHERE id=?", second)
+        assert _repair_shortages(c, uid) == {first: True, second: True}
+
+    exercise(scenario)
+
+
+def test_one_forecast_for_many_bookings_matches_real_availability_after_repair(exercise):
+    from app.stock_registry import repair_impact
+
+    def scenario(c):
+        def forecast():
+            calls = 0
+
+            def trace(statement):
+                nonlocal calls
+                if statement.lstrip().upper().startswith(("SELECT", "WITH")):
+                    calls += 1
+
+            c.db.set_trace_callback(trace)
+            try:
+                impact = repair_impact(c, uid)
+            finally:
+                c.db.set_trace_callback(None)
+            return {r["id"]: r["shortage"] for r in impact["bookings"]}, calls
+
+        uid, other, held = [
+            r[0] for r in c.all("SELECT id FROM units WHERE model_id=3 ORDER BY number LIMIT 3")
+        ]
+        original = book(c, NOW - 3600, NOW + 2000, {"3": 3}, owner="tech")
+        accept(c, issue(c, original, uid, NOW - 3600), NOW)
+        accept(c, issue(c, original, other, NOW - 3600), NOW - 600)
+        issue(c, original, held, NOW - 3600)
+        targets = {}
+        for i in range(60):
+            a = NOW + 600 + i * 1200
+            b = a + 600 + 300 * (i % 4)
+            count = 1 + (i % 3)
+            state = ("approved", "pending", "correction")[i % 3]
+            n = book(c, a, b, {"3": count}, status=state)
+            if state == "correction":
+                c.sql("UPDATE bookings SET due=? WHERE id=?", NOW + 300, n)
+            targets[n] = (a, b, count)
+            if i == 0:
+                single, baseline = forecast()
+                assert single == {original: False, n: False}
+        preview, total = forecast()
+        assert total == baseline and total <= 6
+        assert set(preview) == {original, *targets}
+        assert preview[original] is False and set(preview.values()) == {False, True}
+        unit(c, uid, "state", state="repair", reason="Устранить люфт")
+        for n, (a, b, count) in targets.items():
+            assert preview[n] == (available(c, 3, a, b, exclude=n) < count)
+        assert _repair_shortages(c, uid) == preview
+
+    exercise(scenario)

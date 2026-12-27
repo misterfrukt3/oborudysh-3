@@ -34,6 +34,7 @@ from .stock_engine import (
     fold,
     models,
     quantity,
+    repair_shortages,
     stock_intervals,
 )
 from .stock_units import ICONS, act, add_units, boolean, get_unit, id_number, passport, photo, text
@@ -308,11 +309,14 @@ def edit_model(c, b, mid=None):
 
 
 def affected(c, mids, start=None, end=None):
+    return [entry for entry, _ in _affected(c, mids, start, end)]
+
+
+def _affected(c, mids, start=None, end=None):
     if not mids:
-        return []
+        return
     start = c.now if start is None else start
     end = OPEN_END if end is None else end
-    results = []
     for row in c.all(
         """SELECT b.*,u.profile,
          CASE WHEN b.issue_at IS NOT NULL THEN (SELECT json_group_array(i.model_id)
@@ -329,7 +333,7 @@ def affected(c, mids, start=None, end=None):
         keyset = {int(k) for k in json.loads(row["model_ids"])}
         match = sorted(keyset.intersection(mids))
         if match:
-            results.append(
+            yield (
                 {
                     "id": row["id"],
                     "displayNo": row["ref_no"],
@@ -341,9 +345,9 @@ def affected(c, mids, start=None, end=None):
                     "ends": iso(row["ends"]),
                     "models": match,
                     "status": row["status"],
-                }
+                },
+                row,
             )
-    return results
 
 
 def model_action(c, mid, b):
@@ -591,24 +595,22 @@ def repair_impact(c, uid):
     unit = get_unit(c, uid)
     mid = unit["model_id"]
     row = get_model(c, mid)
-    candidates = affected(c, {mid})
+    candidates = []
+    requests = {}
+    for entry, booking in _affected(c, {mid}):
+        candidates.append(entry)
+        if booking["issue_at"] is None and booking["ends"] > c.now:
+            requests[booking["id"]] = (
+                booking["starts"],
+                booking["ends"],
+                json.loads(booking["items"])[str(mid)],
+            )
+    left = row["ready"]
     if unit["state"] == "ready" and not unit["missing"]:
-        left = max(0, row["ready"] - 1)
-    else:
-        left = row["ready"]
+        left = max(0, left - 1)
+    short = repair_shortages(c, {**dict(row), "ready": left}, uid, requests)
     for entry in candidates:
-        booking = c.one("SELECT * FROM bookings WHERE id=?", entry["id"])
-        start, end = booking["starts"], booking["ends"]
-        if booking["issue_at"] is not None or end <= c.now:
-            entry["shortage"] = False
-            continue
-        model = {**dict(row), "ready": left}
-        parts = stock_intervals(
-            model, demand(c, start, end + PREP, booking["id"], mid), start, end + PREP, rental_end=end
-        )
-        entry["shortage"] = min(p["available"] for p in parts) < json.loads(booking["items"]).get(
-            str(mid), 0
-        )
+        entry["shortage"] = entry["id"] in short
     return {
         "bookings": candidates,
         "token": digest(packed([uid, unit["version"], row["version"], left, candidates])),

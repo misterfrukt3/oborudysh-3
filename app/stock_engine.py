@@ -3,6 +3,7 @@
 import json
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 
 from . import access
@@ -143,11 +144,15 @@ def base_model(model):
     }
 
 
-def demand(c, start, end, exclude=None, model_id=None, *, selected=None):
+def demand(
+    c, start, end, exclude=None, model_id=None, *, selected=None, withdrawn_unit=None, reserved=None
+):
     """Two independent counters. A unit cools down, a rental slot is released on receipt.
 
     Numbered issues replace the planned composition. Returned numbers never stay reserved
     for the rest of the original period, even when a sibling is under review.
+    A repair preview removes a physical unit from supply, so its preparation must
+    not use up a second unit. It still counts as a loan until actual receipt.
     """
     if model_id is not None:
         selected = {model_id}
@@ -167,7 +172,7 @@ def demand(c, start, end, exclude=None, model_id=None, *, selected=None):
             line[min(last, end)][1] -= count
 
     for row in c.all(
-        """SELECT b.starts,b.ends,b.items FROM bookings b WHERE b.kind='equipment'
+        """SELECT b.id,b.starts,b.ends,b.items FROM bookings b WHERE b.kind='equipment'
         AND b.closed_at IS NULL AND b.status IN ('pending','approved','correction')
         AND (b.status!='correction' OR b.due IS NULL OR b.due>?)
         AND b.issue_at IS NULL AND b.starts<? AND b.ends>?
@@ -183,6 +188,8 @@ def demand(c, start, end, exclude=None, model_id=None, *, selected=None):
             mid = int(key)
             if selected is None or mid in selected:
                 add(mid, row["starts"], row["ends"], count)
+                if reserved is not None:
+                    reserved.add(row["id"])
     for row in c.all(
         f"""SELECT h.unit_id,h.issued,h.received,b.ends,b.id,b.data,u.model_id,({ELIGIBLE}) AS physical
             FROM holdings h JOIN units u ON u.id=h.unit_id JOIN bookings b ON h.booking_id=b.id
@@ -203,8 +210,42 @@ def demand(c, start, end, exclude=None, model_id=None, *, selected=None):
             release = (
                 OPEN_END if c.now >= row["ends"] else max(row["ends"], eta if type(eta) is int else 0)
             )
-        add(row["model_id"], row["issued"], release, 1, row["physical"])
+        physical = row["physical"] and row["unit_id"] != withdrawn_unit
+        add(row["model_id"], row["issued"], release, 1, physical)
     return events
+
+
+def repair_shortages(c, model, uid, requests):
+    """Check all pending handovers against one snapshot of the remaining stock."""
+    if not requests:
+        return set()
+    start = min(a for a, _, _ in requests.values())
+    end = max(b for _, b, _ in requests.values()) + PREP
+    reserved = set()
+    events = demand(c, start, end, model_id=model["id"], withdrawn_unit=uid, reserved=reserved)
+    line = events.get(model["id"], {})
+    times = sorted({start, *line})
+    physical, loans = [], []
+    used = rented = 0
+    for at in times:
+        units, slots = line.get(at, (0, 0))
+        used += units
+        rented += slots
+        physical.append(used)
+        loans.append(rented)
+
+    short = set()
+    for booking, (a, b, count) in requests.items():
+        # A live reservation is already included throughout its own rental
+        # and preparation. Only add the requested quantity if absent.
+        extra = 0 if booking in reserved else count
+        first = bisect_right(times, a) - 1
+        if (
+            max(physical[first : bisect_left(times, b + PREP)]) + extra > model["ready"]
+            or max(loans[first : bisect_left(times, b)]) + extra > model["rental_limit"]
+        ):
+            short.add(booking)
+    return short
 
 
 def stock_intervals(model, events, start, end, closures=(), *, rental_end=None):
