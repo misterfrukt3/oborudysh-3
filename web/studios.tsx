@@ -30,6 +30,8 @@ import {
 import { Durations, minute, type ClockWindow } from './clockInput'
 
 const rooms: Room[] = ['626', '628']
+// The details step has no clock inputs to highlight.
+const reviewHint = (fields: Record<string, string>) => fields.start || fields.end || fields.needs
 const mins = (v: string) => {
   const [h, m] = time(v).split(':').map(Number)
   return h * 60 + m
@@ -231,6 +233,14 @@ export default function Studios({ original, stale }: { original?: Booking; stale
     exclude: original?.number,
     needs: d.needs,
   })
+  // Keep the rejection through a failed refresh. Only a fresh server check
+  // can replace it when the staff restore the original hours or equipment.
+  useEffect(() => {
+    if (query.pending || query.error || !query.data || !reviewHint(errors)) return
+    const { start, end, needs, ...other } = errors
+    setErrors(other)
+    warn('')
+  }, [query.pending, query.error, query.data, errors])
   const rule = cfg.data?.data[d.kind]
   const selection = useRef<HTMLDivElement>(null)
   const patch = (v: Partial<StudioDraft & { date: string }>) => {
@@ -297,10 +307,10 @@ export default function Studios({ original, stale }: { original?: Booking; stale
         original ? { ...common, action: 'edit', version: original.version } : { ...common, title, org },
         {
           onError: (e) => {
-            warn(e.message)
+            warn(e.code === 'FIELDS' && reviewHint(e.fields) ? '' : e.message)
             setErrors(e.fields)
             query.retry()
-            focusField(Object.keys(e.fields)[0] || 'form')
+            focusField(e.fields.start || e.fields.end ? 'period' : Object.keys(e.fields)[0] || 'form')
           },
         },
       )
@@ -326,6 +336,14 @@ export default function Studios({ original, stale }: { original?: Booking; stale
       </div>
     )
   const plan = query.data
+  const startError = plan.fields.start || errors.start
+  const endError = plan.fields.end || errors.end
+  const editTime = () => {
+    when(false)
+    if (startError || endError) focusField(startError ? 'start' : 'end')
+  }
+  const hint =
+    error || reviewHint(errors) || (plan.code === 'FIELDS' ? reviewHint(plan.fields) : plan.error)
   const unavailable = cfg.data.blocked[d.kind]
   const changed =
     !!original &&
@@ -356,7 +374,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
           set={(start) => patch({ start })}
           windows={windows(false)}
           step={rule.quickStep}
-          error={plan.fields?.start}
+          error={startError}
           id="start"
         />
         <When
@@ -368,7 +386,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
           id="end"
           windows={windows(true)}
           step={rule.quickStep}
-          error={d.start && d.end && !valid ? 'Конец должен быть позже начала.' : plan.fields?.end}
+          error={d.start && d.end && !valid ? 'Конец должен быть позже начала.' : endError}
         />
       </div>
       <Durations value={d} free={slots} minimum={rule.minimum} set={(end) => patch({ end })} sameDay />
@@ -463,13 +481,14 @@ export default function Studios({ original, stale }: { original?: Booking; stale
                 Для техники нужна отдельная заявка. Выбор фона в студии не резервирует переносной фон.
               </small>
             </section>
-            <div className="panel stack">
+            <div className="panel stack" id="field-period">
               <h2>Проверь время</h2>
-              <ReviewPeriod value={d} choose={() => when(false)} />
+              <ReviewPeriod value={d} choose={editTime} />
               {original && <ReviewChange original={original} value={d} added={!!changed} />}
+              {query.error && hint && hint !== query.error && <Notice tone="error">{hint}</Notice>}
               <PlanNotices
                 plan={plan}
-                error={query.error || error}
+                error={query.error || hint}
                 pick={!query.error ? (v) => select(d.kind, v) : undefined}
               />
               {query.error && (
@@ -485,7 +504,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
                 {busy ? 'Отправляем…' : original ? 'Сохранить изменения' : 'Отправить заявку'}
                 <ChevronRight size={19} />
               </Button>
-              <Button kind="secondary" onClick={() => when(false)}>
+              <Button kind="secondary" onClick={editTime}>
                 <Clock3 size={18} />
                 Изменить время
               </Button>

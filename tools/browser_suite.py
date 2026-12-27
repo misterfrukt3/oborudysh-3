@@ -65,6 +65,7 @@ async def run(name):
         if name in {
             "kits-ui",
             "clock-ui",
+            "schedule-ui",
             "resilience-ui",
             "receipts-ui",
             "recipient-ui",
@@ -131,6 +132,7 @@ if __name__ == "__main__":
             "guide",
             "kits-ui",
             "clock-ui",
+            "schedule-ui",
             "resilience-ui",
             "receipts-ui",
             "recipient-ui",

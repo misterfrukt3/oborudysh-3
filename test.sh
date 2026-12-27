@@ -10,7 +10,7 @@ case "$mode" in
 esac
 [[ -x .venv/bin/python && -x node_modules/.bin/playwright ]] || ./setup.sh
 # A full run always uses all engines and fresh loopback servers.
-unset SUITE ENGINE WIDTH CASE TEST_ENGINE TEST_WIDTH WORK_ENGINE WORK_WIDTH HANDOFF_ENGINE HANDOFF_WIDTH
+unset SUITE ENGINE WIDTH THEME CASE TEST_ENGINE TEST_WIDTH WORK_ENGINE WORK_WIDTH HANDOFF_ENGINE HANDOFF_WIDTH
 unset TASKS_IN_MEMORY STOCK_IN_MEMORY STOCK_WIDTH REPORT_ONLY REPORT_ENGINES REPORT_BUILD BASE_URL
 ./tools/npm.sh run build
 function ob3_run_server_tests() {
@@ -30,6 +30,7 @@ function ob3_run_rental_tests() {
   node tests/rental-ui.mjs
   .venv/bin/python -m tools.browser_suite kits-ui
   .venv/bin/python -m tools.browser_suite clock-ui
+  .venv/bin/python -m tools.browser_suite schedule-ui
   .venv/bin/python -m tools.browser_suite recipient-ui
   .venv/bin/python -m tools.browser_suite catalog-ui
   .venv/bin/python -m tools.browser_suite resilience-ui
