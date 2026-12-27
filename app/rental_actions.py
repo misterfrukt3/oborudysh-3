@@ -1,0 +1,559 @@
+"""State changes before handover. All reads and writes here use the same SQLite transaction."""
+
+import json
+
+from . import access
+from . import rental_cart as cart
+from . import schedule as sc
+from .booking_core import assigned, booking, commit, key, name, notice, record
+from .common import (
+    bad,
+    conflict,
+    deny,
+    field_errors,
+    iso,
+    limited,
+    only,
+    packed,
+    require_version,
+    strings,
+)
+
+STAFF = {
+    "approve",
+    "approve_take",
+    "take",
+    "assign",
+    "release",
+    "transfer",
+    "answer_transfer",
+    "confirm",
+    "propose",
+    "decline",
+    "correct",
+    "cancel_staff",
+}
+SLOTS = ("opener", "receiver")
+
+
+def extras(c, b, room):
+    needs = b.get("needs", [])
+    if (
+        not strings(needs)
+        or len(set(needs)) != len(needs)
+        or set(needs) - set(sc.settings(c)[room]["needs"])
+    ):
+        field_errors({"needs": "Проверь выбранные потребности студии."})
+    assist = limited(
+        b.get("assistance", ""),
+        400,
+        "assistance",
+        multiline=True,
+        required=bool({"Помощь Media Tech", "Другое"} & set(needs)),
+    )
+    return {"needs": needs, "assistance": assist if needs else ""}
+
+
+def alert_team(c, row, message):
+    route = f"booking/{row['id']}"
+    target = sc.settings(c)[row["kind"]].get("approval", "admin")
+    for r in c.all("SELECT user_id,staff FROM grants WHERE staff!='none'"):
+        if r["user_id"] != c.uid and (target == "admin" or r["staff"] == "senior"):
+            c.notify(
+                f"booking:decision:{row['id']}:{row['version']}",
+                r["user_id"],
+                f"№{row['id']} · {message}",
+                route,
+                staff=True if target == "senior" else "admin",
+            )
+
+
+def create(c, b):
+    access.allow(c, "member")
+    kind = b.get("kind")
+    if kind not in sc.KINDS:
+        bad()
+    gear = kind == "equipment"
+    only(b, "kind", *cart.COMMON, *((*cart.GEAR, "draftVersion") if gear else cart.ROOM))
+    title = limited(b.get("title", ""), 100, "title", required=True)
+    note = limited(b.get("note", ""), 400, "note", multiline=True)
+    org = limited(b.get("org", ""), 120, "org", required=True)
+    profile = json.loads(c.me["profile"])
+    if org not in profile["org"]:
+        field_errors({"org": "Выбери одну из подтверждённых организаций."})
+    if gear:
+        cart.check_gear(c, b)
+        cart_version = cart.draft(c)["version"]
+        if type(b.get("draftVersion", 0)) is not int or b.get("draftVersion", 0) != cart_version:
+            conflict("Комплект уже изменился или был отправлен. Обнови корзину.")
+        ext = {"kit": b.get("kit"), "own": b.get("own", []), "initialItems": b["items"]}
+    else:
+        ext = extras(c, b, kind)
+    start, end = sc.period(b)
+    sc.check(
+        c,
+        kind,
+        start,
+        end,
+        items=b.get("items"),
+        responsible=b.get("responsible", False),
+        needs=ext.get("needs"),
+    )
+    n = c.sql(
+        """INSERT INTO bookings(user_id,kind,starts,ends,title,org,note,purpose,responsible,items,linked,data,created,updated)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        c.uid,
+        kind,
+        start,
+        end,
+        title,
+        org,
+        note,
+        b.get("purpose", ""),
+        b.get("responsible", False),
+        packed(b.get("items", {})),
+        b.get("linked"),
+        packed({**ext, "submittedAt": c.now, "orgs": profile["org"], "units": profile.get("unit", [])}),
+        c.now,
+        c.now,
+    ).lastrowid
+    row = booking(c, n)
+    if gear:
+        cart.save(c, {"version": cart_version, "data": None})
+    alert_team(c, row, "Новая заявка. Требуется решение.")
+    return record(
+        c,
+        row,
+        "Заявка отправлена",
+        {
+            "title": title,
+            "org": org,
+            "start": iso(start),
+            "end": iso(end),
+            "items": b.get("items", {}),
+            "needs": ext.get("needs", []),
+        },
+    )
+
+
+def offer(c, row):
+    return c.one("SELECT * FROM schedule_offers WHERE booking_id=?", row["id"])
+
+
+def scope_changes(c, row, slot, uid):
+    if slot not in ("both", *SLOTS):
+        bad()
+    changes = {}
+    slots = SLOTS if slot == "both" else (slot,)
+    # Materialise both visits on any split. NULL should never inherit a removed curator.
+    a, b = (assigned(row, k) for k in SLOTS)
+    if "opener" in slots and not row["issue_at"]:
+        a = uid
+    if "receiver" in slots:
+        b = uid
+    changes.update(opener=a, receiver=b, curator=a if a == b else None)
+    if row["issue_at"] and slot == "opener":
+        conflict("Выдача уже состоялась.")
+    c.sql(
+        """UPDATE transfers SET ended=? WHERE booking_id=? AND ended IS NULL
+        AND (slot=? OR slot='both' OR ?='both')""",
+        c.now,
+        row["id"],
+        slot,
+        slot,
+    )
+    data = json.loads(row["data"])
+    changes["data"] = {
+        "reconfirm": [s for s in data.get("reconfirm", []) if s not in slots],
+        "desk": [s for s in data.get("desk", []) if s not in slots],
+    }
+    return changes
+
+
+def reassign(c, row, b):
+    action = b["action"]
+    only(b, "action", "version", "slot", "target", "accept", "invite")
+    p = access.rights(c)
+    if not p["admin"]:
+        deny()
+    slot = b.get("slot", "both")
+    if slot not in ("both", *SLOTS):
+        bad()
+    if action == "answer_transfer":
+        invitation = c.one(
+            "SELECT * FROM transfers WHERE id=? AND booking_id=? AND ended IS NULL AND recipient=?",
+            key(b.get("invite")),
+            row["id"],
+            c.uid,
+        )
+        if not invitation:
+            conflict("Приглашение больше не действует.")
+        slot = invitation["slot"]
+    slots = [s for s in SLOTS if slot in ("both", s) and not (row["issue_at"] and s == "opener")]
+    if not slots:
+        conflict("Эта передача уже завершена.")
+    owners = {assigned(row, s) for s in slots}
+    uid = c.uid
+    if action == "take":
+        if row["status"] not in ("approved", "issued", "returned", "problem"):
+            conflict("Дождись согласования.")
+        if owners != {None}:
+            conflict("На встречу уже назначен сотрудник.")
+        label = "Сотрудник взял задачу"
+    elif action == "assign":
+        access.allow(c, "senior")
+        uid = key(b.get("target"))
+        label = "Назначен сотрудник"
+    elif action == "answer_transfer":
+        if owners != {invitation["sender"]}:
+            conflict("Назначение уже изменилось.")
+        if type(b.get("accept")) is not bool:
+            bad()
+        if not b["accept"]:
+            c.sql("UPDATE transfers SET ended=? WHERE id=?", c.now, invitation["id"])
+            c.notify(
+                f"transfer:reject:{invitation['id']}",
+                invitation["sender"],
+                f"Коллега отказался от передачи №{row['id']}.",
+                f"booking/{row['id']}",
+                staff="admin",
+            )
+            return commit(c, row, "Отказ от передачи коллеге", detail={"slot": slot})
+        label = "Передача коллеге подтверждена"
+    else:
+        if owners != {c.uid}:
+            deny()
+        if action == "transfer":
+            uid = key(b.get("target"))
+            if uid == c.uid or not c.user(uid) or not access.rights(c, c.user(uid))["admin"]:
+                deny()
+            if c.one(
+                "SELECT id FROM transfers WHERE booking_id=? AND ended IS NULL AND (slot=? OR slot='both' OR ?='both')",
+                row["id"],
+                slot,
+                slot,
+            ):
+                conflict("Передача уже предложена.")
+            i = c.sql(
+                "INSERT INTO transfers(booking_id,slot,sender,recipient,created) VALUES(?,?,?,?,?)",
+                row["id"],
+                slot,
+                c.uid,
+                uid,
+                c.now,
+            ).lastrowid
+            c.notify(
+                f"transfer:{i}",
+                uid,
+                f"Предлагают задачу №{row['id']} · {row['title']}. {sc.fmt(row['starts'])} — {sc.fmt(row['ends'])}.",
+                f"booking/{row['id']}",
+                staff="admin",
+            )
+            return commit(c, row, "Предложена передача", detail={"target": uid, "slot": slot})
+        if action == "confirm":
+            if type(b.get("accept")) is not bool:
+                bad()
+            pending = json.loads(row["data"]).get("reconfirm", [])
+            if not set(slots).issubset(pending):
+                conflict("Подтверждение уже не требуется.")
+            uid = c.uid if b["accept"] else None
+            label = "Новое время подтверждено" if uid else "Нужен новый исполнитель"
+        elif action == "release":
+            uid = None
+            label = "Встреча в свободной очереди"
+        else:
+            bad()
+    if uid and (not c.user(uid) or not access.rights(c, c.user(uid))["admin"]):
+        deny()
+    if action != "confirm" and owners == {uid}:
+        conflict("Сотрудник уже назначен.")
+    changes = scope_changes(c, row, slot, uid)
+    result = commit(
+        c,
+        row,
+        label,
+        changes=changes,
+        detail={"slot": slot},
+        message=f"{label}. {name(c, uid) or 'Ожидается назначение'}.",
+    )
+    for who in (owners | {uid}) - {None, c.uid}:
+        c.notify(
+            f"assignment:{row['id']}:{row['version']}",
+            who,
+            f"№{row['id']} · {label}.",
+            f"booking/{row['id']}",
+            staff="admin",
+        )
+    return result
+
+
+def check_option(c, row, option):
+    only(option, "start", "end", "kind")
+    kind = option.get("kind", row["kind"])
+    if (kind == "equipment") != (row["kind"] == "equipment") or kind not in sc.KINDS:
+        bad()
+    start, end = sc.period(option)
+    if (start, end, kind) == (row["starts"], row["ends"], row["kind"]):
+        bad("Предложи другое время или помещение.")
+    sc.check(
+        c,
+        kind,
+        start,
+        end,
+        user=c.user(row["user_id"]),
+        existing=row,
+        items=json.loads(row["items"]),
+        responsible=bool(row["responsible"]),
+    )
+    return {"kind": kind, "start": iso(start), "end": iso(end)}
+
+
+def editable(c, row):
+    return (
+        row["status"] in ("pending", "approved", "correction")
+        and not row["issue_at"]
+        and not row["closed_at"]
+        and (row["kind"] == "equipment" or c.now < row["starts"])
+    )
+
+
+def edit(c, row, b, *, accepted=None):
+    if not editable(c, row):
+        conflict("Эту бронь больше нельзя редактировать.")
+    if row["status"] == "correction" and row["user_id"] != c.uid:
+        deny()
+    gear = row["kind"] == "equipment"
+    if gear:
+        only(b, "action", "version", "items", "note", "start", "end", "purpose", "kind", "own")
+    else:
+        only(b, "action", "version", "note", "start", "end", "kind", "needs", "assistance")
+    kind = b.get("kind", row["kind"])
+    if kind not in sc.KINDS or (kind == "equipment") != gear:
+        bad()
+    start, end = sc.period(b) if "start" in b or "end" in b else (row["starts"], row["ends"])
+    moved = (start, end, kind) != (row["starts"], row["ends"], row["kind"])
+    note = limited(b.get("note", row["note"]), 400, "note", multiline=True)
+    data = json.loads(row["data"])
+    old = json.loads(row["items"])
+    items = cart.items(b.get("items", old), optional=not gear)
+    update = {}
+    changes = {"kind": kind, "starts": start, "ends": end, "note": note}
+    if gear:
+        purpose = b.get("purpose", row["purpose"])
+        if purpose not in (*sc.PURPOSES, ""):
+            bad()
+        changes["purpose"] = purpose
+        changes["items"] = items
+        if "own" in b:
+            cart.check_gear(c, {"items": items, "own": b["own"]})
+            update["own"] = b["own"]
+        added = any(q > old.get(m, 0) for m, q in items.items())
+    else:
+        update = extras(c, {**data, **b}, kind)
+        added = bool(set(update["needs"]) - set(data.get("needs", []))) or (
+            bool(update["assistance"]) and update["assistance"] != data.get("assistance", "")
+        )
+    if (
+        not moved
+        and items == old
+        and note == row["note"]
+        and changes.get("purpose", row["purpose"]) == row["purpose"]
+        and all(data.get(k) == v for k, v in update.items())
+    ):
+        conflict("Пока ничего не изменилось.")
+    sc.check(
+        c,
+        kind,
+        start,
+        end,
+        user=c.user(row["user_id"]),
+        existing=row,
+        items=items,
+        responsible=bool(row["responsible"]),
+        needs=update.get("needs"),
+    )
+    reset = moved or added or row["status"] == "correction"
+    if reset:
+        changes.update(status="pending", approved_at=None, approved_by=None, due=None)
+        update.update(submittedAt=c.now, repeat=True, reason="")
+    if moved:
+        c.sql("DELETE FROM schedule_offers WHERE booking_id=?", row["id"])
+        c.sql("UPDATE transfers SET ended=? WHERE booking_id=? AND ended IS NULL", c.now, row["id"])
+        update["reconfirm"] = [
+            s for s in SLOTS if assigned(row, s) and assigned(row, s) not in (accepted, c.uid)
+        ]
+        update["desk"] = []
+    changes["data"] = update
+    msg = "Изменения сохранены. " + (
+        "Нужно повторное согласование." if reset else "Решение осталось прежним."
+    )
+    result = commit(c, row, "Изменены условия", changes=changes, message=msg, detail={"repeat": reset})
+    fresh = booking(c, row["id"])
+    notice(c, fresh, msg, staff=True, event="details")
+    if reset:
+        alert_team(c, fresh, "Требуется повторное согласование.")
+    return result
+
+
+def close(c, row, status, reason):
+    label = {
+        "cancelled": "Бронь отменена",
+        "declined": "В заявке отказано",
+        "expired": "Срок доработки истёк",
+    }[status]
+    msg = label + ". Резерв освобождён." + (" " + reason if reason else "")
+    result = commit(
+        c,
+        row,
+        label,
+        changes={"status": status, "closed_at": c.now, "due": None, "data": {"reason": reason}},
+        message=msg,
+        detail={"reason": reason},
+    )
+    notice(c, row, msg, staff=True, event="close")
+    return result
+
+
+def tick(c):
+    cart.expire(c)
+    for row in c.all(
+        "SELECT * FROM bookings WHERE status='correction' AND due<=? AND closed_at IS NULL", c.now
+    ):
+        close(c, row, "expired", "")
+
+
+def act(c, n, b):
+    row = booking(c, n)
+    require_version(b, row["version"])
+    action = b.get("action")
+    if not isinstance(action, str):
+        bad()
+    p = access.rights(c)
+    me = c.uid == row["user_id"]
+    gear = row["kind"] == "equipment"
+    if not me or action in STAFF:
+        access.allow(c, "admin")
+    if row["closed_at"] or (row["due"] and row["due"] <= c.now):
+        conflict("Бронь закрыта или срок исправления истёк.")
+    if action in ("take", "assign", "release", "transfer", "answer_transfer", "confirm"):
+        return reassign(c, row, b)
+    if action == "edit":
+        return edit(c, row, b)
+    if action == "accept_offer":
+        only(b, "action", "version", "index", "needs", "assistance")
+        suggestion = offer(c, row)
+        if not me:
+            deny()
+        if not suggestion:
+            conflict("Предложение уже снято.")
+        options = json.loads(suggestion["options"])
+        i = b.get("index")
+        if type(i) is not int or not 0 <= i < len(options):
+            bad()
+        optional = {k: b[k] for k in ("needs", "assistance") if k in b}
+        return edit(c, row, {**options[i], **optional}, accepted=suggestion["actor"])
+    if row["issue_at"] or row["status"] not in ("approved", "pending", "correction"):
+        conflict("После передачи используй возврат.")
+    assigned_ids = {assigned(row, s) for s in SLOTS} - {None}
+    decision = p["admin"] and (gear or p[sc.settings(c)[row["kind"]]["approval"]])
+    started = not gear and c.now >= row["starts"]
+    if action in ("cancel", "cancel_staff", "decline"):
+        only(b, "action", "version", "reason")
+        if action == "cancel":
+            if not me or started:
+                deny()
+            reason = ""
+        else:
+            if started and not p["senior"]:
+                deny()
+            if action == "decline" and not decision:
+                deny()
+            if action == "cancel_staff" and not gear and c.uid not in assigned_ids and not p["senior"]:
+                deny()
+            if gear and assigned_ids and c.uid not in assigned_ids and not p["senior"]:
+                deny()
+            reason = limited(b.get("reason", ""), 400, "reason", required=True, multiline=True)
+        return close(c, row, "declined" if action == "decline" else "cancelled", reason)
+    if started:
+        conflict("Время начала уже прошло.")
+    if action == "correct":
+        only(b, "action", "version", "reason")
+        if not decision:
+            deny()
+        if row["status"] == "correction" or offer(c, row):
+            conflict("Сначала дождись ответа на предыдущий запрос.")
+        reason = limited(b.get("reason", ""), 400, "reason", required=True, multiline=True)
+        due = c.now + 8 * 3600
+        result = commit(
+            c,
+            row,
+            "Возврат на доработку",
+            changes={
+                "status": "correction",
+                "due": due,
+                "approved_at": None,
+                "approved_by": None,
+                "data": {"reason": reason},
+            },
+            message=f"Исправь заявку до {sc.fmt(due)}. {reason} Через 8 часов резерв освободится.",
+        )
+        notice(c, row, "Заявку вернули на доработку.", staff=True, event="correct")
+        return result
+    if row["status"] == "correction":
+        conflict("Заявка на доработке.")
+    if action == "propose":
+        only(b, "action", "version", "reason", "options")
+        if not gear and not p["senior"] and c.uid not in assigned_ids:
+            deny()
+        reason = limited(b.get("reason", ""), 400, "reason", required=True, multiline=True)
+        if not isinstance(b.get("options"), list) or not 1 <= len(b["options"]) <= 10:
+            bad()
+        options = [check_option(c, row, o) for o in b["options"]]
+        c.sql(
+            "INSERT OR REPLACE INTO schedule_offers VALUES(?,?,?,?,?)",
+            row["id"],
+            c.uid,
+            packed(options),
+            reason,
+            c.now,
+        )
+        return commit(
+            c,
+            row,
+            "Предложен перенос",
+            detail={"options": options, "reason": reason},
+            message=f"Предложили другое время. {reason} Исходный резерв сохранён.",
+        )
+    if action in ("approve", "approve_take"):
+        only(b, "action", "version")
+        if not decision:
+            deny()
+        if row["status"] != "pending" or offer(c, row):
+            conflict("Проверь решение и предложение переноса.")
+        sc.check(
+            c,
+            row["kind"],
+            row["starts"],
+            row["ends"],
+            user=c.user(row["user_id"]),
+            existing=row,
+            items=json.loads(row["items"]),
+            responsible=bool(row["responsible"]),
+            needs=json.loads(row["data"]).get("needs"),
+        )
+        changes = {"approved_by": c.uid, "approved_at": c.now, "status": "approved"}
+        if action == "approve_take":
+            if assigned_ids:
+                conflict("Уже есть ответственный.")
+            changes.update(curator=c.uid, opener=c.uid, receiver=c.uid)
+        msg = "Заявка согласована. "
+        if action == "approve_take":
+            msg += "Куратор — " + name(c, c.uid) + "."
+        elif not assigned_ids:
+            msg += "Ожидается назначение куратора."
+        else:
+            msg += "Встречи указаны в карточке."
+        return commit(
+            c, row, "Заявка согласована", changes=changes, message=msg, detail={"approved": True}
+        )
+    bad()
