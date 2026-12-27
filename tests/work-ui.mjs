@@ -9,23 +9,17 @@ import assert from 'node:assert/strict'
 
 const root = resolve('tmp/work-screens')
 mkdirSync(root, { recursive: true })
-const isolated = process.env.WORK_ISOLATED === '1'
-assert(
-  existsSync(resolve(isolated ? 'tmp/work-render/dist-pilot/index.html' : 'dist-pilot/index.html')),
-  'Сначала выполни npm run build.',
-)
+assert(existsSync(resolve('dist-pilot/index.html')), 'Сначала выполни npm run build.')
 const bootstrap = `
 from app import http,auth
 from app.common import ROOT,packed
 from aiohttp import web
-import tempfile,asyncio,signal,sys
+import tempfile,asyncio,signal
 from pathlib import Path
 from datetime import datetime,UTC
 
 now=int(datetime(2027,1,5,11,tzinfo=UTC).timestamp())
 async def main():
-    if sys.argv[1]=='isolated':
-        http.ROOT=ROOT/'tmp'/'work-render'
     with tempfile.TemporaryDirectory(dir=ROOT/'tmp',prefix='work-ui-') as folder:
         app=http.create_app(Path(folder)/'check.sqlite',demo=True,clock=lambda:now,background=False)
         def seed(c):
@@ -55,11 +49,9 @@ async def main():
 asyncio.run(main())
 `
 const start = async () => {
-  const p = spawn(
-    resolve('.venv/bin/python'),
-    ['-B', '-c', bootstrap, isolated ? 'isolated' : 'compiled'],
-    { stdio: ['ignore', 'pipe', 'inherit'] },
-  )
+  const p = spawn(resolve('.venv/bin/python'), ['-B', '-c', bootstrap], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
   const rl = createInterface({ input: p.stdout })
   const url = await Promise.race([
     once(rl, 'line').then((v) => v[0]),
@@ -154,12 +146,9 @@ const run = async (engine, browser, width, theme) => {
     await page.locator('.wk-frame img').first().waitFor()
   }
   try {
-    if (isolated) await open('admin', 'work/1')
-    else {
-      await page.goto(server.url + '/?as=admin#booking/1')
-      await click('Собрать комплект и выдать')
-      await page.locator('.wk').waitFor()
-    }
+    await page.goto(server.url + '/?as=admin#booking/1')
+    await click('Собрать комплект и выдать')
+    await page.locator('.wk').waitFor()
     await click(page.getByText('Собрать комплект', { exact: true }))
     await page.getByText('Шкаф 5', { exact: true }).waitFor()
     await page.getByText('Полка 2', { exact: true }).waitFor()
@@ -216,11 +205,9 @@ const run = async (engine, browser, width, theme) => {
     await click('Принять комплект')
     await page.getByText('Проверка завершена. Бронь закрыта.', { exact: true }).waitFor()
     await check('closed')
-    if (!isolated) {
-      await click('К брони')
-      await page.waitForURL(/#booking\/1$/)
-      await page.locator('.wk').waitFor({ state: 'detached' })
-    }
+    await click('К брони')
+    await page.waitForURL(/#booking\/1$/)
+    await page.locator('.wk').waitFor({ state: 'detached' })
     await open('tech', 'work/2')
     assert.equal(await btn('Подтвердить приём').count(), 0)
     await open('member', 'work/2')
