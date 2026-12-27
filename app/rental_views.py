@@ -31,13 +31,21 @@ def contact(c, uid):
     return {"name": name(c, uid), "username": u["username"]}
 
 
-def status(row):
-    d = json.loads(row["data"])
-    if row["kind"] != "equipment" and row["status"] == "issued":
+def _label(kind, state, data):
+    if kind != "equipment" and state == "issued":
         return "Студия открыта"
-    if row["status"] == "pending" and d.get("repeat"):
+    if state == "pending" and json.loads(data).get("repeat"):
         return "На повторном согласовании"
-    return LABELS.get(row["status"], "На проверке")
+    return LABELS.get(state, "На проверке")
+
+
+def status(row):
+    return _label(row["kind"], row["status"], row["data"])
+
+
+def _mine_match(q, number, title, org, kind, state, data):
+    label = _label(kind, state, data)
+    return q in f"{number} {title} {org} {kind} {label}".casefold()
 
 
 def guidance(c, row, suggestion=None):
@@ -132,26 +140,26 @@ def mine(c, *, history=False, cursor=None, q="", kind="", state="", after=None, 
                 bad()
             clauses.append(k)
             args.append(value)
+    if q:
+        # Keep Unicode case folding and the same public fields as the card. Do not fetch
+        # model names in a separate query for every non-matching booking.
+        c.db.create_function("mine_match", 7, _mine_match, deterministic=True)
+        c.db.create_function(
+            "mine_contains", 2, lambda needle, text: needle in text.casefold(), deterministic=True
+        )
+        clauses.append("""(mine_match(?, id, title, org, kind, status,
+                                      CASE WHEN status='pending' THEN data END)
+            OR (items!='{}' AND EXISTS (
+                SELECT 1 FROM json_each(bookings.items) item JOIN models m ON m.id=item.key
+                WHERE mine_contains(?, m.name)
+            )))""")
+        args.extend((q, q))
     query = "SELECT * FROM bookings WHERE " + " AND ".join(clauses) + " ORDER BY id DESC"
-    if history and not q:
-        query += " LIMIT " + str(limit + 1)
-    rows = []
-    for row in c.sql(query, *args):
-        if (
-            q
-            and q
-            not in f"{row['id']} {row['title']} {row['org']} {row['kind']} {status(row)}".casefold()
-        ):
-            if not any(
-                q in m[0].casefold()
-                for m in c.all(
-                    "SELECT name FROM models WHERE id IN (SELECT key FROM json_each(?))", row["items"]
-                )
-            ):
-                continue
-        rows.append(brief(c, row))
-        if history and len(rows) > limit:
-            break
+    if history:
+        query += " LIMIT ?"
+        args.append(limit + 1)
+    records = c.all(query, *args)
+    rows = [brief(c, row) for row in (records[:limit] if history else records)]
     if not history:
         rows.sort(
             key=lambda r: (
@@ -160,8 +168,8 @@ def mine(c, *, history=False, cursor=None, q="", kind="", state="", after=None, 
             )
         )
     return {
-        "items": rows[:limit] if history else rows,
-        "next": rows[limit - 1]["number"] if history and len(rows) > limit else None,
+        "items": rows,
+        "next": rows[-1]["number"] if history and len(records) > limit else None,
     }
 
 
