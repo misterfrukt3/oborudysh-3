@@ -7,6 +7,7 @@ from . import stock
 from . import work_cases as cases
 from . import work_media as media
 from .common import Problem, bad, conflict, only, packed, timestamp
+from .stock_engine import quantity
 from .work_common import (
     data,
     describe,
@@ -181,6 +182,12 @@ def review(c, row, b):
     )
 
 
+def sticker_number(value):
+    if not quantity(value):
+        bad("Номер на наклейке должен содержать от одной до шести цифр.")
+    return value
+
+
 def validate_selection(c, row, b, photos):
     entries = b.get("units")
     if not isinstance(entries, list) or not entries or len(entries) > 1000:
@@ -191,7 +198,7 @@ def validate_selection(c, row, b, photos):
         only(entry, "id", "number", "model", "left", "condition", "photo")
         mid = nth(entry.get("model"))
         uid = nth(entry.get("id"))
-        number = nth(entry.get("number"))
+        number = sticker_number(entry.get("number"))
         if uid in chosen:
             bad("Один номер нельзя выдать дважды.")
         if mid not in available:
@@ -291,6 +298,7 @@ def issue(c, row, b):
     damage = text(b.get("damage", ""))
     pictures = media.selected(c, row, b, action, 2 if damage else int(exchange))
     if exchange:
+        location = text(b.get("location", ""), 120, required=bool(damage))
         old = next((h for h in held if h["unit_id"] == nth(b.get("old"))), None)
         if not old:
             conflict("Сверь номер заменяемой вещи.")
@@ -332,7 +340,7 @@ def issue(c, row, b):
         detail["summary"] = display(old) + " → " + describe(chosen)
         if damage:
             detail["case"] = cases.register(
-                c, row, old, {"kind": "damage", "description": damage, "location": b.get("location")}
+                c, row, old, {"kind": "damage", "description": damage, "location": location}
             )
     for item in chosen:
         entry = {**item["details"], "eventVersion": row["version"] + 1}
@@ -383,6 +391,9 @@ def receive(c, row, b):
     affected = {}
     for issue_data in problems:
         only(issue_data, "unit", "kind", "description", "location", "number", "photo")
+        # The original issue is included in the event, even when its kind changes.
+        if "number" in issue_data:
+            sticker_number(issue_data["number"])
         unit = nth(issue_data.get("unit"))
         if unit in affected or unit in received:
             bad("Выбери один результат проверки для каждой вещи.")
