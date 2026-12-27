@@ -72,7 +72,8 @@ def _report(db, scripts, *, sealed):
         "version": version,
         "tables": {t: recovery._fingerprint(db, t) for t in tables},
         "sequences": dict(db.execute("SELECT name,seq FROM sqlite_sequence")) if version >= 4 else {},
-        "photos": recovery._photos(db, version),
+        # The private gateway always runs on wall time, even after training was added.
+        "photos": recovery._photos(db, version, offset=0),
     }
 
 

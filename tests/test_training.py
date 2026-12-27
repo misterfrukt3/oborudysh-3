@@ -82,6 +82,11 @@ async def test_training_reset_requires_confirmation_copy_and_invalidates_session
     await s.cmd("/training/reset", {"version": 1}, 422)
     await s.cmd("/training/reset", {**payload, "path": "local"}, 422)
     await m.cmd("/training/reset", payload, 403)
+    with monkeypatch.context() as upgraded:
+        migrations = backup.migrations()
+        upgraded.setattr(backup, "migrations", lambda: [*migrations, "next"])
+        await s.cmd("/training/reset", payload, 409)
+        assert await env.scalar("SELECT count(*) FROM bookings") == 1
     with monkeypatch.context() as broken:
 
         def fail(*a, **kw):

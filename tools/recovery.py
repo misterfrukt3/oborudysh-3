@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import re
 import sqlite3
 import tempfile
 from contextlib import closing
@@ -95,7 +96,26 @@ def _local_schema(db):
     return tables, scripts
 
 
-def _photos(db, version):
+def _training_offset(db, version):
+    if version < 14:
+        return 0
+    row = db.execute("SELECT offset_sec,version,generation FROM training WHERE id=1").fetchone()
+    if row is None:
+        raise ValueError("Отсутствуют обязательные данные в training.")
+    offset, revision, generation = row
+    if (
+        type(offset) is not int
+        or not 0 <= offset <= 366 * 86400
+        or type(revision) is not int
+        or revision < 1
+        or not isinstance(generation, str)
+        or not re.fullmatch(r"[0-9a-f]{32}", generation)
+    ):
+        raise ValueError("Повреждены настройки учебного режима в training.")
+    return offset
+
+
+def _photos(db, version, offset):
     stats = {"stock": 0, "bytes": 0, "attached": 0, "staged": 0, "samples": 0}
     if version >= 5:
         for table in ("models", "units", "stock_events", "stock_faults", "stock_repairs"):
@@ -128,7 +148,10 @@ def _photos(db, version):
         # After expiry the event keeps the ID but the upload time is gone. Allow for
         # seven days in staging and for the pilot's simulated clock moving forward.
         latest = db.execute("SELECT max(at) FROM work_events").fetchone()[0] or 0
-        cutoff = max(int(time()), latest) - work_media.YEAR + 7 * 86400
+        retention = work_media.YEAR - 7 * 86400
+        cutoff = max(int(time()) + offset, latest) - retention
+        # An unresolved case (including the linked one) protects the booking's pictures.
+        # A later reopening cannot bring back a picture already eligible for deletion.
         if db.execute(
             """
             SELECT 1 FROM work_photos p JOIN work_events e
@@ -138,12 +161,20 @@ def _photos(db, version):
             UNION ALL
             SELECT 1 FROM work_events e JOIN bookings b ON b.id=e.booking_id,
                json_each(e.detail,'$.photos') f
-            WHERE (b.closed_at IS NULL OR e.at>?) AND NOT EXISTS
-              (SELECT 1 FROM work_photos p WHERE p.id=f.value
-               AND p.booking_id=e.booking_id AND p.attached=e.version)
+            WHERE NOT EXISTS (SELECT 1 FROM work_photos p WHERE p.id=f.value
+                    AND p.booking_id=e.booking_id AND p.attached=e.version)
+              AND (b.closed_at IS NULL OR e.at>? OR EXISTS (
+                SELECT 1 FROM work_cases own JOIN work_cases pending
+                  ON pending.id IN (own.id, own.related)
+                WHERE own.booking_id=b.id AND pending.resolved IS NULL
+                  AND max(own.reported, pending.reported, coalesce((
+                    SELECT max(d.at) FROM work_decisions d
+                    WHERE d.case_id=pending.id AND d.verdict='reopen'
+                  ), 0)) <= max(b.closed_at, e.at+?)
+              ))
             LIMIT 1
         """,
-            (cutoff,),
+            (cutoff, retention),
         ).fetchone():
             raise ValueError("Фото не соответствует событию передачи.")
     if version >= 7:
@@ -183,7 +214,7 @@ def check(db, *, snapshot=False):
     ).fetchone():
         raise ValueError("Нарушена целостность базы или внешние ключи.")
     version = len(scripts)
-    photos = _photos(db, version)
+    photos = _photos(db, version, _training_offset(db, version))
     stock = {}
     if "units" in tables:
         stock = dict(

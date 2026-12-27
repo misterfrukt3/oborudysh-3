@@ -80,6 +80,9 @@ def reset(c):
     expected = {a["id"] for a in fixture("actors").values()}
     if not instance or not {r[0] for r in c.all("SELECT telegram_id FROM users")} <= expected:
         hidden()
+    schema = c.one("PRAGMA user_version")[0]
+    if schema != len(backup.migrations()):
+        conflict("Версия приложения изменилась. Перезапусти стенд перед восстановлением.")
     if not hasattr(c.db, "setconfig"):
         conflict("Эта сборка SQLite не поддерживает восстановление учебной базы.")
     # The independent recovery validator also rejects foreign databases or Telegram sessions.
@@ -92,6 +95,8 @@ def reset(c):
         fresh = Path(folder) / "fresh.sqlite"
         store.setup(fresh, demo=True, now=c.wall)
         with closing(sqlite3.connect(fresh)) as template:
+            if template.execute("PRAGMA user_version").fetchone()[0] != schema:
+                conflict("Версия приложения изменилась. Перезапусти стенд перед восстановлением.")
             tables = [
                 t[0]
                 for t in template.execute(
