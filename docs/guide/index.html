@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Спорная анкета · Оборудыш 3.0</title>
+    <link rel="icon" href="iris.svg" />
+    <link rel="stylesheet" href="guide.css" />
+    <script src="guide.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span><img src="iris.svg" width="23" height="27" alt="" /></span>
+        <div>Оборудыш <b>3.0</b><small>Media BMSTU · Основа</small></div>
+      </div>
+      <a id="launch" target="_blank" rel="noopener" href="http://127.0.0.1:8845/">Все тестовые роли ↗</a>
+    </header>
+    <main>
+      <div class="intro">
+        <div class="tour-heading">
+          <h1>Как проверяют спорную анкету</h1>
+          <a id="other" href="?tour=pilot">Как забронировать технику и студию →</a>
+        </div>
+        <div class="switch" aria-label="Вид экрана" role="group">
+          <button id="phone" aria-pressed="true">Телефон</button>
+          <button id="desktop" aria-pressed="false">Компьютер</button>
+        </div>
+      </div>
+      <div class="view">
+        <nav aria-label="Шаги проверки" id="list"></nav>
+        <section class="frame" aria-label="Снимок тестового запуска">
+          <a id="zoom" target="_blank" rel="noopener" aria-label="Открыть снимок целиком"
+            ><img id="image" alt=""
+          /></a>
+          <small id="source"></small>
+        </section>
+        <section class="text">
+          <div aria-live="polite">
+            <div class="counter"><span id="who"></span><small id="number"></small></div>
+            <h2 id="heading"></h2>
+            <p id="description"></p>
+            <p id="check"></p>
+          </div>
+          <div class="actions">
+            <button id="prev" aria-label="Предыдущий шаг">←</button>
+            <button id="next">Дальше →</button>
+          </div>
+          <div class="live">
+            <strong>Пройти самостоятельно</strong>
+            <p>Открой две вкладки. Действия в них сохраняются в общей тестовой базе.</p>
+            <div>
+              <a id="author" href="http://127.0.0.1:8845/?as=anna" target="_blank" rel="noopener">Анна ↗</a>
+              <a id="staff" href="http://127.0.0.1:8845/?as=senior#queue" target="_blank" rel="noopener"
+                >Старший ↗</a
+              >
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer>
+      <span>Вымышленные данные · Снимки браузерного прогона</span><span>Дизайн на основе макета 2.27</span>
+    </footer>
+  </body>
+</html>

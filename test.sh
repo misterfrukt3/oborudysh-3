@@ -1,0 +1,79 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+source tools/env.sh
+mode="${1:-all}"
+case "$mode" in
+  all|server|browser|foundation|independent|telegram-ui|guide|pilot|rental|operations|communication|training|resilience) ;;
+  *) echo "Режимы — all, server, browser, foundation, independent, telegram-ui, guide, pilot, rental, operations, communication, training, resilience"; exit 2 ;;
+esac
+[[ -x .venv/bin/python && -x node_modules/.bin/playwright ]] || ./setup.sh
+# A full run always uses all engines and fresh loopback servers.
+unset SUITE ENGINE WIDTH CASE TEST_ENGINE TEST_WIDTH WORK_ENGINE WORK_WIDTH HANDOFF_ENGINE HANDOFF_WIDTH
+unset TASKS_IN_MEMORY STOCK_IN_MEMORY STOCK_WIDTH REPORT_ONLY REPORT_ENGINES REPORT_BUILD BASE_URL
+./tools/npm.sh run build
+function ob3_run_server_tests() {
+  .venv/bin/ruff check app tools tests
+  .venv/bin/ruff format --check app tools tests
+  .venv/bin/python -m pytest -q --runxfail --tb=short --basetemp="$(mktemp -d "$PWD/tmp/pytest-XXXXXXXX")" tests
+}
+function ob3_run_bridge_tests() {
+  AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite telegram-ui
+}
+function ob3_run_foundation_tests() {
+  node tests/browser.mjs
+  .venv/bin/python -m tools.browser_suite independent-ui
+  ob3_run_bridge_tests
+}
+function ob3_run_rental_tests() {
+  node tests/rental-ui.mjs
+  .venv/bin/python -m tools.browser_suite kits-ui
+  .venv/bin/python -m tools.browser_suite clock-ui
+  .venv/bin/python -m tools.browser_suite resilience-ui
+  node tests/archive-ui.mjs
+}
+function ob3_run_operations_tests() {
+  node tests/stock-ui.mjs
+  node tests/tasks-ui.mjs
+  node tests/work-ui.mjs
+  node tests/handoff-ui.mjs
+}
+function ob3_run_training_tests() {
+  node tests/training-ui.mjs
+  node tests/sim-ui.mjs
+}
+function ob3_run_pilot_tests() {
+  ob3_run_rental_tests
+  ob3_run_operations_tests
+  .venv/bin/python tests/test_reports_browser.py
+  ob3_run_training_tests
+}
+function ob3_check_guides() {
+  .venv/bin/python -m tools.guide
+  .venv/bin/python -m tools.browser_suite guide
+}
+case "$mode" in
+  all|browser)
+    if [[ "$mode" == all ]]; then ob3_run_server_tests; fi
+    ob3_run_foundation_tests
+    ob3_run_pilot_tests
+    ob3_check_guides ;;
+  server) ob3_run_server_tests ;;
+  foundation) ob3_run_foundation_tests ;;
+  independent) .venv/bin/python -m tools.browser_suite independent-ui ;;
+  telegram-ui) ob3_run_bridge_tests ;;
+  pilot) ob3_run_pilot_tests ;;
+  rental) ob3_run_rental_tests ;;
+  operations) ob3_run_operations_tests ;;
+  communication) .venv/bin/python tests/test_reports_browser.py ;;
+  training) ob3_run_training_tests ;;
+  resilience) .venv/bin/python -m tools.browser_suite resilience-ui ;;
+  guide)
+    if ! .venv/bin/python -m tools.guide 2>/dev/null; then
+      node tests/browser.mjs
+      node tests/rental-ui.mjs
+    fi
+    ob3_check_guides ;;
+esac
+echo "Готово · $mode"

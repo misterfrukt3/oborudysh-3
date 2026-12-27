@@ -258,7 +258,13 @@ function Landing({ toggle }: { toggle: () => void }) {
           <h2>Тестовые аккаунты</h2>
           <p className="muted">Данные вымышлены. Отправки в Telegram отключены.</p>
         </div>
-        <div className="toolbar">
+        <div className="toolbar tours">
+          <a className="button secondary" href="/guide/">
+            Как проходит регистрация
+          </a>
+          <a className="button secondary" href="/pilot/">
+            Как забронировать
+          </a>
           <a className="button secondary" href="/?as=senior#sim">
             Команды тестового бота
           </a>

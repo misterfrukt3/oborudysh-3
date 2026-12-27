@@ -250,10 +250,14 @@ async def local_guide(req):
         "iris.svg",
         "montserrat-cyrillic.woff2",
         "montserrat-latin.woff2",
-    } and not re.fullmatch(r"(?:phone|desktop)-(?:0[1-9]|1[0-2])\.png", name):
+    } and not re.fullmatch(
+        r"(?:pilot-(?:phone|desktop)-(?:0[1-9]|1[0-4])|(?:phone|desktop)-(?:0[1-9]|1[0-2]))\.png", name
+    ):
         hidden()
     folder = ROOT / "docs" / "guide"
     target = folder / name
+    if name.endswith(".png") and not target.exists():
+        target = folder / "public" / name
     if not target.is_file() or target.is_symlink() or not target.resolve().is_relative_to(folder):
         hidden()
     return web.FileResponse(target)
@@ -295,8 +299,9 @@ def create_app(
     if demo:
         app.router.add_post("/local/launch", api)
         if not reviewer:
-            app.router.add_get("/guide/", local_guide)
-            app.router.add_get("/guide/{asset}", local_guide)
+            for tour in ("guide", "pilot"):
+                app.router.add_get(f"/{tour}/", local_guide)
+                app.router.add_get(f"/{tour}/{{asset}}", local_guide)
     app.router.add_route("*", PREFIX + "{path:.*}", api)
     app.router.add_get("/", index)
     app.router.add_get(r"/{group:assets|art}/{name:[^/]+}", assets)

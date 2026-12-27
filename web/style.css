@@ -1938,3 +1938,22 @@ nav button[aria-current='page'] {
 :root[data-mode='telegram'] :is(button, a, summary > svg:last-child) {
   transition: none;
 }
+
+.landing .toolbar.tours {
+  margin-block: 14px 22px;
+  gap: 8px;
+}
+.tours .button {
+  font-size: 13px;
+  padding: 10px 14px;
+  min-height: 44px;
+}
+@media (max-width: 680px) {
+  .tours {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tours .button {
+    padding-inline: 8px;
+  }
+}
