@@ -167,11 +167,13 @@ type Mode = 'issue' | 'extra' | 'exchange'
 function Session({
   card,
   retry,
+  invalidate,
   confirm,
   notice,
 }: {
   card: Card
   retry: () => void
+  invalidate: () => void
   confirm: (s: string) => void
   notice: string
 }) {
@@ -197,7 +199,7 @@ function Session({
     )
     if (r) {
       confirm(message)
-      retry()
+      invalidate()
       document.querySelector<HTMLElement>('.work')?.scrollTo({ top: 0 })
       return true
     }
@@ -208,7 +210,7 @@ function Session({
     room && ['approved', 'issued'].includes(card.status) && Date.parse(card.now) >= Date.parse(card.start)
   const opens = mode && has(mode)
   return (
-    <div className="stack">
+    <div className="stack" data-step={opens ? mode : card.status}>
       <PageTitle title={kinds[card.kind] + ' №' + card.displayNo} back share={'work/' + number}>
         <Tag>
           {room && card.status === 'issued' ? 'Студия передана' : states[card.status] || 'Проверка'}
@@ -475,7 +477,7 @@ function Problem({ item: x, retry }: { item: CaseDetail; retry: () => void }) {
     if (r) retry()
   }
   return (
-    <div className="stack">
+    <div className="stack" data-step={x.resolved ? 'resolved' : 'open'}>
       <PageTitle title={'Проблема №' + x.id} back share={'problems/' + x.id} />
       <section className="panel stack tight">
         <div className="tags">
@@ -663,8 +665,17 @@ export default function Work() {
       : route.startsWith('problems')
         ? '/work/' + route
         : '/' + route
-  const { data, error, retry } = useLoad<Card | CaseDetail | { items: Case[] } | Config>(target, b.revision)
-  if (!data) return <Loading error={error} retry={retry} />
+  const { data, error, retry, invalidate } = useLoad<Card | CaseDetail | { items: Case[] } | Config>(
+    target,
+    b.revision,
+  )
+  if (!data)
+    return (
+      <>
+        {notice && <Notice tone="success">{notice}</Notice>}
+        <Loading error={error} retry={retry} />
+      </>
+    )
   return (
     <div className="wk">
       {route === 'problems' ? (
@@ -673,10 +684,10 @@ export default function Work() {
         <Problem
           key={route + ':' + (data as CaseDetail).revision}
           item={data as CaseDetail}
-          retry={retry}
+          retry={invalidate}
         />
       ) : route === 'work-settings' ? (
-        <Settings key={(data as Config).version} initial={data as Config} retry={retry} />
+        <Settings key={(data as Config).version} initial={data as Config} retry={invalidate} />
       ) : (
         <Session
           notice={notice}
@@ -684,6 +695,7 @@ export default function Work() {
           key={route + ':' + (data as Card).version}
           card={data as Card}
           retry={retry}
+          invalidate={invalidate}
         />
       )}
     </div>

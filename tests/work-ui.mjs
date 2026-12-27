@@ -173,20 +173,84 @@ const run = async (engine, browser, width, theme) => {
     await click(rows.nth(0).getByRole('button', { name: '№1', exact: true }))
     await click(rows.nth(1).getByRole('button', { name: '№2', exact: true }))
     await check('issue')
+    const reloaded = Promise.withResolvers()
+    const path = server.url + '/api/v3/work/1'
+    const slowRead = async (r) => {
+      if (r.request().method() === 'GET') await reloaded.promise
+      await r.fallback()
+    }
+    await page.route(path, slowRead)
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('.wk-check')) {
+          window.issuedAt = performance.now()
+          observer.disconnect()
+        }
+      })
+      observer.observe(document.body, { subtree: true, childList: true })
+      window.addEventListener(
+        'pointerdown',
+        () => {
+          window.pressedAt = performance.now()
+        },
+        true,
+      )
+    })
     const repeat = (caption, result) =>
       repeatCommand(
         page,
         btn(caption),
         'work/1',
-        () => page.getByText(result, { exact: true }).first().waitFor(),
-        { after: true },
+        async () => {
+          if (caption === 'Выдать') {
+            // The write has succeeded. The old version must disappear while the card reloads.
+            try {
+              await page.getByText('Комплект выдан', { exact: true }).waitFor()
+              await page.locator('.loading').waitFor()
+              assert.equal(await btn('Сверить и выдать').count(), 0)
+              assert.equal(await btn('Выдать').count(), 0)
+            } finally {
+              reloaded.resolve()
+            }
+            await page.waitForFunction(() => window.issuedAt > 0)
+            assert.equal(await page.getByText(result, { exact: true }).count(), 1)
+          } else {
+            await page.getByText(result, { exact: true }).first().waitFor()
+          }
+        },
+        { after: true, delay: 650, hold: caption === 'Выдать' && width >= 600 ? 500 : 0 },
       )
-    await repeat('Выдать', 'Сейчас на руках')
+    try {
+      await repeat('Выдать', 'Сейчас на руках')
+    } finally {
+      reloaded.resolve()
+      await page.unroute(path, slowRead)
+    }
+    const elapsed = await page.evaluate(() => window.pressedAt - window.issuedAt)
+    assert(elapsed >= 0 && elapsed < 420, 'Начало повтора через ' + Math.round(elapsed) + ' мс')
+    assert.equal(
+      await page.getByRole('heading', { name: 'Заменить вещь' }).count(),
+      0,
+      'Повтор после медленной выдачи не должен открыть обмен',
+    )
+    assert.equal(await page.getByRole('heading', { name: 'Сейчас на руках' }).count(), 1)
+    assert.deepEqual(
+      await page
+        .locator('.wk-check')
+        .evaluateAll((list) => list.map((x) => x.getAttribute('aria-pressed'))),
+      ['false', 'false'],
+    )
     await click(page.locator('.wk-check').first())
     assert(await btn('Принять часть').isDisabled())
     await upload()
     await check('partial')
     await repeat('Принять часть', '1 шт.')
+    assert.deepEqual(
+      await page
+        .locator('.wk-check')
+        .evaluateAll((list) => list.map((x) => x.getAttribute('aria-pressed'))),
+      ['false'],
+    )
     await click(page.getByText('Разрешить самостоятельную сдачу', { exact: true }))
     await click('Разрешить одну сдачу')
     await btn('Отозвать разрешение').waitFor()

@@ -638,6 +638,15 @@ export function useLoad<T>(path: string | null, rev: number | string) {
   })
   const [turn, rerun] = useState(0)
   const retry = () => rerun((i) => i + 1)
+  // A completed write makes the old controls unsafe, even if the next GET fails.
+  // Invalidate in-flight reads synchronously before React runs effect clean-up.
+  const generation = useRef(0)
+  const invalidate = () => {
+    generation.current++
+    if (path) viewed.delete(path)
+    set({ path: '', scope: '' })
+    retry()
+  }
   useEffect(() => {
     if (scope !== lastScope) {
       viewed.clear()
@@ -645,13 +654,14 @@ export function useLoad<T>(path: string | null, rev: number | string) {
     }
     if (!path) return
     let active = true
+    const requestGeneration = generation.current
     const remember = /^\/rental\/(?:booking\/\d+|mine(?:\/.*)?|draft)$/.test(path)
     const revision = b.revision
     const again = () => retry()
     window.addEventListener('ob3-reconnected', again)
     read<T>(path)
       .then((data) => {
-        if (!active) return
+        if (!active || requestGeneration !== generation.current) return
         if (remember) {
           viewed.delete(path)
           if (viewed.size >= 16) viewed.delete(viewed.keys().next().value!)
@@ -660,7 +670,7 @@ export function useLoad<T>(path: string | null, rev: number | string) {
         set({ path, scope, data })
       })
       .catch((e) => {
-        if (!active) return
+        if (!active || requestGeneration !== generation.current) return
         const failure = asError(e)
         if (failure.status) viewed.delete(path)
         const stored = remember && viewed.get(path)
@@ -677,7 +687,7 @@ export function useLoad<T>(path: string | null, rev: number | string) {
       window.removeEventListener('ob3-reconnected', again)
     }
   }, [path, rev, turn, scope])
-  return { ...(state.path === path && state.scope === scope ? state : {}), retry }
+  return { ...(state.path === path && state.scope === scope ? state : {}), retry, invalidate }
 }
 export function Loading({ error, retry }: { error?: string; retry?: () => void }) {
   return (

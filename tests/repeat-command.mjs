@@ -4,7 +4,13 @@
  */
 import assert from 'node:assert/strict'
 
-export async function repeatCommand(page, button, endpoint, done, { after = false } = {}) {
+export async function repeatCommand(
+  page,
+  button,
+  endpoint,
+  done,
+  { after = false, delay = 0, hold = 0 } = {},
+) {
   const url = new URL('/api/v3/' + endpoint, page.url())
   assert.equal(url.hostname, '127.0.0.1')
   const gate = Promise.withResolvers()
@@ -24,14 +30,27 @@ export async function repeatCommand(page, button, endpoint, done, { after = fals
     await button.scrollIntoViewIfNeeded()
     await page.waitForTimeout(460)
     const request = page.waitForRequest(isWrite, { timeout: 15000 })
-    const spot = await button.boundingBox()
-    assert(spot, endpoint)
-    const x = Math.floor(spot.x + spot.width / 2)
-    const y = Math.floor(spot.y + spot.height / 2)
-    const press = () => (touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y))
+    // Playwright can scroll before the click. Replay the real press (including touch rounding).
+    await button.evaluate((el) => {
+      delete window.repeatPoint
+      el.addEventListener(
+        'pointerdown',
+        (e) => {
+          window.repeatPoint = { x: e.clientX, y: e.clientY }
+        },
+        { capture: true, once: true },
+      )
+    })
+    let point
+    const press = (delay = 0) =>
+      touch ? page.touchscreen.tap(point.x, point.y) : page.mouse.click(point.x, point.y, { delay })
     try {
       await Promise.all([request, touch ? button.tap() : button.click()])
+      point = await page.evaluate(() => window.repeatPoint)
+      assert(point, endpoint)
       await press()
+      // Keep the operation pending beyond the initial double press window.
+      if (delay) await page.waitForTimeout(delay)
     } finally {
       gate.resolve()
     }
@@ -39,7 +58,7 @@ export async function repeatCommand(page, button, endpoint, done, { after = fals
     if (after) {
       // A new button under the pointer must not inherit the previous action.
       const current = page.url()
-      await press()
+      await press(hold)
       await page.waitForTimeout(175)
       assert.equal(page.url(), current, endpoint)
       assert.equal(await page.locator('dialog[open]').count(), 0, endpoint)

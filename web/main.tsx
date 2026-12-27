@@ -69,8 +69,13 @@ const Sync = lazy(() => import('./sync'))
 
 // Guard physical repeats at the *same* location, never a global cooldown between different controls.
 const previous = { at: -1000, x: 0, y: 0, element: null as Element | null, action: '' }
+// A press started during a transition stays blocked through its click, even if held.
+let blockedPointer: number | null = null
 function guard(e: MouseEvent) {
   if (e.type === 'click' && e.detail === 0) return
+  if (e.type === 'pointerdown') blockedPointer = null
+  const held = blockedPointer !== null && (!('pointerId' in e) || e.pointerId === blockedPointer)
+  if (e.type === 'click') blockedPointer = null
   const hit = (e.target as Element)?.closest('button,a,label,input,textarea,select,summary,[role=button]')
   // A native label click also dispatches a second click on its associated control.
   // Both belong to the same user action, even in a touch WebView where detail is 1.
@@ -79,10 +84,12 @@ function guard(e: MouseEvent) {
   const action = target.getAttribute('aria-label') || target.textContent || ''
   const time = performance.now()
   if (
-    time - previous.at < 420 &&
-    Math.hypot(previous.x - e.clientX, previous.y - e.clientY) < 24 &&
-    (target !== previous.element || action !== previous.action)
+    held ||
+    (time - previous.at < 420 &&
+      Math.hypot(previous.x - e.clientX, previous.y - e.clientY) < 24 &&
+      (target !== previous.element || action !== previous.action))
   ) {
+    if (e.type === 'pointerdown') blockedPointer = (e as PointerEvent).pointerId
     e.preventDefault()
     e.stopImmediatePropagation()
     if (document.activeElement === target)
@@ -93,6 +100,13 @@ function guard(e: MouseEvent) {
     Object.assign(previous, { at: time, x: e.clientX, y: e.clientY, element: target, action })
 }
 document.addEventListener('pointerdown', guard, true)
+document.addEventListener(
+  'pointercancel',
+  (e) => {
+    if (blockedPointer === e.pointerId) blockedPointer = null
+  },
+  true,
+)
 document.addEventListener('mousedown', guard, true)
 document.addEventListener('click', guard, true)
 // Count from the actual transition, even if a slow server took longer than the guard window.
@@ -102,11 +116,14 @@ new MutationObserver((changes) => {
     changes.some(
       (m) =>
         (m.type === 'attributes' &&
-          (m.attributeName === 'data-screen' || m.target instanceof HTMLDialogElement)) ||
+          (m.attributeName === 'data-screen' ||
+            m.attributeName === 'data-step' ||
+            m.target instanceof HTMLDialogElement)) ||
         Array.from(m.addedNodes).some(
           (n) =>
             n instanceof Element &&
-            (n.matches('dialog[open],[data-screen]') || !!n.querySelector('dialog[open],[data-screen]')),
+            (n.matches('dialog[open],[data-screen],[data-step]') ||
+              !!n.querySelector('dialog[open],[data-screen],[data-step]')),
         ),
     )
   )
@@ -114,13 +131,14 @@ new MutationObserver((changes) => {
 }).observe(document.body, {
   subtree: true,
   attributes: true,
-  attributeFilter: ['data-screen', 'open'],
+  attributeFilter: ['data-screen', 'data-step', 'open'],
   childList: true,
 })
 document.addEventListener(
   'keydown',
   (e) => {
     if (!e.repeat) {
+      blockedPointer = null
       previous.element = null
       previous.at = -1000
     }
