@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, CalendarDays, Camera, Check, ChevronRight, Layers3, ShoppingBag } from 'lucide-react'
 import { date, Button, Loading, Notice, PageTitle, Tag, useApp, useLoad, focusField } from './ui'
 import {
@@ -45,8 +45,11 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
   const page = original ? step : route
   const kitList = useLoad<{ items: Kit[] }>(page === 'kits' ? '/rental/kits' : null, b.revision)
   const [kit, saveKit] = useState(false)
+  const [removed, undo] = useState<{ id: string; count: number; name: string }>()
   const [sort, setSort] = useFilter('catalog.order', 'gear')
   const [cat, filter] = useFilter('catalog.category', '')
+  const rail = useRef<HTMLDivElement>(null)
+  const [railLeft, keepRail] = useFilter('catalog.scroll', 0)
   const [q, search] = useFilter('catalog.query', '')
   const [error, warn] = useState('')
   const [errs, errors] = useState<Record<string, string>>({})
@@ -72,6 +75,9 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
   })
   const data = query.data
   const models = data?.models || []
+  useLayoutEffect(() => {
+    if (page === 'catalog' && models.length && rail.current) rail.current.scrollLeft = railLeft
+  }, [page, models.length])
   const active = models.find((x) => x.id === model)
   const counts = Object.entries(d.items)
   const amount = qty(d.items)
@@ -113,8 +119,14 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
       : undefined
   const add = (k: string, n: number) => {
     const items = { ...d.items }
-    if (n > 0) items[k] = n
-    else delete items[k]
+    if (n > 0) {
+      items[k] = n
+      if (removed?.id === k) undo(undefined)
+    } else {
+      if (items[k])
+        undo({ id: k, count: items[k], name: models.find((x) => String(x.id) === k)?.name || 'Позиция' })
+      delete items[k]
+    }
     patch({ items })
   }
   const open = (m: Model) => navigate('model/' + m.id)
@@ -292,7 +304,11 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
       className={'wide stack rent-page ' + (page === 'catalog' ? 'catalog-view' : '')}
       data-pending={locked || undefined}
     >
-      <PageTitle title={title} back={!original}>
+      <PageTitle
+        title={title}
+        back={!original}
+        share={active && !original ? 'model/' + active.id : undefined}
+      >
         {original ? (
           <button className="textlink" onClick={() => (step === 'gear-cart' ? back() : stage('gear-cart'))}>
             Назад
@@ -301,6 +317,24 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
       </PageTitle>
       <div className="stack" inert={locked || busy}>
         {message}
+        {removed && !d.items[removed.id] && (
+          <div className="undo-cart row" role="status">
+            <span>
+              {removed.name} · убрано {removed.count} шт.
+            </span>
+            <button type="button" className="textlink" onClick={() => add(removed.id, removed.count)}>
+              Вернуть
+            </button>
+            <button
+              type="button"
+              className="round"
+              onClick={() => undo(undefined)}
+              aria-label="Скрыть удаление"
+            >
+              ×
+            </button>
+          </div>
+        )}
         {original &&
           original.version !== server.version &&
           original.status === 'correction' &&
@@ -325,7 +359,7 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
                     Сначала техника
                   </button>
                 </div>
-                <div className="panel stack">
+                <div className="panel stack catalog-controls">
                   <button className="row kit-shortcut" onClick={() => navigate('kits')}>
                     <span>
                       <Layers3 size={21} /> Готовые наборы
@@ -341,10 +375,16 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
                     search
                     label="Поиск по технике"
                     value={q}
-                    placeholder="Модель, характеристика или синоним"
+                    placeholder="Модель или характеристика"
                     onChange={search}
                   />
-                  <div className="chips">
+                  <div
+                    ref={rail}
+                    onScroll={(e) => keepRail(e.currentTarget.scrollLeft)}
+                    className="chips category-rail"
+                    role="group"
+                    aria-label="Категории техники"
+                  >
                     <button aria-pressed={!cat} onClick={() => filter('')}>
                       Все
                     </button>
@@ -413,7 +453,7 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
                 {cartCta}
               </aside>
             </div>
-            <div className="mobile-cart">{cartCta}</div>
+            {amount > 0 && <div className="mobile-cart">{cartCta}</div>}
           </>
         ) : page === 'gear-cart' ? (
           <div className="cols">
@@ -495,7 +535,7 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
             </section>
             <div className="panel stack">
               <h2>{selected ? models.find((m) => m.id === selected)?.name : 'Весь комплект'}</h2>
-              <PeriodInputs d={d} patch={patch} errors={{ ...data.fields, ...errs }} />
+              <PeriodInputs d={d} days={data.days} patch={patch} errors={{ ...data.fields, ...errs }} />
               {d.start && data.days?.[day(d.start)] && (
                 <small>
                   Выдача ·{' '}

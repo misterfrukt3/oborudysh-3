@@ -63,7 +63,17 @@ async function scenario(browser, engine, width, theme) {
         if (!box.width || !box.height || el.closest('details:not([open])')) continue
         if (el.scrollWidth > el.clientWidth + 3 && !el.classList.contains('studio-slot'))
           bad.push([el.tagName, el.className, el.scrollWidth, el.clientWidth])
-        if (box.left < -2 || box.right > innerWidth + 2)
+        const strip = el.closest('.category-rail')
+        if (strip && el.matches('button')) {
+          const viewport = strip.getBoundingClientRect()
+          if (
+            viewport.left < -2 ||
+            viewport.right > innerWidth + 2 ||
+            box.width > viewport.width ||
+            !['auto', 'scroll'].includes(getComputedStyle(strip).overflowX)
+          )
+            bad.push([el.className, 'unreachable category', box.width, viewport.width])
+        } else if (box.left < -2 || box.right > innerWidth + 2)
           bad.push([el.className, 'offscreen', box.left, box.right])
       }
       return bad
@@ -108,6 +118,20 @@ async function scenario(browser, engine, width, theme) {
     await title(p, 'Техника')
     await p.locator('.model-tile').first().waitFor()
     await check(p, '02-catalog', true)
+    const strip = p.locator('.category-rail')
+    const last = strip.getByRole('button').last()
+    await hit(p, last)
+    await p.locator('.model-open').first().waitFor()
+    const offset = await strip.evaluate((el) => el.scrollLeft)
+    if (phone) assert(offset > 0)
+    await hit(p, p.locator('.model-open').first())
+    await title(p, 'Карточка модели')
+    await hit(p, 'Назад')
+    await title(p, 'Техника')
+    await last.waitFor()
+    assert.equal(await last.getAttribute('aria-pressed'), 'true')
+    if (phone) await p.waitForFunction(() => document.querySelector('.category-rail')?.scrollLeft > 0)
+    await hit(p, strip.getByRole('button').first())
     const search = p.getByRole('searchbox').first()
     await search.fill('  Сони  ')
     assert((await p.locator('.model-open').count()) > 0)

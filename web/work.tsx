@@ -208,7 +208,11 @@ function Session({
   const opens = mode && has(mode)
   return (
     <div className="stack">
-      <PageTitle title={(room ? 'Студия ' + card.kind : 'Техника') + ' №' + number} back>
+      <PageTitle
+        title={(room ? 'Студия ' + card.kind : 'Техника') + ' №' + number}
+        back
+        share={'work/' + number}
+      >
         <Tag>
           {room && card.status === 'issued' ? 'Студия передана' : states[card.status] || 'Проверка'}
         </Tag>
@@ -475,7 +479,7 @@ function Problem({ item: x, retry }: { item: CaseDetail; retry: () => void }) {
   }
   return (
     <div className="stack">
-      <PageTitle title={'Проблема №' + x.id} back />
+      <PageTitle title={'Проблема №' + x.id} back share={'problems/' + x.id} />
       <section className="panel stack tight">
         <div className="tags">
           <Tag>{x.title}</Tag>

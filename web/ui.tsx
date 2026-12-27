@@ -15,12 +15,13 @@ import {
   Send,
   Camera,
   Clapperboard,
+  Link,
   Aperture,
   ChevronDown,
   RefreshCw,
 } from 'lucide-react'
 import type { PersonData, Diff, Shell, Rule, Contact, Staff } from './types'
-import { asError, read, tg, demo, reviewer } from './api'
+import { asError, read, tg, demo, reviewer, objectLink } from './api'
 
 declare const __LOCAL_ART__: boolean
 
@@ -255,18 +256,71 @@ export function Notice({ children, tone = 'info' }: PropsWithChildren<{ tone?: s
     </div>
   )
 }
+export function ObjectLink({ route }: { route: string }) {
+  const { toast } = useApp()
+  const [manual, show] = useState(false)
+  const link = objectLink(route)
+  if (!link) return null
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link)
+      toast('Ссылка скопирована')
+    } catch {
+      show(true)
+    }
+  }
+  return (
+    <>
+      <button
+        className="round"
+        type="button"
+        aria-label="Скопировать ссылку"
+        title="Скопировать ссылку"
+        onClick={() => void copy()}
+      >
+        <Link size={19} />
+      </button>
+      {manual && (
+        <Modal title="Ссылка на запись" close={() => show(false)}>
+          <div className="stack">
+            <p>Скопируй ссылку вручную. Для открытия потребуются права на эту запись.</p>
+            <input
+              aria-label="Ссылка"
+              value={link}
+              readOnly
+              onFocus={(e) => e.currentTarget.select()}
+              onClick={(e) => e.currentTarget.select()}
+            />
+            <Button kind="secondary" onClick={() => show(false)}>
+              Готово
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </>
+  )
+}
 export function PageTitle({
   title,
   back = false,
+  share,
   children,
 }: {
   title: string
   back?: boolean
+  share?: string
   children?: ReactNode
 }) {
   return (
     <div className="page-title">
-      {back && <Back />}
+      {share ? (
+        <div className="row">
+          {back ? <Back /> : <span />}
+          <ObjectLink route={share} />
+        </div>
+      ) : (
+        back && <Back />
+      )}
       <div className="title-line">
         <h1 tabIndex={-1}>{title}</h1>
         {children}
@@ -564,24 +618,58 @@ export function HelpDialog({ close }: { close: () => void }) {
   )
 }
 
+// Ephemeral, per-document copies only. Never keep a response across access or revision changes.
+const viewed = new Map<string, { revision: number; data: unknown }>()
+let lastScope = ''
 export function useLoad<T>(path: string | null, rev: number | string) {
-  const [state, set] = useState<{ path: string; data?: T; error?: string }>({ path: '' })
+  const { b } = useApp()
+  const scope = JSON.stringify([b.me.id, b.stage, b.rights, b.training?.generation])
+  const [state, set] = useState<{ path: string; scope: string; data?: T; error?: string }>({
+    path: '',
+    scope: '',
+  })
   const [turn, rerun] = useState(0)
+  const retry = () => rerun((i) => i + 1)
   useEffect(() => {
+    if (scope !== lastScope) {
+      viewed.clear()
+      lastScope = scope
+    }
+    if (!path) return
     let active = true
-    if (path)
-      read<T>(path)
-        .then((data) => {
-          if (active) set({ path, data })
+    const remember = /^\/rental\/(?:booking\/\d+|mine(?:\/.*)?|draft)$/.test(path)
+    const revision = b.revision
+    const again = () => retry()
+    window.addEventListener('ob3-reconnected', again)
+    read<T>(path)
+      .then((data) => {
+        if (!active) return
+        if (remember) {
+          viewed.delete(path)
+          if (viewed.size >= 16) viewed.delete(viewed.keys().next().value!)
+          viewed.set(path, { revision, data })
+        }
+        set({ path, scope, data })
+      })
+      .catch((e) => {
+        if (!active) return
+        const failure = asError(e)
+        if (failure.status) viewed.delete(path)
+        const stored = remember && viewed.get(path)
+        set((prev) => {
+          if (!failure.status) {
+            if (stored && stored.revision === revision) return { path, scope, data: stored.data as T }
+            if (!remember && prev.path === path && prev.scope === scope && prev.data) return prev
+          }
+          return { path, scope, error: failure.message }
         })
-        .catch((e) => {
-          if (active) set({ path, error: asError(e).message })
-        })
+      })
     return () => {
       active = false
+      window.removeEventListener('ob3-reconnected', again)
     }
-  }, [path, rev, turn])
-  return { ...(state.path === path ? state : {}), retry: () => rerun((i) => i + 1) }
+  }, [path, rev, turn, scope])
+  return { ...(state.path === path && state.scope === scope ? state : {}), retry }
 }
 export function Loading({ error, retry }: { error?: string; retry?: () => void }) {
   return (

@@ -6,6 +6,7 @@ import {
   type Cart,
   type GearDay,
   type Period,
+  type PolicyResponse,
   type Plan,
   addDay,
   caption,
@@ -15,13 +16,41 @@ import {
   period,
   time,
 } from './bookingTypes'
-import { Button, Notice, Tag, useApp } from './ui'
+import { Button, Notice, Tag, useApp, useLoad } from './ui'
+import { type ClockWindow, ClockInput, Durations, QuickTime, minute, parseClock } from './clockInput'
 import { TextField } from './fields'
 
 export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
   const { b } = useApp()
   const request = body ? JSON.stringify(body) : ''
-  const [result, set] = useState<{ data?: T; error?: string; key: string }>({ key: '' })
+  // An old preview belongs to this user and object. In particular, never
+  // show the schedule of another booking after a failed request.
+  const source = body as {
+    view?: string
+    kind?: string
+    model?: number
+    exclude?: number
+    day?: string
+    month?: string
+    responsible?: boolean
+  } | null
+  const scope = JSON.stringify([
+    b.me.id,
+    b.me.profileVersion,
+    b.stage,
+    b.training?.generation,
+    b.rights,
+    source?.view
+      ? body
+      : [source?.kind, source?.model, source?.exclude, source?.day, source?.month, source?.responsible],
+  ])
+  const [result, set] = useState<{
+    data?: T
+    error?: string
+    key: string
+    scope: string
+    offline?: boolean
+  }>({ key: '', scope: '' })
   const [turn, retry] = useState(0)
   const key = request + '!' + b.revision + ':' + turn + ':' + refresh
   useEffect(() => {
@@ -31,10 +60,22 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
       () =>
         void preview<T>(JSON.parse(request))
           .then((data) => {
-            if (active) set({ data, key })
+            if (active) set({ data, key, scope })
           })
           .catch((e) => {
-            if (active) set({ error: asError(e).message, key })
+            if (!active) return
+            const failure = asError(e)
+            const offline = failure.status === 0
+            set((old) => {
+              const data = offline && old.scope === scope ? old.data : undefined
+              return {
+                error: failure.message + (data ? ' Показаны данные последней проверки.' : ''),
+                data,
+                key,
+                scope,
+                offline,
+              }
+            })
           }),
       70,
     )
@@ -42,8 +83,20 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
       active = false
       clearTimeout(timeout)
     }
-  }, [key])
-  return { ...result, pending: key !== result.key, retry: () => retry((v) => v + 1) }
+  }, [key, scope])
+  useEffect(() => {
+    if (!result.offline || !request) return
+    const reload = () => retry((v) => v + 1)
+    window.addEventListener('ob3-reconnected', reload)
+    return () => window.removeEventListener('ob3-reconnected', reload)
+  }, [result.offline, request])
+  const same = !!request && result.scope === scope
+  return {
+    data: same ? result.data : undefined,
+    error: same ? result.error : undefined,
+    pending: !!request && (!same || key !== result.key || !!(result.offline && result.data)),
+    retry: () => retry((v) => v + 1),
+  }
 }
 export function stash(key: string, value: unknown) {
   try {
@@ -109,6 +162,21 @@ export function MonthGrid({
   }
   return (
     <div className="rent-month stack tight">
+      <div className="chips">
+        {[now, addDay(now, 1)].map((d, i) => (
+          <button
+            type="button"
+            key={d}
+            aria-pressed={from === d || to === d}
+            onClick={() => {
+              move(firstOfMonth(d))
+              onPick(d)
+            }}
+          >
+            {i ? 'Завтра' : 'Сегодня'}
+          </button>
+        ))}
+      </div>
       <div className="row">
         <button
           type="button"
@@ -178,6 +246,8 @@ export function When({
   onlyTime = false,
   date: knownDate,
   error,
+  windows,
+  step = 30,
 }: {
   value: string
   set: (v: string) => void
@@ -186,22 +256,30 @@ export function When({
   onlyTime?: boolean
   date?: string
   error?: string
+  windows?: ClockWindow[]
+  step?: number
 }) {
   const [date, setDate] = useState(knownDate || day(value)),
     [clock, setClock] = useState(time(value))
-  const own = useRef(false)
+  // Only complete times are exposed to the booking. Keep the date and raw
+  // input visible through an incomplete or invalid edit.
+  const sent = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (!own.current || value) {
+    if (knownDate !== undefined) setDate(knownDate)
+    if (sent.current !== value) {
       setDate(knownDate || day(value))
       setClock(time(value))
     }
-    own.current = false
+    sent.current = undefined
   }, [value, knownDate])
   const update = (d: string, t: string) => {
-    own.current = true
     setDate(d)
     setClock(t)
-    set(iso(d, t))
+    const next = iso(d, parseClock(t).value)
+    if (next !== value) {
+      sent.current = next
+      set(next)
+    }
   }
   return (
     <fieldset className="field exact-time" id={'field-' + id}>
@@ -215,15 +293,15 @@ export function When({
             onChange={(e) => update(e.target.value, clock)}
           />
         )}
-        <input
-          type="time"
-          step="60"
-          aria-label={'Время · ' + label}
+        <ClockInput
+          label={label}
           value={clock}
-          onChange={(e) => update(knownDate || date, e.target.value)}
+          id={id}
+          change={(v) => update(knownDate || date, v)}
+          error={error}
         />
       </div>
-      {error && <span className="error">{error}</span>}
+      <QuickTime windows={windows} step={step} label={label} choose={(v) => update(knownDate || date, v)} />
     </fieldset>
   )
 }
@@ -232,11 +310,18 @@ export function PeriodInputs({
   d,
   patch,
   errors = {},
+  days,
 }: {
   d: Period
   patch: (v: Partial<Period>) => void
   errors?: Record<string, string>
+  days?: Record<string, GearDay>
 }) {
+  const { b } = useApp()
+  const rule = useLoad<PolicyResponse>('/rental/policy', b.revision)
+  const step = rule.data?.data.equipment.quickStep
+  const windows = (value: string, field: 'issue' | 'receive'): ClockWindow[] | undefined =>
+    days?.[day(value)]?.[field].map(([a, z]) => [minute(a), minute(z)])
   return (
     <div className="stack tight">
       <When
@@ -245,8 +330,19 @@ export function PeriodInputs({
         value={d.start}
         set={(v) => patch({ start: v })}
         error={errors.start}
+        windows={windows(d.start, 'issue')}
+        step={step}
       />
-      <When label="Возврат" id="end" value={d.end} set={(v) => patch({ end: v })} error={errors.end} />
+      <When
+        label="Возврат"
+        id="end"
+        value={d.end}
+        set={(v) => patch({ end: v })}
+        error={errors.end}
+        windows={windows(d.end, 'receive')}
+        step={step}
+      />
+      <Durations value={d} set={(end) => patch({ end })} />
       <small>Точное время по Москве. Подготовка после приёма занимает 30 минут.</small>
     </div>
   )

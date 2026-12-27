@@ -27,6 +27,8 @@ import {
   usePlanning,
 } from './planning'
 
+import { Durations, minute, type ClockWindow } from './clockInput'
+
 const rooms: Room[] = ['626', '628']
 const mins = (v: string) => {
   const [h, m] = time(v).split(':').map(Number)
@@ -221,10 +223,10 @@ export default function Studios({ original }: { original?: Booking }) {
     [errors, setErrors] = useState<Record<string, string>>({})
   const selecting = useRef(false)
   const [lost, keep] = useState<string[]>([])
+  const valid = !!d.start && !!d.end && Date.parse(d.end) > Date.parse(d.start)
   const query = usePlanning({
     kind: d.kind,
-    start: d.start,
-    end: d.end,
+    ...(valid ? { start: d.start, end: d.end } : {}),
     day: d.date,
     exclude: original?.number,
     needs: d.needs,
@@ -247,7 +249,6 @@ export default function Studios({ original }: { original?: Booking }) {
   useEffect(() => {
     if (!original && room !== d.kind && cfg.data) patch({ kind: room })
   }, [room, cfg.data])
-  const valid = !!d.start && !!d.end && Date.parse(d.end) > Date.parse(d.start)
   const select = (kind: Room, v: Period) => {
     patch({ kind, start: v.start, end: v.end, date: day(v.start) })
     requestAnimationFrame(() => selection.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }))
@@ -327,6 +328,15 @@ export default function Studios({ original }: { original?: Booking }) {
     (d.kind !== original.kind ||
       d.needs.some((x) => !original.needs.includes(x)) ||
       (!!d.assistance && d.assistance !== original.assistance))
+  const slots = plan.rooms?.[d.kind].free
+  const windows = (end: boolean): ClockWindow[] | undefined =>
+    slots?.map((slot) => {
+      const a = minute(slot.start),
+        z = minute(slot.end)
+      if (!end) return [a, z - rule.minimum]
+      const start = d.start ? minute(d.start) : a
+      return [start < a ? z + 1 : start + rule.minimum, z]
+    })
   const fields = (
     <div className="panel stack" ref={selection}>
       <div className="row">
@@ -340,15 +350,37 @@ export default function Studios({ original }: { original?: Booking }) {
           value={d.start}
           date={d.date}
           set={(start) => patch({ start })}
+          windows={windows(false)}
+          step={rule.quickStep}
+          error={plan.fields?.start}
           id="start"
         />
-        <When onlyTime label="Конец" value={d.end} date={d.date} set={(end) => patch({ end })} id="end" />
+        <When
+          onlyTime
+          label="Конец"
+          value={d.end}
+          date={d.date}
+          set={(end) => patch({ end })}
+          id="end"
+          windows={windows(true)}
+          step={rule.quickStep}
+          error={d.start && d.end && !valid ? 'Конец должен быть позже начала.' : plan.fields?.end}
+        />
       </div>
+      <Durations value={d} free={slots} minimum={rule.minimum} set={(end) => patch({ end })} sameDay />
       <small>
         Минимум {rule.minimum} мин · перерыв {rule.gap} мин · Москва
       </small>
-      {d.start && d.end && !valid && <Notice tone="error">Конец должен быть позже начала.</Notice>}
-      <PlanNotices plan={plan} error={query.error || error} pick={(v) => select(d.kind, v)} />
+      <PlanNotices
+        plan={plan}
+        error={query.error || error}
+        pick={!query.error ? (v) => select(d.kind, v) : undefined}
+      />
+      {query.error && (
+        <Button kind="secondary" onClick={query.retry}>
+          Проверить ещё раз
+        </Button>
+      )}
       <Button
         arrow
         disabled={
@@ -366,7 +398,11 @@ export default function Studios({ original }: { original?: Booking }) {
   )
   return (
     <div className="wide stack rent-page">
-      <PageTitle title={next ? 'Бронь студии ' + d.kind : 'Студия ' + d.kind} back={!original}>
+      <PageTitle
+        title={next ? 'Бронь студии ' + d.kind : 'Студия ' + d.kind}
+        back={!original}
+        share={!original && !next ? 'studio/' + d.kind : undefined}
+      >
         {original && (
           <button className="textlink" onClick={() => (next ? back() : when(true))}>
             Назад
@@ -427,7 +463,16 @@ export default function Studios({ original }: { original?: Booking }) {
               <h2>Проверь время</h2>
               <ReviewPeriod value={d} choose={() => when(false)} />
               {original && <ReviewChange original={original} value={d} added={!!changed} />}
-              <PlanNotices plan={plan} error={query.error || error} pick={(v) => select(d.kind, v)} />
+              <PlanNotices
+                plan={plan}
+                error={query.error || error}
+                pick={!query.error ? (v) => select(d.kind, v) : undefined}
+              />
+              {query.error && (
+                <Button kind="secondary" onClick={query.retry}>
+                  Проверить ещё раз
+                </Button>
+              )}
               <p>После отправки время будет занято за тобой. Согласование и назначение придут отдельно.</p>
               <Button
                 disabled={!valid || !!query.error || query.pending || !!plan.error || busy}

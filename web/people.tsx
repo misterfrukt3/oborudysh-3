@@ -17,6 +17,7 @@ import {
   Modal,
   Notice,
   PageTitle,
+  ObjectLink,
   scopes,
   staffName,
   Submit,
@@ -393,6 +394,7 @@ function Details({ id }: { id: number }) {
       <div className="row">
         <h2 tabIndex={-1}>Карточка участника</h2>
         {u.archived && <Tag>Архив</Tag>}
+        <ObjectLink route={'people/' + u.id} />
       </div>
       {u.profile ? (
         <Facts data={u.profile} username={u.username} label={u.label} photo={u.photo} />

@@ -1,5 +1,5 @@
 import { actor, demo, reviewer } from './api'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   CalendarPlus,
   Camera,
@@ -42,21 +42,29 @@ export function Mine() {
     [after, start] = useFilter('mine.after', ''),
     [before, end] = useFilter('mine.before', '')
   const [filtering, filter] = useFilter('mine.filters', false)
-  const context = JSON.stringify({ history, q, type, status, after, before })
-  const [cursor, page] = useState<{ key: string; value: number } | null>(null)
-  const [previous, append] = useState<Brief[]>([])
+  const query = { history, q, kind: type, state: status, after, before }
+  const context = JSON.stringify([b.me.id, query])
+  const request = context + ':' + b.revision
+  // Only remember how far the user got. A return or a changed revision must recheck
+  // access and walk fresh cursors, including any bookings closed in the meantime.
+  const [depth, saveDepth] = useFilter<{ key: string; count: number } | null>('mine.depth', null)
+  const [batch, append] = useState<{ key: string; items: Brief[]; count: number; cursor: number }>()
+  const previous = batch?.key === request ? batch : undefined
   const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
-  const model = usePlanning<Result>({
+  const { data, pending, error, retry } = usePlanning<Result>({
     view: 'mine',
-    history,
-    q,
-    kind: type,
-    state: status,
-    after,
-    before,
-    cursor: cursor?.key === context ? cursor.value : undefined,
+    ...query,
+    cursor: previous?.cursor,
   })
-  const rows = [...(cursor?.key === context ? previous : []), ...(model.data?.items || [])]
+  const current = pending ? undefined : data
+  const rows = useMemo(() => [...(previous?.items || []), ...(current?.items || [])], [previous, current])
+  const count = (previous?.count || 0) + 1
+  const desired = depth?.key === context ? depth.count : 1
+  useEffect(() => {
+    if (history && depth && depth.key !== context) saveDepth(null)
+    if (current?.next && count < desired) append({ key: request, items: rows, count, cursor: current.next })
+    else if (batch && batch.key !== request) append(undefined)
+  }, [context, request, history, depth, saveDepth, current, rows, count, desired, batch])
   const labels: Record<string, string> = history
     ? { closed: 'Завершены', cancelled: 'Отменены', declined: 'Отказ', expired: 'Срок доработки истёк' }
     : {
@@ -67,13 +75,15 @@ export function Mine() {
         returned: 'Ждут приёма',
         problem: 'Проблема',
       }
-  const ordered: Brief[] = []
+  const ordered = new Map<number, Brief>()
+  const byId = new Map(rows.map((row) => [row.number, row]))
+  const byLink = new Map(rows.filter((row) => row.linked).map((row) => [row.linked, row]))
   for (const item of rows) {
-    if (ordered.includes(item)) continue
-    const other = rows.find((x) => x.linked === item.number || x.number === item.linked)
-    if (other && !ordered.includes(other) && item.linked) ordered.push(other)
-    ordered.push(item)
-    if (other && !ordered.includes(other)) ordered.push(other)
+    if (ordered.has(item.number)) continue
+    const other = item.linked ? byId.get(item.linked) : byLink.get(item.number)
+    if (other && item.linked) ordered.set(other.number, other)
+    ordered.set(item.number, item)
+    if (other && !item.linked) ordered.set(other.number, other)
   }
   return (
     <div className="wide stack">
@@ -157,36 +167,26 @@ export function Mine() {
           </div>
         )}
       </div>
-      {model.pending || model.error ? (
-        <Loading error={model.error} retry={model.retry} />
-      ) : (
-        <>
-          {ordered.length ? (
-            <div className="my-grid">
-              {ordered.map((r) => (
-                <SummaryCard key={r.number} row={r} unread={counts?.bookings[r.number]} />
-              ))}
-            </div>
-          ) : (
-            <div className="panel stack">
-              <h2>{history ? 'Здесь пока нет завершённых броней' : 'Нет подходящих заявок'}</h2>
-              <p>Проверь фильтры или подбери технику для съёмки.</p>
-              <Button onClick={() => go('catalog')}>Подобрать технику</Button>
-            </div>
-          )}
-          {model.data?.next && (
-            <Button
-              kind="secondary"
-              onClick={() => {
-                append(rows)
-                page({ key: context, value: model.data!.next! })
-              }}
-            >
-              Показать ещё
-            </Button>
-          )}
-        </>
+      {!error && ordered.size > 0 && (
+        <div className="my-grid">
+          {Array.from(ordered.values(), (r) => (
+            <SummaryCard key={r.number} row={r} unread={counts?.bookings[r.number]} />
+          ))}
+        </div>
       )}
+      {pending || error ? (
+        <Loading error={pending ? undefined : error} retry={retry} />
+      ) : !ordered.size ? (
+        <div className="panel stack">
+          <h2>{history ? 'Здесь пока нет завершённых броней' : 'Нет подходящих заявок'}</h2>
+          <p>Проверь фильтры или подбери технику для съёмки.</p>
+          <Button onClick={() => go('catalog')}>Подобрать технику</Button>
+        </div>
+      ) : current?.next && count >= desired ? (
+        <Button kind="secondary" onClick={() => saveDepth({ key: context, count: count + 1 })}>
+          Показать ещё
+        </Button>
+      ) : null}
     </div>
   )
 }
@@ -788,7 +788,7 @@ export default function BookingCard({ id }: { id: number }) {
   }
   return (
     <div className="wide stack rent-page">
-      <PageTitle title={kinds[r.kind] + ' №' + id} back>
+      <PageTitle title={kinds[r.kind] + ' №' + id} back share={'booking/' + id}>
         <Tag tone={r.status === 'approved' || r.status === 'closed' ? 'good' : 'accent'}>{r.label}</Tag>
       </PageTitle>
       <div className="cols">

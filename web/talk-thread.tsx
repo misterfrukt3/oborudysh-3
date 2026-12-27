@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import { command } from './api'
-import { Button, date, Loading, Modal, Notice, Submit, Tag, useApp, useLoad } from './ui'
+import { Button, date, Loading, Modal, Notice, ObjectLink, Submit, Tag, useApp, useLoad } from './ui'
 import { bookLabel, delivery, Photo, Picker, TextBox, topicLabel, usePen, clipped } from './talk-shared'
 import type { Booking, Conversation, Message, Person } from './talk-shared'
 
@@ -92,6 +92,7 @@ function ThreadHeader({
               {d.author?.username && ' · @' + d.author.username}
             </p>
           )}
+          <ObjectLink route={d.route} />
           {d.subject && <p>Жалоба на администратора · {d.subject.name}</p>}
           {d.about && <AboutBooking booking={d.about} />}
           {d.related && <AboutBooking booking={d.related} />}

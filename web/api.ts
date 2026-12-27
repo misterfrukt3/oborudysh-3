@@ -26,6 +26,19 @@ export const reviewer = document.documentElement.dataset.mode === 'reviewer'
 export const demo = reviewer || document.documentElement.dataset.mode === 'local'
 export const actor = reviewer ? 'senior' : demo ? new URLSearchParams(location.search).get('as') || '' : ''
 export const prefix = '/api/v3'
+// Generate a fresh deep link from an allow-listed object only. Do not copy launch
+// arguments, an actor, cookies, initData, client filters or the private tunnel origin.
+export function objectLink(route: string): string {
+  if (
+    !/^(?:(?:booking|model|chat|talk|work|review|people|problems|amend)\/[1-9]\d{0,15}|studio\/(626|628))$/.test(
+      route,
+    )
+  )
+    return ''
+  if (demo) return location.origin + '/#' + route
+  const bot = document.documentElement.dataset.bot || ''
+  return /^[a-zA-Z0-9_]{5,32}$/.test(bot) ? 'https://t.me/' + bot + '?start=' + route.replace('/', '_') : ''
+}
 let auth: { csrf: string; token?: string; account?: number } = { csrf: '' }
 export class ApiError extends Error {
   constructor(
@@ -88,14 +101,51 @@ async function request<T>(
     clearTimeout(timer)
   }
 }
+// Only reads are retried implicitly. Writes recover through the operation receipt below.
+let evaluating = 0
+function slow(delta: number) {
+  evaluating += delta
+  window.dispatchEvent(new CustomEvent('ob3-unstable', { detail: evaluating > 0 }))
+}
+async function query<T>(url: string, method = 'GET', body?: object): Promise<T> {
+  const account = auth
+  let delayed = false
+  const mark = () => {
+    if (!delayed) {
+      delayed = true
+      slow(1)
+    }
+  }
+  const timer = window.setTimeout(mark, 1600)
+  try {
+    try {
+      return await request<T>(url, method, body)
+    } catch (e) {
+      const first = asError(e)
+      if (first.status && ![502, 503, 504].includes(first.status)) throw e
+      if (!navigator.onLine || (document.hidden && tg?.isActive !== true) || auth !== account) throw e
+      mark()
+      await new Promise((resolve) => window.setTimeout(resolve, 380))
+      if (auth !== account || !navigator.onLine) throw e
+      return await request<T>(url, method, body)
+    }
+  } catch (e) {
+    if (auth === account && !asError(e).status) window.dispatchEvent(new Event('ob3-disconnected'))
+    throw e
+  } finally {
+    clearTimeout(timer)
+    if (delayed) slow(-1)
+  }
+}
 export function taskQuery<T>(body: object) {
-  return request<T>(prefix + '/tasks/query', 'POST', body)
+  return query<T>(prefix + '/tasks/query', 'POST', body)
 }
 export function preview<T>(body: object) {
-  return request<T>(prefix + '/planning', 'POST', body)
+  return query<T>(prefix + '/planning', 'POST', body)
 }
 export function read<T>(path: string): Promise<T> {
-  return request<T>(prefix + path)
+  if (path.startsWith('/operations/')) return request<T>(prefix + path)
+  return query<T>(prefix + path)
 }
 
 // All windows on the origin share the HttpOnly cookie. Only one document may
@@ -173,7 +223,15 @@ export async function command(
   method = 'POST',
   keepalive = false,
 ): Promise<Receipt> {
-  const signature = JSON.stringify([method, path, body])
+  const raw = JSON.stringify([auth.account, method, path, body])
+  // A failed photo upload must not retain a second full copy of the picture in the receipt map.
+  const signature =
+    raw.length < 32768 || keepalive || !crypto.subtle
+      ? raw
+      : Array.from(
+          new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))),
+          (x) => x.toString(16).padStart(2, '0'),
+        ).join('')
   const key = pending.get(signature) || uid()
   pending.set(signature, key)
   const write = () => request<Receipt>(prefix + path, method, body, key, keepalive)

@@ -62,6 +62,22 @@ async def run(name):
             return str(s.make_url("/"))
 
         env = os.environ.copy()
+        if name in {"kits-ui", "clock-ui", "resilience-ui"}:
+            from app.schedule import parse_day
+
+            for engine in ("chromium", "webkit"):
+                local = create_app(
+                    directory / f"{engine}.sqlite",
+                    demo=True,
+                    background=False,
+                    clock=lambda: parse_day("2027-01-18") + 9 * 3600,
+                )
+                env.update(BASE_URL=await start(local), TEST_ENGINE=engine)
+                command = await asyncio.create_subprocess_exec("node", f"tests/{name}.mjs", env=env)
+                status = await command.wait()
+                if status:
+                    return status
+            return 0
         if name == "guide":
             env["BASE_URL"] = await start(create_app(db, demo=True))
         elif name == "independent-ui":
@@ -100,5 +116,8 @@ async def run(name):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("name", choices=["independent-ui", "telegram-ui", "guide"])
+    p.add_argument(
+        "name",
+        choices=["independent-ui", "telegram-ui", "guide", "kits-ui", "clock-ui", "resilience-ui"],
+    )
     raise SystemExit(asyncio.run(run(p.parse_args().name)))

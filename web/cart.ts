@@ -111,10 +111,12 @@ export function useCart(server: CartSnapshot, original?: Booking) {
     }
     window.addEventListener('pagehide', hide)
     window.addEventListener('online', online)
+    window.addEventListener('ob3-reconnected', online)
     return () => {
       live.current = false
       window.removeEventListener('pagehide', hide)
       window.removeEventListener('online', online)
+      window.removeEventListener('ob3-reconnected', online)
       hide()
     }
   }, [])

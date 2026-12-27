@@ -13,7 +13,7 @@ import {
   FlaskConical,
 } from 'lucide-react'
 import { actor, asError, command, connect, demo, reviewer, read, tg, ApiError } from './api'
-import { Avatar, Brand, Button, Ctx, Loading, Mascot, Modal, ThemeSwitch } from './ui'
+import { Avatar, Brand, Button, Ctx, date, Loading, Mascot, Modal, ThemeSwitch } from './ui'
 import { Admin, Home, OtherAccount } from './account'
 import { Entry } from './entry'
 import type { Boot, Command, Shell } from './types'
@@ -474,7 +474,20 @@ function App() {
     [expired, expire] = useState(false)
   const [error, setError] = useState<ApiError>(),
     [offline, setOffline] = useState(false),
+    [unstable, setUnstable] = useState(false),
     [hint, setHint] = useState('')
+  const offlineBefore = useRef(false)
+  const lastChecked = useRef('')
+  useEffect(() => {
+    const unstableLink = (e: Event) => setUnstable((e as CustomEvent<boolean>).detail)
+    const lost = () => setOffline(true)
+    window.addEventListener('ob3-unstable', unstableLink)
+    window.addEventListener('ob3-disconnected', lost)
+    return () => {
+      window.removeEventListener('ob3-unstable', unstableLink)
+      window.removeEventListener('ob3-disconnected', lost)
+    }
+  }, [])
   const isLanding = demo && !actor && !tg?.initData
   const gate = useRef(false),
     timer = useRef(0),
@@ -488,10 +501,18 @@ function App() {
     timer.current = window.setTimeout(() => setHint(''), 4100)
   }, [])
   useInputLimits(toast)
+  useEffect(() => {
+    if (offlineBefore.current && !offline && b && !expired) {
+      window.dispatchEvent(new Event('ob3-reconnected'))
+      toast('Связь восстановлена. Данные обновлены.')
+    }
+    offlineBefore.current = offline
+  }, [offline, b, expired, toast])
   const trail = useRef<string[]>([])
   const [leaving, leave] = useState('')
   const apply = useCallback(
     (data: Boot) => {
+      lastChecked.current = data.now
       setOffline(false)
       setError(undefined)
       expire(false)
@@ -695,6 +716,7 @@ function App() {
           '/changes',
         )
         if (active && !gate.current) {
+          if (!offline && r.revision === b.revision) lastChecked.current = r.now
           if (r.uid !== b.me.id) {
             expire(true)
             return
@@ -778,13 +800,39 @@ function App() {
   useLayoutEffect(() => {
     if (!b) return
     const el = document.querySelector<HTMLElement>('.work')
-    if (el) el.scrollTop = anchor.current.get(route) || 0
+    const top = anchor.current.get(route) || 0
+    if (el) el.scrollTop = top
     const heading = document.querySelector<HTMLElement>('main h1')
     heading?.focus({ preventScroll: true })
     if (want !== route) {
       setRoute(route)
       put(route, true)
     }
+    if (!el || !top || Math.abs(el.scrollTop - top) < 2) return
+    // A paged list and lazy chunks may arrive after navigation. Stop on user input.
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown']
+    const stop = () => {
+      changes.disconnect()
+      size.disconnect()
+      clearTimeout(timeout)
+      for (const event of events) window.removeEventListener(event, stop, true)
+    }
+    const restore = () => {
+      if (!el.isConnected) return stop()
+      el.scrollTop = top
+      if (Math.abs(el.scrollTop - top) < 2) stop()
+    }
+    const size = new ResizeObserver(restore)
+    const observe = () => {
+      for (const child of el.children) size.observe(child)
+      restore()
+    }
+    const changes = new MutationObserver(observe)
+    const timeout = window.setTimeout(stop, 6500)
+    for (const event of events) window.addEventListener(event, stop, true)
+    changes.observe(el, { childList: true, subtree: true })
+    observe()
+    return stop
   }, [route, b?.stage])
   if (isLanding)
     return (
@@ -836,9 +884,16 @@ function App() {
         </Modal>
       )}
       {help && <HelpDialog close={() => showHelp(false)} />}
-      {offline && (
+      {(offline || unstable) && !expired && (
         <div className="offline" role="status">
-          Нет связи. Данные могут устареть.<button onClick={() => void refresh()}>Обновить</button>
+          {offline ? (
+            <>
+              Нет связи. Последняя проверка · {date(lastChecked.current || b.now)}
+              <button onClick={() => void refresh()}>Обновить</button>
+            </>
+          ) : (
+            'Нестабильная связь. Проверяем данные…'
+          )}
         </div>
       )}
       {hint && (

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronRight, Clock3, Edit3, Inbox, Link, RefreshCw, Send, X } from 'lucide-react'
+import { Check, ChevronRight, Clock3, Edit3, Inbox, RefreshCw, Send, X } from 'lucide-react'
 import type { Application, Errors, QueueItem, Settings } from './types'
 import { attrs, Choices, Field, Radio } from './forms'
 import {
@@ -15,6 +15,7 @@ import {
   Modal,
   Notice,
   PageTitle,
+  ObjectLink,
   Submit,
   Tag,
   useApp,
@@ -253,22 +254,19 @@ export function Review({ number }: { number: number }) {
   const contact = () => {
     if (!a.username) return
     if (!demo && tg?.openTelegramLink) tg.openTelegramLink('https://t.me/' + a.username)
-    else void navigator.clipboard.writeText('@' + a.username).then(() => toast('Ник скопирован'))
+    else
+      void navigator.clipboard
+        ?.writeText('@' + a.username)
+        .then(() => toast('Ник скопирован'))
+        .catch(() => toast('@' + a.username))
   }
-  const link = () =>
-    navigator.clipboard
-      .writeText(location.origin + '/#review/' + number)
-      .then(() => toast('Ссылка скопирована'))
-      .catch(() => toast('Копирование недоступно'))
   return (
     <div className="stack detail">
       <div className="row">
         <h2 tabIndex={-1} data-detail-title>
           {a.kind === 'change' ? 'Изменение профиля' : 'Анкета'} №{number}
         </h2>
-        <button className="round" type="button" aria-label="Скопировать ссылку" onClick={() => void link()}>
-          <Link size={19} />
-        </button>
+        <ObjectLink route={'review/' + number} />
       </div>
       <div className="row wrap">
         <StatusTag a={a} />
