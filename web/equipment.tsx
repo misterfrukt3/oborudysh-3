@@ -529,6 +529,9 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
         ) : page === 'kits' ? (
           kitList.data ? (
             <KitList
+              changeTime={() => toTime()}
+              shortage={shortage}
+              pending={query.pending}
               d={d}
               models={models}
               kits={kitList.data.items}
@@ -560,10 +563,10 @@ function GearForm({ original, server }: { original?: Booking; server: CartSnapsh
                 )}
                 <b>В комплекте</b>
                 <p>{active.contents}</p>
-                {active.guide && (
+                {(active.guide || active.guideUrl) && (
                   <details>
                     <summary>Как пользоваться</summary>
-                    <p>{active.guide}</p>
+                    {active.guide && <p>{active.guide}</p>}
                     {active.guideUrl && /^https:\/\//.test(active.guideUrl) && (
                       <a rel="noopener noreferrer" target="_blank" href={active.guideUrl}>
                         Открыть инструкцию

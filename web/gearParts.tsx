@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, Minus, Plus, Trash2, PackageOpen } from 'lucide-react'
-import { Button, Modal, Notice, Tag, useApp } from './ui'
-import { TextField } from './fields'
-import { type Cart, type Items, type Model, type Kit, qty } from './bookingTypes'
+import { Button, Modal, Notice, Tag, useApp, Loading } from './ui'
+import { TextField, useFilter } from './fields'
+import { asError, read } from './api'
+import { usePlanning } from './planning'
+import { type Cart, type Items, type Model, type Kit, qty, period } from './bookingTypes'
 
 export function Quantity({
   amount,
@@ -95,6 +97,20 @@ export function Quantity({
     </div>
   )
 }
+function PackageContents({ model, count }: { model: Model; count: number }) {
+  if (!/\bamaran\s+pt4c\b/i.test(model.name + ' ' + model.full)) return null
+  return (
+    <small>
+      В комплекте две световые трубки и одна длинная сумка.
+      {count > 1 && (
+        <>
+          {' '}
+          Всего трубок — {count * 2}, сумок — {count}.
+        </>
+      )}
+    </small>
+  )
+}
 export function Availability({
   model: m,
   timed,
@@ -104,7 +120,8 @@ export function Availability({
   timed: boolean
   asked?: number
 }) {
-  const low = asked > m.available
+  const available = m.allowed ? m.available : 0
+  const low = asked > available
   return (
     <div className="stack tight">
       <small className={low || !m.allowed || m.available === 0 ? 'qty-blocked' : 'qty-available'}>
@@ -112,9 +129,10 @@ export function Availability({
       </small>
       {low && (
         <small className="qty-blocked">
-          Нужно {asked} · доступно {m.available}
+          Нужно {asked} · доступно {available}
         </small>
       )}
+      <PackageContents model={m} count={asked} />
     </div>
   )
 }
@@ -254,38 +272,96 @@ export function Compatibility({
   )
 }
 
+function withAmount(items: Items, id: string, value: number) {
+  const next = { ...items }
+  if (value) next[id] = value
+  else delete next[id]
+  return next
+}
+
+const capacity = (m?: Model) => (m?.allowed ? m.available : 0)
+type Shortage = (m: Model, n: number) => void
+
+function AddModel({
+  models,
+  items,
+  change,
+}: {
+  models: Model[]
+  items: Items
+  change: (v: Items) => void
+}) {
+  const choices = models.filter((m) => !items[m.id])
+  if (!choices.length) return null
+  return (
+    <label className="field">
+      <span>Добавить модель</span>
+      <select
+        value=""
+        onChange={(e) => {
+          if (e.target.value) change(withAmount(items, e.target.value, 1))
+        }}
+      >
+        <option value="">Выбери модель</option>
+        {choices.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.category} · {m.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
 export function SaveKit({
   items,
   close,
   existing,
   onDone,
+  sharedByDefault = false,
 }: {
   items: Items
   close: () => void
   existing?: Kit
   onDone?: () => void
+  sharedByDefault?: boolean
 }) {
   const { send, busy, b } = useApp()
-  const [name, set] = useState(existing?.name || ''),
-    [desc, describe] = useState(existing?.description || '')
-  const [shared, share] = useState(existing?.shared || false),
-    [pub, publish] = useState(existing?.published ?? true)
+  const catalog = usePlanning({ kind: 'equipment' })
+  const models = catalog.data?.models || []
+  const [content, change] = useState(items)
+  const [name, set] = useState(existing?.name || '')
+  const [desc, describe] = useState(existing?.description || '')
+  const [shared, share] = useState(existing?.shared ?? sharedByDefault)
+  const [pub, publish] = useState(existing?.published ?? false)
   const [error, warn] = useState('')
+  const [removing, del] = useState(false)
+  const denied = shared && !b.rights.senior
   const save = async (remove = false) => {
+    if (busy || denied) return
+    warn('')
     const r = await send(
       '/rental/kits',
       {
         id: existing?.id,
         version: existing?.version,
-        name,
-        description: desc,
         shared,
-        published: shared && pub,
-        items,
-        remove,
+        ...(remove
+          ? { remove: true }
+          : {
+              name,
+              items: content,
+              ...(shared ? { description: desc, published: pub } : {}),
+            }),
       },
       {
-        message: remove ? 'Набор удалён' : 'Состав набора сохранён',
+        message: remove
+          ? 'Набор удалён'
+          : shared
+            ? pub
+              ? 'Набор опубликован'
+              : 'Черновик набора сохранён'
+            : 'Личный набор сохранён',
         onError: (e) => warn(Object.values(e.fields)[0] || e.message),
       },
     )
@@ -294,15 +370,27 @@ export function SaveKit({
       onDone?.()
     }
   }
-  const [removing, del] = useState(false)
   return (
     <Modal
-      title={removing ? 'Удалить набор?' : existing ? 'Изменить набор' : 'Сохранить как набор'}
-      close={() => !busy && close()}
+      title={
+        removing
+          ? 'Удалить набор?'
+          : existing
+            ? 'Изменить набор'
+            : sharedByDefault
+              ? 'Создать общий набор'
+              : 'Сохранить как набор'
+      }
+      close={() => !busy && (removing ? del(false) : close())}
     >
-      {removing ? (
+      {denied ? (
+        <Notice tone="error">Управлять общими наборами могут только старшие администраторы.</Notice>
+      ) : removing ? (
         <>
-          <p>«{name}» исчезнет из списка. Заявки и копии в корзине сохранятся.</p>
+          <p>
+            «{existing?.name}» исчезнет из списка{shared ? ' у всех участников' : ''}. Заявки и копии в
+            корзине сохранятся.
+          </p>
           <Button disabled={busy} kind="secondary" onClick={() => del(false)}>
             Оставить
           </Button>
@@ -312,13 +400,17 @@ export function SaveKit({
         </>
       ) : (
         <>
-          <p>
-            {Object.keys(items).length} поз. · {qty(items)} шт. Сохраняется только состав.
-          </p>
           <TextField label="Название набора" limit={80} value={name} onChange={set} />
-          {b.rights.senior && !existing && (
+          {b.rights.senior && !existing && !sharedByDefault && (
             <label className="check">
-              <input type="checkbox" checked={shared} onChange={(e) => share(e.target.checked)} />
+              <input
+                type="checkbox"
+                checked={shared}
+                onChange={(e) => {
+                  share(e.target.checked)
+                  publish(false)
+                }}
+              />
               Общий набор Media BMSTU
             </label>
           )}
@@ -329,9 +421,64 @@ export function SaveKit({
                 <input type="checkbox" checked={pub} onChange={(e) => publish(e.target.checked)} />
                 Опубликовать для участников
               </label>
+              {!pub && <small>Набор увидят только старшие администраторы.</small>}
             </>
           )}
-          <Button disabled={busy || !name.trim()} onClick={() => void save()}>
+          <h3>
+            Состав · {Object.keys(content).length} поз. · {qty(content)} шт.
+          </h3>
+          <small>
+            Сохраняются модели и количества. Срок и доступность проверим при применении. Бронь и корзина не
+            изменятся.
+          </small>
+          {!catalog.data ? (
+            <Loading error={catalog.error} retry={catalog.retry} />
+          ) : (
+            <>
+              {Object.entries(content).map(([id, q]) => {
+                const model = models.find((m) => String(m.id) === id)
+                return (
+                  <div key={id} className="stack tight">
+                    <b>
+                      {model?.name || 'Модель №' + id + ' скрыта'} · {q} шт.
+                    </b>
+                    {model && (
+                      <>
+                        <PackageContents model={model} count={q} />
+                        {(!model.allowed || q > model.total) && (
+                          <small>{model.reason || 'В рентале · ' + model.total}</small>
+                        )}
+                        <Quantity
+                          amount={q}
+                          model={{ ...model, allowed: shared || model.allowed, available: model.total }}
+                          disabled={busy}
+                          onChange={(n) => change(withAmount(content, id, n))}
+                        />
+                      </>
+                    )}
+                    {(!model || q > 1) && (
+                      <Button
+                        kind="plain"
+                        disabled={busy}
+                        onClick={() => change(withAmount(content, id, 0))}
+                      >
+                        Убрать из набора
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
+              <AddModel
+                models={models.filter((m) => m.total && (shared || m.allowed))}
+                items={content}
+                change={change}
+              />
+            </>
+          )}
+          <Button
+            disabled={busy || !name.trim() || !qty(content) || !catalog.data}
+            onClick={() => void save()}
+          >
             Сохранить
           </Button>
           {existing && (
@@ -346,49 +493,254 @@ export function SaveKit({
   )
 }
 
-export function KitList({
-  kits,
-  d,
+// Only the missing amount is replaced. Lines already in the cart never shrink
+// during a merge, even if they became unavailable after a change of dates.
+function KitPreview({
+  pick,
   models,
+  d,
   patch,
   done,
-}: {
+  changeTime,
+  pending,
+  shortage,
+  close,
+  edit,
+}: Omit<KitProps, 'kits'> & {
+  pick: Kit
+  close: () => void
+  edit: () => void
+}) {
+  const { b } = useApp()
+  const [draft, setDraft] = useState(pick.items)
+  const [mode, choose] = useState<'merge' | 'replace'>()
+  const [checking, check] = useState(false)
+  const [error, warn] = useState('')
+  const timed = Date.parse(d.end) > Date.parse(d.start)
+  const nonempty = qty(d.items) > 0
+  const needsChoice = nonempty && !mode
+  const merge = nonempty && mode === 'merge'
+  const original: Items = merge ? d.items : {}
+  const full = { ...original }
+  const partial = { ...original }
+  const modelFor = (id: string) => models.find((m) => String(m.id) === id)
+  for (const [id, q] of Object.entries(draft)) {
+    const before = original[id] || 0
+    full[id] = before + q
+    const accepted = Math.min(q, Math.max(0, capacity(modelFor(id)) - before))
+    if (accepted) partial[id] = before + accepted
+  }
+  const short = Object.keys(full).filter((id) => full[id] > capacity(modelFor(id)))
+  const blocked = Object.keys(draft).some((id) => !modelFor(id)?.allowed)
+  const adding = qty(partial) - qty(original)
+  const disabled = pending || checking || !qty(draft) || needsChoice
+  const changed = useRef('')
+  const snapshot = JSON.stringify([d, mode, draft, pending, b.revision])
+  useEffect(() => {
+    changed.current = snapshot
+    return () => {
+      changed.current = ''
+    }
+  }, [snapshot])
+  const apply = async (onlyAvailable: boolean, dates = false) => {
+    if (disabled || (onlyAvailable ? !adding : blocked)) return
+    check(true)
+    warn('')
+    try {
+      const current = (await read<{ items: Kit[] }>('/rental/kits')).items.find((k) => k.id === pick.id)
+      if (!changed.current) return
+      if (!current || current.version !== pick.version) {
+        warn('Набор изменён или больше не доступен. Открой список заново. Корзина не изменена.')
+        return
+      }
+      if (changed.current !== snapshot) {
+        warn('Данные обновились. Проверь состав ещё раз.')
+        return
+      }
+      for (const id of short) {
+        const m = modelFor(id)
+        if (m?.allowed && draft[id] && timed) shortage?.(m, full[id])
+      }
+      patch({ items: onlyAvailable ? partial : full, kit: pick.id })
+      close()
+      if (dates) changeTime()
+      else done()
+    } catch (e) {
+      warn(asError(e).message)
+    } finally {
+      check(false)
+    }
+  }
+
+  return (
+    <Modal title={pick.name} close={close}>
+      {pick.description && <p>{pick.description}</p>}
+      {timed ? (
+        <small>{period(d)} · мск</small>
+      ) : (
+        <Notice>Наличие проверим, когда выберешь срок. Пока показан остаток в рентале.</Notice>
+      )}
+      {nonempty && (
+        <>
+          <b>В корзине · {qty(d.items)} шт.</b>
+          <div className="chips">
+            <button type="button" aria-pressed={merge} onClick={() => choose('merge')}>
+              Добавить к текущему
+            </button>
+            <button type="button" aria-pressed={mode === 'replace'} onClick={() => choose('replace')}>
+              Заменить состав
+            </button>
+          </div>
+          {needsChoice && <small>Выбери, что сделать с текущим составом.</small>}
+        </>
+      )}
+      <h3>
+        {needsChoice ? 'Состав набора' : 'Итоговый состав'} · {qty(full)} шт.
+      </h3>
+      {Object.entries(full).map(([id, total]) => {
+        const m = modelFor(id)
+        const before = original[id] || 0
+        const part = draft[id] || 0
+        const available = capacity(m)
+        const remaining = Math.max(0, available - before)
+        const missing = Math.max(0, part - remaining)
+        const substitutes = missing
+          ? models.filter((alt) => {
+              if (String(alt.id) === id || capacity(alt) <= (full[alt.id] || 0)) return false
+              if (!m) return true
+              if (m.category !== alt.category || m.kind !== alt.kind) return false
+              if (m.kind === 'lens') return !!m.mount && m.mount === alt.mount
+              if (m.kind === 'battery') return !!m.battery && m.battery === alt.battery
+              return true
+            })
+          : []
+        return (
+          <div key={id} className="gear-line" data-short={total > available}>
+            <div className="stack tight">
+              <b>{m?.name || 'Модель №' + id + ' скрыта'}</b>
+              {merge && (
+                <small>
+                  В корзине {before} + из набора {part}
+                </small>
+              )}
+              <small className={total > available ? 'qty-blocked' : 'qty-available'}>
+                Нужно {total} · доступно {available}
+              </small>
+              {m?.reason && <small className="qty-blocked">{m.reason}</small>}
+              {m && <PackageContents model={m} count={total} />}
+              {part > 0 && (
+                <>
+                  {m && (
+                    <Quantity
+                      amount={part}
+                      model={{ ...m, available: remaining }}
+                      disabled={checking}
+                      onChange={(n) => setDraft(withAmount(draft, id, n))}
+                      onShortage={shortage && !pending ? (n) => shortage(m, n + before) : undefined}
+                    />
+                  )}
+                  {(!m || part > 1) && (
+                    <Button
+                      kind="plain"
+                      disabled={checking}
+                      onClick={() => setDraft(withAmount(draft, id, 0))}
+                    >
+                      Убрать из копии
+                    </Button>
+                  )}
+                  {missing > 0 &&
+                    (substitutes.length ? (
+                      <label className="field">
+                        <span>Подобрать замену · {missing} шт.</span>
+                        <select
+                          aria-label={'Замена · ' + (m?.name || id)}
+                          value=""
+                          disabled={checking}
+                          onChange={(e) => {
+                            const alt = modelFor(e.target.value)
+                            if (!alt) return
+                            const moved = Math.min(missing, capacity(alt) - (full[alt.id] || 0))
+                            const next = withAmount(draft, id, part - moved)
+                            setDraft(withAmount(next, String(alt.id), (draft[alt.id] || 0) + moved))
+                          }}
+                        >
+                          <option value="">Выбери другую модель</option>
+                          {substitutes.map((alt) => (
+                            <option key={alt.id} value={alt.id}>
+                              {alt.name} · заменить {Math.min(missing, capacity(alt) - (full[alt.id] || 0))}{' '}
+                              шт.
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <small>Подходящей свободной замены нет. Можно выбрать другую модель вручную.</small>
+                    ))}
+                </>
+              )}
+            </div>
+          </div>
+        )
+      })}
+      <AddModel
+        models={models.filter((m) => capacity(m) > (original[m.id] || 0))}
+        items={draft}
+        change={setDraft}
+      />
+      {short.length > 0 && (
+        <Notice>
+          {blocked
+            ? 'Скрытые позиции и модели с ограничением нужно убрать или заменить.'
+            : 'Часть комплекта недоступна. До отправки измени количество или срок.'}
+          {merge && ' Позиции из корзины сохранятся.'}
+          {adding < qty(draft) && ' Из набора можно добавить ' + adding + ' из ' + qty(draft) + ' шт.'}
+        </Notice>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      <Button disabled={disabled || blocked} onClick={() => void apply(false)}>
+        <PackageOpen size={18} />
+        {merge ? 'Добавить к комплекту' : 'В корзину'}
+      </Button>
+      {adding < qty(draft) && (
+        <Button kind="secondary" disabled={disabled || !adding} onClick={() => void apply(true)}>
+          Добавить доступное
+        </Button>
+      )}
+      {!blocked && (
+        <Button kind="secondary" disabled={disabled} onClick={() => void apply(false, true)}>
+          {timed ? 'В корзину и изменить срок' : 'В корзину и выбрать срок'}
+        </Button>
+      )}
+      {(!pick.shared || b.rights.senior) && (
+        <Button kind="secondary" disabled={checking} onClick={edit}>
+          <Check size={18} />
+          Изменить сам набор
+        </Button>
+      )}
+      <Button kind="plain" onClick={close}>
+        Отмена
+      </Button>
+    </Modal>
+  )
+}
+
+type KitProps = {
   kits: Kit[]
   d: Cart
   models: Model[]
   patch: (d: Partial<Cart>) => void
   done: () => void
-}) {
+  changeTime: () => void
+  pending: boolean
+  shortage?: Shortage
+}
+
+export function KitList({ kits, ...props }: KitProps) {
   const { b } = useApp()
-  const [pick, show] = useState<Kit>(),
-    [edit, setEdit] = useState<Kit>()
-  const [draft, setDraft] = useState<Items>({})
-  const [merge, join] = useState(false)
-  const [own, toggle] = useState(false)
+  const [pick, show] = useState<Kit>()
+  const [edit, setEdit] = useState<Kit | 'new'>()
+  const [own, toggle] = useFilter('catalog.kits.' + b.me.id, false)
   const shared = kits.filter((k) => k.shared !== own)
-  const quantities = { ...(merge ? d.items : {}) }
-  for (const [k, v] of Object.entries(draft)) quantities[k] = (quantities[k] || 0) + v
-  const missing = (k: string) => {
-    const m = models.find((x) => String(x.id) === k)
-    return !m?.allowed || m.available < quantities[k]
-  }
-  const short = Object.keys(quantities).some(missing)
-  const apply = (availableOnly: boolean) => {
-    const final = { ...quantities }
-    if (availableOnly)
-      for (const k of Object.keys(final)) {
-        const m = models.find((x) => String(x.id) === k)
-        if (missing(k)) {
-          const v = Math.max(merge ? d.items[k] || 0 : 0, m?.allowed ? m.available : 0)
-          if (v) final[k] = v
-          else delete final[k]
-        }
-      }
-    if (!qty(final)) return
-    patch({ items: final, kit: pick?.id })
-    show(undefined)
-    done()
-  }
   return (
     <div className="stack">
       <div className="tab-strip">
@@ -399,23 +751,25 @@ export function KitList({
           Мои наборы
         </button>
       </div>
-      {!shared.length && <Notice>Собери комплект и выбери «Сохранить как набор» в корзине.</Notice>}
+      {!own && b.rights.senior && (
+        <Button kind="secondary" onClick={() => setEdit('new')}>
+          <Plus size={18} />
+          Создать общий набор
+        </Button>
+      )}
+      {!shared.length && (
+        <Notice>
+          {own ? 'Собери комплект и выбери «Сохранить как набор» в корзине.' : 'Общих наборов пока нет.'}
+        </Notice>
+      )}
       <div className="kit-grid">
         {shared.map((k) => (
-          <button
-            key={k.id}
-            className="panel stack kit-card"
-            onClick={() => {
-              show(k)
-              setDraft(k.items)
-              join(false)
-            }}
-          >
+          <button key={k.id} className="panel stack kit-card" onClick={() => show(k)}>
             <div className="row">
               <h2>{k.name}</h2>
               <ChevronRight />
             </div>
-            <p>{k.description}</p>
+            {k.description && <p>{k.description}</p>}
             <div className="kit-art">
               {Object.keys(k.items)
                 .slice(0, 4)
@@ -423,7 +777,7 @@ export function KitList({
                   <img
                     key={id}
                     alt=""
-                    src={models.find((m) => String(m.id) === id)?.photo || '/art/equipment-other.svg'}
+                    src={props.models.find((m) => String(m.id) === id)?.photo || '/art/equipment-other.svg'}
                   />
                 ))}
             </div>
@@ -435,70 +789,24 @@ export function KitList({
         ))}
       </div>
       {pick && (
-        <Modal title={pick.name} close={() => show(undefined)}>
-          {!d.start || !d.end ? <Notice>Наличие проверим, когда выберешь срок.</Notice> : null}
-          <CartList
-            d={{ ...d, items: draft }}
-            models={models}
-            change={(id, n) => {
-              const next = { ...draft }
-              if (n) next[id] = n
-              else delete next[id]
-              setDraft(next)
-            }}
-          />
-          {qty(d.items) > 0 && (
-            <div className="chips">
-              <button aria-pressed={merge} onClick={() => join(true)}>
-                Добавить к текущему
-              </button>
-              <button aria-pressed={!merge} onClick={() => join(false)}>
-                Заменить состав
-              </button>
-            </div>
-          )}
-          {short && (
-            <Notice>
-              В итоговом составе не хватает{' '}
-              {Object.keys(quantities)
-                .filter(missing)
-                .map(
-                  (k) =>
-                    (models.find((m) => String(m.id) === k)?.name || 'Модель №' + k) +
-                    ' × ' +
-                    quantities[k],
-                )
-                .join(', ')}
-              . Можно оставить их в корзине и скорректировать срок.
-            </Notice>
-          )}
-          <Button disabled={!qty(draft)} onClick={() => apply(false)}>
-            <PackageOpen size={18} />
-            {merge ? 'Добавить к комплекту' : 'В корзину'}
-          </Button>
-          {short && (
-            <Button kind="secondary" onClick={() => apply(true)}>
-              Добавить доступное
-            </Button>
-          )}
-          {(!pick.shared || b.rights.senior) && (
-            <Button
-              kind="secondary"
-              onClick={() => {
-                setEdit(pick)
-                show(undefined)
-              }}
-            >
-              <Check size={18} />
-              Изменить сам набор
-            </Button>
-          )}
-          <Button kind="plain" onClick={() => show(undefined)}>
-            Отмена
-          </Button>
-        </Modal>
+        <KitPreview
+          {...props}
+          pick={pick}
+          close={() => show(undefined)}
+          edit={() => {
+            setEdit(pick)
+            show(undefined)
+          }}
+        />
       )}
-      {edit && <SaveKit items={draft} existing={edit} close={() => setEdit(undefined)} />}
+      {edit && (
+        <SaveKit
+          items={edit === 'new' ? {} : edit.items}
+          existing={edit === 'new' ? undefined : edit}
+          sharedByDefault={edit === 'new'}
+          close={() => setEdit(undefined)}
+        />
+      )}
     </div>
   )
 }

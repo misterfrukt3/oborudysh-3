@@ -2,6 +2,7 @@
 
 import json
 
+from . import stock_engine
 from .access import allow, rights
 from .booking_core import booking, key
 from .common import (
@@ -35,8 +36,8 @@ def items(value, *, optional=False):
     return value
 
 
-def check_gear(c, b, *, draft=False):
-    items(b.get("items", {}), optional=draft)
+def check_gear(c, b, *, is_draft=False):
+    items(b.get("items", {}), optional=is_draft)
     if type(b.get("responsible", False)) is not bool or b.get("purpose", "") not in (*PURPOSES, ""):
         bad()
     if b.get("linked") is not None:
@@ -44,7 +45,12 @@ def check_gear(c, b, *, draft=False):
         if r["user_id"] != c.uid or r["kind"] == "equipment":
             hidden()
     if b.get("kit") is not None:
-        get_kit(c, b["kit"])
+        source = key(b["kit"])
+        b["kit"] = source
+        # Saved items are a copy. The kit may disappear between editing, saving and submission.
+        previous = draft(c)["data"] or {}
+        if previous.get("kit") != source:
+            get_kit(c, source)
     own = b.get("own", [])
     if not isinstance(own, list) or any(x not in ("lens", "battery") for x in own) or len(own) > 2:
         bad()
@@ -74,7 +80,7 @@ def save(c, b):
     data = b["data"]
     if data is not None:
         only(data, *COMMON, *GEAR)
-        check_gear(c, data, draft=True)
+        check_gear(c, data, is_draft=True)
         for k, n in (("title", 100), ("org", 120), ("note", 400)):
             limited(data.get(k, ""), n, k)
         for k in ("start", "end"):
@@ -137,34 +143,65 @@ def kits(c):
     }
 
 
+def kit_items(c, value, previous):
+    """A template may outlive a model. Keep existing copies, never disclose hidden IDs."""
+    data = items(value)
+    visible = {str(m["id"]) for m in stock_engine.catalog(c)}
+    missing = {n for n, q in data.items() if n not in visible and q > previous.get(n, 0)}
+    if missing:
+        # A participant may save their own older booking after a model was retired.
+        for r in c.all(
+            """SELECT j.key AS model, max(j.value) AS quantity
+               FROM bookings b, json_each(b.items) j
+               WHERE b.user_id=? AND b.kind='equipment' GROUP BY j.key""",
+            c.uid,
+        ):
+            n = r["model"]
+            if n in missing and data[n] <= r["quantity"]:
+                missing.remove(n)
+    if missing:
+        bad("Проверь модели в наборе.")
+    return data
+
+
 def manage(c, b):
     allow(c, "member")
     only(b, "id", "name", "items", "description", "shared", "published", "remove", "version")
     target = get_kit(c, b["id"]) if b.get("id") is not None else None
-    if target:
-        require_version(b, target["version"])
-    shared = target["user_id"] is None if target else b.get("shared", False)
-    if type(shared) is not bool or b.get("shared", shared) != shared:
+    shared = b.get("shared", False)
+    remove = b.get("remove", False)
+    if type(shared) is not bool or type(remove) is not bool:
         bad()
-    if shared:
+    # Gate is stored with the receipt. Every successful shared write must have
+    # matched the senior gate, including rename, unpublish and removal.
+    if shared or (target and target["user_id"] is None):
         allow(c, "senior")
-    if target and b.get("remove") is True:
+    if target:
+        if shared != (target["user_id"] is None):
+            bad("Нельзя менять владельца набора.")
+        require_version(b, target["version"])
+    elif remove or "version" in b:
+        bad()
+    if remove:
         c.sql("UPDATE kits SET removed=?,version=version+1 WHERE id=?", c.now, target["id"])
         c.changed()
-        return {"number": target["id"]}
-    title = limited(b.get("name"), 80, "name", required=True)
-    desc = limited(b.get("description", ""), 400, "description", multiline=True)
-    data = items(b.get("items"))
-    if any(not c.one("SELECT id FROM models WHERE id=?", int(k)) for k in data):
-        bad("Проверь модели в наборе.")
-    pub = b.get("published", shared)
-    if type(pub) is not bool or (pub and not shared):
+        return {"number": target["id"], "version": target["version"] + 1}
+
+    old = dict(target) if target else {}
+    title = limited(b.get("name", old.get("name")), 80, "name", required=True)
+    desc = limited(b.get("description", old.get("description", "")), 400, "description", multiline=True)
+    pub = b.get("published", bool(old.get("published")))
+    if type(pub) is not bool:
+        bad()
+    if not shared and (pub or desc):
         deny()
+    previous = json.loads(old.get("items", "{}"))
+    data = kit_items(c, b.get("items", previous), previous)
     if c.one(
         "SELECT id FROM kits WHERE user_id IS ? AND removed IS NULL AND name=? AND id!=?",
         None if shared else c.uid,
         title,
-        target["id"] if target else -1,
+        old.get("id", -1),
     ):
         conflict("Набор с таким названием уже есть.")
     if target:
@@ -187,4 +224,4 @@ def manage(c, b):
             pub,
         ).lastrowid
     c.changed()
-    return {"number": n}
+    return {"number": n, "version": old.get("version", 0) + 1}
