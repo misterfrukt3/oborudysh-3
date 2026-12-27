@@ -1,0 +1,167 @@
+"""One source of truth for access, including reads and retries."""
+
+import json
+import re
+
+from .common import Problem, deny, hidden, iso, timestamp
+from .store import Context
+
+
+def documents(c: Context, history=False):
+    items = c.all("""SELECT d.*,u.first_name FROM documents d LEFT JOIN users u ON d.author=u.id
+              ORDER BY CASE d.id WHEN 'equipment' THEN 0 WHEN '626' THEN 1 ELSE 2 END, d.version DESC""")
+    seen = set()
+    out = []
+    for r in items:
+        if not history and r["id"] in seen:
+            continue
+        seen.add(r["id"])
+        out.append(
+            {
+                "id": r["id"],
+                "version": r["version"],
+                "title": r["title"],
+                "summary": r["summary"],
+                "body": r["body"],
+                "required": bool(r["required"]),
+                "at": iso(r["created"]),
+                "author": r["first_name"],
+            }
+        )
+    return out
+
+
+def needs_rules(c: Context, uid):
+    return bool(
+        c.one(
+            """SELECT d.id FROM documents d WHERE d.required=1 AND NOT EXISTS
+                  (SELECT 1 FROM consents a WHERE a.user_id=? AND a.document=d.id AND a.version>=d.version)
+                  LIMIT 1""",
+            uid,
+        )
+    )
+
+
+def restrictions(c: Context, uid):
+    return [
+        {
+            "id": r["id"],
+            "scope": r["scope"],
+            "reason": r["reason"],
+            "from": iso(r["created"]),
+            "until": iso(r["until_at"]),
+            "actor": r["name"],
+        }
+        for r in c.all(
+            """
+             SELECT r.*,json_extract(u.profile,'$.last') AS name FROM restrictions r JOIN users u ON r.actor=u.id
+             WHERE r.user_id=? AND r.ended IS NULL AND (r.until_at IS NULL OR r.until_at>?) ORDER BY r.id""",
+            uid,
+            c.now,
+        )
+    ]
+
+
+def mode(c: Context, section):
+    rule = c.cfg["modes"][section]
+    start, end = timestamp(rule["from"]), timestamp(rule["until"])
+    if (start is not None and c.now < start) or (end is not None and c.now >= end):
+        return {"mode": "open"}
+    return rule
+
+
+def maintenance(c: Context):
+    row = c.one("SELECT * FROM maintenance WHERE until_at IS NULL OR until_at>?", c.now)
+    return {"reason": row["message"], "until": iso(row["until_at"])} if row else None
+
+
+def rights(c: Context, user=None):
+    u = user if user is not None else c.me
+    scopes = {r["scope"] for r in restrictions(c, u["id"])}
+    service = mode(c, "service")["mode"]
+    active = bool(
+        not u["archived"]
+        and "account" not in scopes
+        and not maintenance(c)
+        and (service != "admin" or u["staff"] != "none")
+    )
+    member = bool(active and u["verified"] and not needs_rules(c, u["id"]))
+    staff = member and u["staff"] != "none"
+    senior = staff and u["staff"] == "senior"
+    special = bool(
+        member and (u["head"] or (staff and u["media_tech"])) and not scopes & {"equipment", "all"}
+    )
+    return {
+        "active": active,
+        "member": member,
+        "admin": staff,
+        "senior": senior,
+        "special": special,
+        "register": bool(active and mode(c, "registration")["mode"] == "open"),
+    }
+
+
+def allow(c: Context, gate: str, *, conceal=False):
+    if gate == "session":
+        return
+    if maintenance(c):
+        raise Problem(503, "MAINTENANCE", "Идут технические работы. Зайди позже.")
+    if not rights(c)[gate]:
+        if conceal:
+            hidden()
+        deny()
+
+
+def summary(c: Context, u, *, own=False):
+    profile = json.loads(u["profile"]) if u["profile"] else None
+    data = {
+        "id": u["id"],
+        "username": u["username"],
+        "firstName": u["first_name"],
+        "profile": profile,
+        "verified": bool(u["verified"]),
+        "staff": u["staff"],
+        "head": bool(u["head"]),
+        "mediaTech": bool(u["media_tech"]),
+        "version": u["version"],
+        "profileVersion": u["profile_version"],
+        "label": "Глава" if u["head"] else (profile or {}).get("level"),
+        "source": u["source"],
+        "registeredAt": iso(u["verified"]),
+        "archived": bool(u["archived"]),
+        "photo": u["photo"]
+        if (
+            u["photo"] in ("/art/avatar-a.svg", "/art/avatar-b.svg")
+            or (
+                own
+                and not c.demo
+                and re.fullmatch(r"https://t\.me/i/userpic/[A-Za-z0-9_./-]{1,512}", u["photo"] or "")
+            )
+        )
+        else None,
+    }
+    if own:
+        data.update({"start": u["start_page"], "restrictions": restrictions(c, u["id"])})
+    return data
+
+
+def starts(c):
+    perms = rights(c)
+    return (
+        (
+            ["home", "admin", "people", "tasks", "day", "orders", "talk/inbox", "week", "state"]
+            + (["queue", "sync", "settings"] if perms["senior"] else [])
+        )
+        if perms["admin"]
+        else ["home"]
+    )
+
+
+def expire(c: Context):
+    for r in c.all("SELECT * FROM restrictions WHERE ended IS NULL AND until_at<=?", c.now):
+        c.sql("UPDATE restrictions SET ended=? WHERE id=?", r["until_at"], r["id"])
+        c.sql("UPDATE users SET version=version+1 WHERE id=?", r["user_id"])
+        n = c.audit(
+            r["user_id"], "Срок ограничения истёк", {"scope": r["scope"], "until": iso(r["until_at"])}
+        )
+        c.notify(f"expired:{n}", r["user_id"], "Срок ограничения истёк. Проверь доступ в профиле.")

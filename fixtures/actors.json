@@ -1,0 +1,15 @@
+{
+  "anna":{"id":83000000001,"first_name":"Анна","username":"demo_anna"},
+  "nick":{"id":83000000002,"first_name":"Полина","username":"demo_polina"},
+  "new":{"id":83000000003,"first_name":"Илья","username":"demo_ilya"},
+  "missing":{"id":83000000004,"first_name":"Яна"},
+  "senior":{"id":83000000005,"first_name":"Ирина","username":"demo_vetrova"},
+  "second":{"id":83000000006,"first_name":"Максим","username":"demo_max"},
+  "admin":{"id":83000000007,"first_name":"Ольга","username":"demo_olga"},
+  "head":{"id":83000000008,"first_name":"Саша","username":"demo_sasha"},
+  "tech":{"id":83000000009,"first_name":"Марк","username":"demo_mark"},
+  "member":{"id":83000000010,"first_name":"Соня","username":"demo_sonya"},
+  "auto":{"id":83000000011,"first_name":"Юра","username":"demo_yura"},
+  "manual":{"id":83000000012,"first_name":"Марта","username":"demo_marta"},
+  "duplicate":{"id":83000000013,"first_name":"Лев","username":"demo_lev"}
+}
