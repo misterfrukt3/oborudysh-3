@@ -243,6 +243,129 @@ def test_regrant_invalidates_an_open_form_even_before_first_mark(run, reason, ma
     run(scenario)
 
 
+@pytest.mark.parametrize("published", [False, True])
+@pytest.mark.parametrize("run_tick", [False, True])
+def test_expired_editor_cannot_publish_new_shift_and_tick_keeps_open_version(run, published, run_tick):
+    def scenario(c):
+        sign(c, "admin")
+        here(c, published, published, until="14:01")
+        opened = tasks.read(c, ["desk"])
+        stale = {
+            "action": "presence",
+            "version": opened["version"],
+            "until": "16:00",
+            "visible": True,
+            "free": True,
+            "audience": "members",
+        }
+        c.now = BASE + 60  # Exactly 14:01:00 in Moscow is still included.
+        tasks.tick(c)
+        at_end = tasks.read(c, ["desk"])
+        assert at_end["active"] and at_end["version"] == opened["version"]
+        assert bool(tasks.board_count(c)) == published
+        c.now += 1
+        sign(c, "manual")
+        watch(c)
+        sign(c, "admin")
+        expired = tasks.read(c, ["desk"])
+        assert not expired["active"] and not expired["show"] and not expired["free"]
+        fresh = expired["version"]
+        assert fresh > opened["version"]
+        assert c.one("SELECT ended FROM desk_presence WHERE user_id=?", c.uid)[0] is None
+        if run_tick:
+            tasks.tick(c)
+        assert tasks.read(c, ["desk"])["version"] == fresh
+        for body in (stale, {"action": "leave", "version": opened["version"]}):
+            with pytest.raises(Problem) as failure:
+                change(c, **body)
+            assert failure.value.status == 409
+        assert not tasks.read(c, ["board"])["people"]
+        # Starting over does not inherit the previous shift's public status.
+        change(c, action="presence", version=fresh, until="16:00")
+        current = tasks.read(c, ["desk"])
+        assert current["active"] and not current["show"] and not current["free"]
+        assert current["version"] > fresh
+        jobs.deliver(c)
+        assert not alerts(c)
+        assert not tasks.read(c, ["board"])["people"]
+        change(c, **{**stale, "version": current["version"]})
+        jobs.deliver(c)
+        assert tasks.board_count(c) == 1 and len(alerts(c)) == 1
+
+    run(scenario)
+
+
+def test_hide_at_departure_instant_does_not_allow_a_zero_length_shift(run):
+    def scenario(c):
+        sign(c, "admin")
+        here(c, True, True, until="14:01")
+        c.now = BASE + 60
+        here(c, until="14:01")
+        active = tasks.read(c, ["desk"])
+        assert active["active"] and not active["show"]
+        assert not tasks.read(c, ["board"])["people"]
+        sign(c, "second")
+        with pytest.raises(Problem) as failure:
+            here(c, True, True, until="14:01")
+        assert failure.value.status == 422
+        c.now += 1
+        sign(c, "admin")
+        assert not tasks.read(c, ["desk"])["active"]
+
+    run(scenario)
+
+
+def test_revoking_before_expiry_worker_invalidates_already_open_new_form(run):
+    def scenario(c):
+        sign(c, "admin")
+        here(c, True, True, until="14:01")
+        c.now = BASE + 61
+        version = tasks.read(c, ["desk"])["version"]
+        c.sql("UPDATE grants SET staff='none' WHERE user_id=?", c.uid)
+        c.sql("UPDATE grants SET staff='admin' WHERE user_id=?", c.uid)
+        sign(c, "admin")
+        restored = tasks.read(c, ["desk"])
+        assert restored["version"] > version and not restored["active"]
+        with pytest.raises(Problem) as failure:
+            change(
+                c,
+                action="presence",
+                version=version,
+                visible=True,
+                free=True,
+                audience="members",
+                until="15:00",
+            )
+        assert failure.value.status == 409 and not tasks.read(c, ["board"])["people"]
+        here(c, until="15:00")
+        assert not tasks.read(c, ["desk"])["show"]
+
+    run(scenario)
+
+
+def test_old_leave_does_not_close_a_new_or_edited_shift(run):
+    def scenario(c):
+        sign(c, "admin")
+        here(c, True, True)
+        leave = {"action": "leave", "version": tasks.read(c, ["desk"])["version"]}
+        here(c, until="16:30")
+        with pytest.raises(Problem) as failure:
+            change(c, **leave)
+        assert failure.value.status == 409
+        hidden = tasks.read(c, ["desk"])
+        assert hidden["active"] and not hidden["show"]
+        leave["version"] = hidden["version"]
+        change(c, **leave)
+        here(c, True, True, until="18:00")
+        with pytest.raises(Problem) as failure:
+            change(c, **leave)
+        assert failure.value.status == 409
+        assert tasks.read(c, ["desk"])["until"] == "18:00"
+        assert tasks.board_count(c) == 1
+
+    run(scenario)
+
+
 def test_upgrade_from_017_keeps_presence_and_history_but_requires_new_consent(tmp_path):
     path = tmp_path / "board.sqlite"
     previous = {

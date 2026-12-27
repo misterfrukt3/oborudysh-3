@@ -146,17 +146,70 @@ function presence(version: number, p: Presence) {
   }
 }
 const fullTime = (v: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v)
-function PresenceForm({ d, close }: { d: DeskData; close: () => void }) {
+function PresenceForm({
+  d,
+  close,
+  edit,
+  reload,
+}: {
+  d: DeskData
+  close: () => void
+  edit: () => void
+  reload: () => void
+}) {
   const { send, busy } = useApp()
+  const [opened, pin] = useState(d.version)
   const [form, set] = useState<Presence>({ until: d.until, busy: d.busy, show: d.show, free: d.free })
   const [picked, choose] = useState(d.show)
-  const patch = (v: Partial<Presence>) => set((old) => ({ ...old, ...v }))
+  const changed = opened !== d.version
+  const patch = (v: Partial<Presence>) => {
+    edit()
+    set((old) => ({ ...old, ...v }))
+  }
   const span = (i: number, v: Partial<Busy>) =>
     patch({ busy: form.busy.map((item, k) => (k === i ? { ...item, ...v } : item)) })
   const complete =
     fullTime(form.until) &&
     form.busy.every((x) => (x.start === 'now' || fullTime(x.start)) && fullTime(x.end))
-  const preview = useQuery<{ visits: Visit[] }>(complete ? { view: 'desk', ...request(form) } : null)
+  const preview = useQuery<{ visits: Visit[] }>(
+    complete && !changed ? { view: 'desk', ...request(form) } : null,
+  )
+  if (changed) {
+    // A previous shift's consent and status cannot be reapplied by a refresh.
+    // Keep typed times available until the operator explicitly decides.
+    const resume = (keep: boolean) => {
+      pin(d.version)
+      choose(false)
+      set({ until: keep ? form.until : '', busy: keep ? form.busy : [], show: false, free: false })
+      if (!keep) close()
+    }
+    return (
+      <section className="panel stack">
+        <h2>{d.active ? 'Отметка изменилась' : 'Прежняя смена завершена'}</h2>
+        {d.active && (
+          <p>
+            Сейчас ты в рубке до {d.until}.{' '}
+            {d.show ? 'Твоё имя есть на доске.' : 'Отметку видят только администраторы.'}
+          </p>
+        )}
+        <Notice>
+          Черновик не сохранён. Если оставишь своё время, для показа на доске снова потребуется согласие.
+        </Notice>
+        {form.until && <strong>В черновике до {form.until} мск</strong>}
+        {form.busy.map((item, i) => (
+          <small key={i}>
+            Занятость · {item.start === 'now' ? 'сейчас' : item.start || '…'}–{item.end || '…'}
+          </small>
+        ))}
+        <Button kind="secondary" disabled={busy} onClick={() => resume(true)}>
+          Оставить моё время
+        </Button>
+        <Button kind="plain" disabled={busy} onClick={() => resume(false)}>
+          {d.active ? 'К текущей отметке' : 'Заполнить заново'}
+        </Button>
+      </section>
+    )
+  }
   const shortcut = (minutes: number) => {
     const [h, m] = time(d.now).split(':').map(Number)
     const value = Math.min(h * 60 + m + minutes, 1439)
@@ -169,14 +222,14 @@ function PresenceForm({ d, close }: { d: DeskData; close: () => void }) {
       className="panel stack"
       onSubmit={async (e) => {
         e.preventDefault()
+        if (!complete || busy || preview.error || (form.show && !picked)) return
         if (
-          complete &&
-          (!form.show || picked) &&
-          (await send('/tasks/desk', presence(d.version, form), {
+          await send('/tasks/desk', presence(opened, form), {
             message: 'Время в рубке сохранено',
-          }))
+          })
         )
           close()
+        else reload()
       }}
     >
       <h2>{d.active ? 'Изменить время и видимость' : 'До какого времени ты на месте?'}</h2>
@@ -495,7 +548,7 @@ function Outstanding({ rows }: { rows: Appointment[] }) {
 export function Desk() {
   const { b, go, send, busy } = useApp()
   const [edit, show] = useState(false)
-  const [confirm, leave] = useState(false)
+  const [confirm, leave] = useState<number>()
   const tick = useClock(20000)
   const { data: d, error, retry } = useLoad<DeskData>('/tasks/desk', b.revision + ':' + tick)
   if (!d)
@@ -505,7 +558,8 @@ export function Desk() {
       </Screen>
     )
   const update = async (p: Partial<Presence>) => {
-    if (await send('/tasks/desk', presence(d.version, { ...d, ...p }))) retry()
+    await send('/tasks/desk', presence(d.version, { ...d, ...p }))
+    retry()
   }
   return (
     <Screen
@@ -551,15 +605,16 @@ export function Desk() {
               <Button kind="secondary" disabled={busy} onClick={() => show(true)}>
                 Изменить время и видимость
               </Button>
-              <Button kind="plain" onClick={() => leave(true)}>
+              <Button kind="plain" onClick={() => leave(d.version)}>
                 <DoorOpen size={18} />
                 Ушёл из рубки
               </Button>
             </section>
           ) : (
             <PresenceForm
-              key={d.version}
               d={d}
+              edit={() => show(true)}
+              reload={retry}
               close={() => {
                 show(false)
                 retry()
@@ -593,8 +648,8 @@ export function Desk() {
           <Outstanding rows={d.remaining} />
         </div>
       </div>
-      {d.active && confirm && (
-        <Modal title="Убрать отметку?" close={() => leave(false)}>
+      {d.active && confirm === d.version && (
+        <Modal title="Убрать отметку?" close={() => leave(undefined)}>
           {d.remaining.map((v) => (
             <VisitText key={v.key} v={v} />
           ))}
@@ -609,19 +664,18 @@ export function Desk() {
               if (
                 await send(
                   '/tasks/desk',
-                  { action: 'leave', version: d.version },
+                  { action: 'leave', version: confirm },
                   { message: 'Отметка снята' },
                 )
-              ) {
-                leave(false)
-                retry()
-              }
+              )
+                leave(undefined)
+              retry()
             }}
           >
             <Check size={18} />
             Подтвердить уход
           </Button>
-          <Button disabled={busy} kind="plain" onClick={() => leave(false)}>
+          <Button disabled={busy} kind="plain" onClick={() => leave(undefined)}>
             Остаться
           </Button>
         </Modal>

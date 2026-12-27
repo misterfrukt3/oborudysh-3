@@ -22,9 +22,13 @@ def settings(c, b, current):
         bad("Выбери, показывать ли твой статус, и укажи, свободен ли ты.")
     today = schedule.midnight(c.now)
     until = today + 60 * schedule.minute(b.get("until"))
-    if until <= c.now:
+    active = board.active(c, current)
+    # The departure instant still belongs to this shift. Allow changing its
+    # visibility at that instant, but never start a zero-length shift.
+    same_deadline = active and until == current["until_at"]
+    if until <= c.now and not same_deadline:
         bad("Выбери время позже текущего, в пределах сегодняшнего дня по Москве.")
-    started = current["started"] if board.active(c, current) else c.now
+    started = current["started"] if active else c.now
     busy = b.get("busy", [])
     if not isinstance(busy, list) or len(busy) > 720:
         bad()
@@ -56,9 +60,14 @@ def me(c):
 
 def version(c, current):
     if current:
-        return current["version"]
+        # A read-only snapshot can precede the expiry worker. Expose exactly
+        # the version that tick() will persist, on both reads and writes.
+        expired = current["ended"] is None and current["until_at"] < c.now
+        return current["version"] + int(expired)
     prior = c.one("SELECT version FROM desk_form_versions WHERE user_id=?", c.uid)
-    return prior["version"] if prior else 0
+    # The deletion trigger stores OLD.version + 1. An expired form might
+    # already have seen that value before revocation and the next tick.
+    return prior["version"] + 1 if prior else 0
 
 
 def visit(c, a):

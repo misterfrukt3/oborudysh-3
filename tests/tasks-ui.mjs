@@ -134,7 +134,7 @@ async function auth(base, actor) {
 }
 async function run(browser, engine, width, theme) {
   const server = await start()
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     viewport: { width, height: width < 600 ? 750 : 900 },
     colorScheme: theme,
     isMobile: width < 600,
@@ -142,6 +142,7 @@ async function run(browser, engine, width, theme) {
     serviceWorkers: 'block',
     reducedMotion: 'reduce',
   })
+  const page = await context.newPage()
   const tag = engine + '-' + width + '-' + theme
   const errors = []
   page.setDefaultTimeout(25000)
@@ -149,7 +150,7 @@ async function run(browser, engine, width, theme) {
   page.on('response', (r) => {
     if (r.status() >= 500) errors.push(r.status() + ' ' + new URL(r.url()).pathname)
   })
-  await page.route('**/*', (route) => {
+  await context.route('**/*', (route) => {
     const url = new URL(route.request().url())
     if (url.origin !== server.url) {
       errors.push('Внешний запрос')
@@ -361,6 +362,59 @@ async function run(browser, engine, width, theme) {
     await click('Паспорт, история и неисправности')
     await page.getByText('Паспорт экземпляра').waitFor()
     await show('admin', 'desk')
+    if (width < 760) {
+      // The first tab must never apply a previously opened confirmation to a
+      // new shift, even if polling skips the intermediate inactive state.
+      await click('Ушёл из рубки')
+      await modal.waitFor()
+      const other = await context.newPage()
+      other.setDefaultTimeout(25000)
+      other.on('pageerror', (e) => errors.push(e.message))
+      try {
+        await other.goto(server.url + '/?as=admin#desk')
+        await btn('Ушёл из рубки', other).press('Enter')
+        await btn('Подтвердить уход', other.getByRole('dialog')).press('Enter')
+        await other.getByText('До какого времени ты на месте?').waitFor()
+        const freshConsent = other.getByRole('checkbox', {
+          name: 'Показывать меня всем зарегистрированным участникам',
+        })
+        assert.equal(await freshConsent.isChecked(), false)
+        await other.getByLabel('До какого времени · мск', { exact: true }).fill('17:20')
+        await freshConsent.check()
+        await btn('Свободен', other).press('Enter')
+        await btn('Отметиться в рубке', other).press('Enter')
+        await other.getByText('Ты в рубке до 17:20').waitFor()
+        await page.bringToFront()
+        await page.getByText('Ты в рубке до 17:20').waitFor()
+        assert.equal(await modal.count(), 0)
+        assert.equal((await staff.get('tasks/desk')).active, true)
+
+        // Hiding in the other tab invalidates the consent in the open form.
+        // Keeping an unsaved departure time must not republish the old status.
+        await click('Изменить время и видимость')
+        await time.fill('17:40')
+        assert.equal(await consent.isChecked(), true)
+        await other.bringToFront()
+        await btn('Скрыть с доски', other).press('Enter')
+        await other.getByText('Отметку видят только администраторы.').waitFor()
+        await page.bringToFront()
+        await page.getByText('Отметка изменилась', { exact: true }).waitFor()
+        await page.getByText('В черновике до 17:40 мск').waitFor()
+        assert.equal(await btn('Сохранить изменения').count(), 0)
+        await click('Оставить моё время')
+        assert.equal(await time.inputValue(), '17:40')
+        assert.equal(await consent.isChecked(), false)
+        assert.equal((await member.get('tasks/board')).people.length, 0)
+        await consent.check()
+        assert(await btn('Сохранить изменения').isDisabled())
+        await click('Свободен')
+        await click('Сохранить изменения')
+        await page.getByText('Ты в рубке до 17:40').waitFor()
+        assert.equal((await member.get('tasks/board')).count, 1)
+      } finally {
+        await other.close()
+      }
+    }
     await click('Скрыть с доски')
     await page.getByText('Отметку видят только администраторы.').waitFor()
     assert.equal((await member.get('tasks/board')).people.length, 0)
@@ -428,7 +482,7 @@ async function run(browser, engine, width, theme) {
     await page.screenshot({ path: join(output, tag + '-error.png'), timeout: 6000 }).catch(() => {})
     throw err
   } finally {
-    await page.close()
+    await context.close()
     await server.stop()
   }
 }
