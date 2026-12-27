@@ -228,6 +228,14 @@ export const addDay = (d: string, n: number) =>
   new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10)
 export const caption = (d: string, opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' }) =>
   new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', ...opts }).format(new Date(d))
+export function periodLength({ start, end }: Period) {
+  const minutes = Math.round((Date.parse(end) - Date.parse(start)) / 60000)
+  if (!Number.isFinite(minutes) || minutes <= 0) return ''
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return [hours && hours + ' ч', rest && rest + ' мин'].filter(Boolean).join(' ')
+}
+
 export const period = (d: Period) =>
   d.start && d.end
     ? caption(d.start) +

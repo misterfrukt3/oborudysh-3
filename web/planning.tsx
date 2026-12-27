@@ -14,10 +14,12 @@ import {
   iso,
   local,
   period,
+  periodLength,
   time,
 } from './bookingTypes'
 import { Button, Notice, Tag, useApp, useLoad } from './ui'
 import { type ClockWindow, ClockInput, Durations, QuickTime, minute, parseClock } from './clockInput'
+import { DateInput } from './dateInput'
 import { TextField } from './fields'
 
 export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
@@ -49,7 +51,9 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
           source?.model,
           source?.exclude,
           source?.day,
-          source?.month,
+          // An equipment month is a window on the same draft. Keep its fields
+          // mounted while the next window loads, including manual date input.
+          source?.kind === 'equipment' ? null : source?.month,
           source?.responsible,
         ],
   ])
@@ -145,6 +149,7 @@ export function MonthGrid({
   onPick,
   days,
   room = false,
+  operation,
 }: {
   month: string
   move: (d: string) => void
@@ -153,13 +158,14 @@ export function MonthGrid({
   onPick: (d: string) => void
   days?: Record<string, GearDay>
   room?: boolean
+  operation?: 'issue' | 'receive'
 }) {
   const { b } = useApp()
   const now = day(b.now)
   const first = firstCell(month)
   const names = {
     closed: 'Передача закрыта',
-    free: 'Комплект доступен',
+    free: 'Всё доступно',
     busy: 'Ничего не доступно',
     some: 'Доступна часть',
     schedule: 'Открыто',
@@ -176,6 +182,7 @@ export function MonthGrid({
           <button
             type="button"
             key={d}
+            disabled={!!operation && days?.[d]?.[operation]?.length === 0}
             aria-pressed={from === d || to === d}
             onClick={() => {
               move(firstOfMonth(d))
@@ -197,7 +204,13 @@ export function MonthGrid({
           <ChevronLeft />
         </button>
         <h3>{caption(month, { month: 'long', year: 'numeric' })}</h3>
-        <button type="button" className="round" aria-label="Следующий месяц" onClick={() => step(1)}>
+        <button
+          type="button"
+          className="round"
+          disabled={month >= '2099-12-01'}
+          aria-label="Следующий месяц"
+          onClick={() => step(1)}
+        >
           <ChevronRight />
         </button>
       </div>
@@ -209,12 +222,13 @@ export function MonthGrid({
           const d = addDay(first, i)
           const endpoint = d === from || d === to,
             inside = from && to && d >= from && d <= to
-          const code = days?.[d]?.state
+          const closed = operation && days?.[d]?.[operation]?.length === 0
+          const code = closed ? 'closed' : days?.[d]?.state
           return (
             <button
               type="button"
               key={d}
-              disabled={d < now}
+              disabled={d < now || d > '2099-12-31' || closed}
               aria-label={caption(d) + (code ? ', ' + names[code] : '')}
               title={code ? names[code] : undefined}
               aria-pressed={endpoint}
@@ -253,6 +267,7 @@ export function When({
   label,
   id,
   onlyTime = false,
+  manualDate,
   date: knownDate,
   error,
   windows,
@@ -263,6 +278,7 @@ export function When({
   label: string
   id: string
   onlyTime?: boolean
+  manualDate?: { minimum: string; clock: string }
   date?: string
   error?: string
   windows?: ClockWindow[]
@@ -294,13 +310,22 @@ export function When({
     <fieldset className="field exact-time" id={'field-' + id}>
       <legend>{label}</legend>
       <div>
-        {!onlyTime && (
-          <input
-            type="date"
-            aria-label={'Дата · ' + label}
+        {manualDate ? (
+          <DateInput
+            label={label}
             value={date}
-            onChange={(e) => update(e.target.value, clock)}
+            minimum={manualDate.minimum}
+            change={(v) => update(v, clock || (v ? manualDate.clock : ''))}
           />
+        ) : (
+          !onlyTime && (
+            <input
+              type="date"
+              aria-label={'Дата · ' + label}
+              value={date}
+              onChange={(e) => update(e.target.value, clock)}
+            />
+          )
         )}
         <ClockInput
           label={label}
@@ -335,6 +360,7 @@ export function PeriodInputs({
     <div className="stack tight">
       <When
         label="Выдача"
+        manualDate={{ minimum: day(b.now), clock: '10:00' }}
         id="start"
         value={d.start}
         set={(v) => patch({ start: v })}
@@ -344,6 +370,7 @@ export function PeriodInputs({
       />
       <When
         label="Возврат"
+        manualDate={{ minimum: day(b.now), clock: '18:00' }}
         id="end"
         value={d.end}
         set={(v) => patch({ end: v })}
@@ -455,18 +482,13 @@ export function ReviewPeriod({
   choose: () => void
   label?: string
 }) {
-  const length = (Date.parse(value.end) - Date.parse(value.start)) / 60000
+  const length = periodLength(value)
   return (
     <div className="time-box">
       <CalendarDays size={23} />
       <div>
         <b>{period(value)}</b>
-        {length > 0 && (
-          <small>
-            Москва · {Math.floor(length / 60) > 0 ? Math.floor(length / 60) + ' ч ' : ''}
-            {length % 60 ? (length % 60) + ' мин' : ''}
-          </small>
-        )}
+        {length && <small>Москва · {length}</small>}
       </div>
       <button type="button" className="textlink" onClick={choose}>
         {label}

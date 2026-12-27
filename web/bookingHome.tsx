@@ -98,7 +98,7 @@ export function BookingSummary() {
               <Trash2 size={19} />
             </button>
           </div>
-          <h2>{d.title || 'Комплект для съёмки'}</h2>
+          <h2>{d.title || 'Корзина'}</h2>
           <p>
             {period(d)} · {qty(d.items)} шт.
           </p>
@@ -187,7 +187,7 @@ export function StartBooking() {
       <button className="launch-gear" onClick={() => go('catalog')}>
         <span>
           <b>Техника</b>
-          <small>Собрать комплект</small>
+          <small>Выбрать технику</small>
         </span>
         <img src="/art/equipment-camera.svg" alt="" />
         <ArrowUpRight />

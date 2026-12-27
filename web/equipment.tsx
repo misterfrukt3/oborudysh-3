@@ -7,9 +7,8 @@ import {
   type CartSnapshot,
   type Kit,
   type Model,
-  caption,
+  type Period,
   day,
-  iso,
   type GearPlan,
   qty,
   time,
@@ -17,13 +16,12 @@ import {
 import { TextField, useFilter } from './fields'
 import { Availability, CartList, Compatibility, KitList, Quantity, SaveKit } from './gearParts'
 import { command } from './api'
+import { GearPeriod, periodProblem, useGearCalendar } from './gearPeriod'
 import { useCart } from './cart'
 import {
   EventFields,
   firstCell,
-  firstOfMonth,
   MonthGrid,
-  PeriodInputs,
   PlanNotices,
   ReviewChange,
   ReviewPeriod,
@@ -113,13 +111,17 @@ function GearForm({
   const state = useCart(server, original)
   const { value: d } = state
   const hasTime = !!(d.start && d.end)
-  const validTime = hasTime && Date.parse(d.end) > Date.parse(d.start)
-  const [from, pickStart] = useState(true)
-  const [month, move] = useState(firstOfMonth(day(d.start || b.now)))
+  const validTime = hasTime && !periodProblem(d)
+  const [cartEditing, editCart] = useState(false)
+  const dates = useGearCalendar(d, (v) => {
+    if (page === 'gear-cart') editCart(true)
+    patch(v)
+  })
+  const { month, move, onPick: pick } = dates.grid
   const [highlight, highlightModel] = useState<number>()
   const model = page.startsWith('model/') ? Number(page.split('/')[1]) : undefined
   const selected = model || highlight
-  const calendar = page === 'gear-time' || !!model
+  const calendar = page === 'gear-time' || page === 'gear-cart' || !!model
   const common = {
     kind: 'equipment' as const,
     responsible: d.responsible,
@@ -153,6 +155,11 @@ function GearForm({
     const m = models.find((x) => String(x.id) === k)
     return !m?.allowed || v > m.available
   })
+  const closedEndpoint =
+    data?.days?.[day(d.start)]?.issue.length === 0 ||
+    data?.days?.[day(d.end)]?.receive.length === 0 ||
+    (!query.pending && data?.code === 'SCHEDULE')
+  const showDates = cartEditing || !validTime || bad || !!data?.error
   const patch = (v: Partial<Cart>) => {
     state.change(v)
     errors({})
@@ -161,13 +168,14 @@ function GearForm({
   const navigate = (path: string, replace = false) => {
     warn('')
     errors({})
+    if (path !== 'gear-cart') editCart(false)
     if (original) {
       stage(path)
       document.querySelector('.work')?.scrollTo(0, 0)
     } else go(path, replace)
   }
-  const shortage =
-    validTime && !query.pending
+  const shortageFor = (value: Period) =>
+    value.start && value.end && !periodProblem(value) && !query.pending
       ? (m: Model, n: number) => {
           toast(
             'На весь срок свободно ' +
@@ -179,12 +187,13 @@ function GearForm({
           void command('/reports/demand', {
             model: m.id,
             quantity: n,
-            starts: d.start,
-            ends: d.end,
+            starts: value.start,
+            ends: value.end,
             booking: original?.number,
           }).catch(() => toast('Не удалось передать сведения о нехватке. Состав сохранён.'))
         }
       : undefined
+  const shortage = shortageFor(d)
   const add = (k: string, n: number) => {
     const items = { ...d.items }
     if (n > 0) {
@@ -200,8 +209,7 @@ function GearForm({
   const open = (m: Model) => navigate('model/' + m.id)
   const toTime = (id?: number) => {
     highlightModel(id)
-    pickStart(true)
-    move(firstOfMonth(day(d.start || b.now)))
+    dates.reset()
     navigate('gear-time')
   }
   const next = (current: string) => {
@@ -210,6 +218,7 @@ function GearForm({
         warn('Укажи выдачу и возврат. Возврат должен быть позже выдачи.')
         return
       }
+      if (closedEndpoint || query.error) return
       if (highlight) {
         const id = highlight
         highlightModel(undefined)
@@ -219,16 +228,6 @@ function GearForm({
       navigate(amount ? 'gear-cart' : 'catalog', true)
     } else if (!hasTime) toTime()
     else navigate('gear-details')
-  }
-  function pick(date: string) {
-    if (from || !d.start || date < day(d.start)) {
-      const start = iso(date, time(d.start) || '10:00')
-      patch({ start, end: date > day(d.end) ? '' : d.end })
-      pickStart(false)
-    } else {
-      patch({ end: iso(date, time(d.end) || '18:00') })
-      pickStart(true)
-    }
   }
   const tile = (m: Model) => (
     <article key={m.id} className="model-tile panel">
@@ -264,7 +263,7 @@ function GearForm({
     <>
       {state.state === 'conflict' && (
         <Notice tone="error">
-          <p>Комплект изменили на другом устройстве. Текущий ввод сохранён отдельно.</p>
+          <p>Корзину изменили на другом устройстве. Текущий ввод сохранён отдельно.</p>
           <Button kind="secondary" onClick={state.reset}>
             Загрузить актуальную версию
           </Button>
@@ -296,7 +295,7 @@ function GearForm({
       return
     }
     if (!validTime || !amount || bad || query.pending || query.error || data?.error) {
-      warn('Проверь время и доступность комплекта.')
+      warn('Проверь время и наличие техники в корзине.')
       return
     }
     const missing = !d.title.trim() ? 'title' : !d.org ? 'org' : ''
@@ -581,111 +580,103 @@ function GearForm({
               <Compatibility models={models} d={d} change={add} patch={patch} />
             </div>
             <div className="panel stack">
-              <h2>Срок и доступ</h2>
-              <ReviewPeriod
-                value={d}
-                choose={() => toTime()}
-                label={hasTime ? 'Изменить время' : 'Выбрать время'}
-              />
-              {hasTime && (
-                <Button kind="plain" onClick={() => patch({ start: '', end: '' })}>
+              <h2>Срок выдачи</h2>
+              {showDates ? (
+                <GearPeriod
+                  calendar={dates}
+                  plan={data}
+                  pending={query.pending}
+                  error={query.error}
+                  errors={errs}
+                  bad={bad}
+                  empty={!amount}
+                />
+              ) : (
+                <>
+                  <ReviewPeriod
+                    value={d}
+                    label="Изменить"
+                    choose={() => {
+                      dates.reset()
+                      editCart(true)
+                    }}
+                  />
+                  <PlanNotices plan={data} />
+                </>
+              )}
+              {(d.start || d.end) && (
+                <Button
+                  kind="plain"
+                  onClick={() => {
+                    const emptyPeriod = { start: '', end: '' }
+                    dates.reset(emptyPeriod)
+                    editCart(true)
+                    patch(emptyPeriod)
+                  }}
+                >
                   Убрать срок
                 </Button>
               )}
               {responsibility}
-              {hasTime && <PlanNotices plan={data} />}
-              {bad && (
-                <Notice tone="error">Часть комплекта недоступна. Остальные позиции сохранены.</Notice>
+              {bad && !query.pending && (
+                <Notice tone="error">Часть техники недоступна. Остальные позиции сохранены.</Notice>
               )}
               {status}
               <Button
-                disabled={!amount || (hasTime && (bad || !validTime || !!data.error))}
+                disabled={!amount || !validTime || bad || !!data.error || !!query.error || query.pending}
                 onClick={() => next(page)}
                 arrow
               >
-                {hasTime ? 'Перейти к оформлению' : 'Указать срок'}
+                Перейти к оформлению
               </Button>
             </div>
           </div>
         ) : page === 'gear-time' ? (
-          <div className="cols">
-            <section className="panel stack">
-              <div className="tab-strip">
-                <button aria-pressed={from} onClick={() => pickStart(true)}>
-                  Выдача
-                </button>
-                <button aria-pressed={!from} onClick={() => pickStart(false)}>
-                  Возврат
-                </button>
-              </div>
-              <MonthGrid
-                month={month}
-                move={move}
-                from={day(d.start)}
-                to={day(d.end)}
-                days={data.days}
-                onPick={pick}
-              />
-              <small>
-                {hasTime
-                  ? 'Доступность для выбранной длительности'
-                  : 'Выбери начало и конец срока. Без точного времени показываем только график.'}
-              </small>
-            </section>
-            <div className="panel stack">
-              <h2>{selected ? models.find((m) => m.id === selected)?.name : 'Весь комплект'}</h2>
-              <PeriodInputs d={d} days={data.days} patch={patch} errors={{ ...data.fields, ...errs }} />
-              {d.start && data.days?.[day(d.start)] && (
-                <small>
-                  Выдача ·{' '}
-                  {data.days[day(d.start)].issue.map(([a, z]) => time(a) + '–' + time(z)).join(', ') ||
-                    'закрыта'}
-                </small>
-              )}
-              {model && <small>{caption(month)}</small>}
-              {hasTime && !validTime && <Notice tone="error">Выбери возврат позже выдачи.</Notice>}
-              <PlanNotices plan={data} pick={patch} />
-              {validTime && query.pending && !query.error ? (
-                <Notice>Проверяем доступность…</Notice>
-              ) : (
-                validTime &&
-                !data.error &&
-                !bad &&
-                !query.error && (
-                  <Notice tone="success">
-                    {amount || selected
-                      ? 'На этот срок всё доступно'
-                      : 'Передача разрешена. Выбери состав.'}
-                  </Notice>
-                )
-              )}
-              {amount > 0 && inCart}
-              {/* This only keeps the dates. The cart and final submission each recheck availability. */}
-              <Button arrow disabled={!validTime || !!query.error} onClick={() => next(page)}>
-                Применить срок
-              </Button>
-              <Button
-                kind="plain"
-                onClick={() => {
-                  patch({ start: '', end: '' })
-                  navigate('catalog')
-                }}
-              >
-                Без срока
-              </Button>
-            </div>
-          </div>
+          <GearPeriod
+            calendar={dates}
+            plan={data}
+            pending={query.pending}
+            error={query.error}
+            errors={errs}
+            bad={bad}
+            empty={!amount && !selected}
+            columns
+          >
+            {!!selected && <h2>{models.find((m) => m.id === selected)?.name}</h2>}
+            {amount > 0 && inCart}
+            {/* This only keeps the dates. The cart and final submission each recheck availability. */}
+            <Button
+              arrow
+              disabled={!validTime || !!query.error || closedEndpoint}
+              onClick={() => next(page)}
+            >
+              Применить срок
+            </Button>
+            <Button
+              kind="plain"
+              onClick={() => {
+                patch({ start: '', end: '' })
+                navigate('catalog')
+              }}
+            >
+              Без срока
+            </Button>
+          </GearPeriod>
         ) : page === 'kits' ? (
           kitList.data ? (
             <KitList
-              changeTime={() => toTime()}
-              shortage={shortage}
+              exclude={original?.number}
+              shortageFor={shortageFor}
               pending={query.pending}
               d={d}
               models={models}
               kits={kitList.data.items}
               patch={patch}
-              done={() => navigate('gear-cart')}
+              done={(value) => {
+                dates.reset(value)
+                editCart(false)
+                navigate('gear-cart')
+              }}
             />
           ) : (
             <Loading error={kitList.error} retry={kitList.retry} />
@@ -726,7 +717,11 @@ function GearForm({
               </div>
               <div className="panel stack">
                 <Availability model={active} timed={hasTime} asked={d.items[active.id]} />
-                <ReviewPeriod value={d} choose={() => toTime(active.id)} label="Выбрать время" />
+                <ReviewPeriod
+                  value={d}
+                  choose={() => toTime(active.id)}
+                  label={hasTime ? 'Изменить' : 'Выбрать срок'}
+                />
                 <h3>Доступность модели</h3>
                 <MonthGrid
                   month={month}
@@ -750,6 +745,7 @@ function GearForm({
                       </small>
                     ))}
                 <Quantity
+                  detail
                   model={active}
                   amount={d.items[active.id] || 0}
                   onChange={(n) => add(String(active.id), n)}
@@ -783,7 +779,7 @@ function GearForm({
               {responsibility}
             </div>
             <div className="panel stack">
-              <h2>Проверь комплект</h2>
+              <h2>Проверь корзину</h2>
               <ReviewPeriod value={d} choose={() => toTime()} />
               {inCart}
               <Button kind="secondary" onClick={() => navigate('gear-cart')}>

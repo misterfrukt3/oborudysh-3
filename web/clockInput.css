@@ -1,13 +1,16 @@
 .clock-input,
+.date-input,
 .quick-time,
 .clock-duration {
   min-width: 0;
   max-width: 100%;
 }
-.clock-input input {
+.clock-input input,
+.date-input input {
   font-variant-numeric: tabular-nums;
 }
-.clock-input .error {
+.clock-input .error,
+.date-input .error {
   display: block;
   margin-top: 6px;
   overflow-wrap: anywhere;

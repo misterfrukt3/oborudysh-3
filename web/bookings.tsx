@@ -23,6 +23,7 @@ import {
   type PolicyResponse,
   kinds,
   period,
+  periodLength,
   titleSlot,
 } from './bookingTypes'
 import { SummaryCard, visitText } from './bookingHome'
@@ -515,7 +516,7 @@ function ComposeCopy({ r, close, path }: { r: Booking; close: () => void; path: 
     }
   }
   return (
-    <Modal title={repeat ? 'Повторить состав?' : 'Подготовить комплект?'} close={() => !busy && close()}>
+    <Modal title={repeat ? 'Повторить состав?' : 'Подготовить корзину?'} close={() => !busy && close()}>
       {!d ? (
         <Loading error={error} retry={retry} />
       ) : (
@@ -817,7 +818,7 @@ export default function BookingCard({ id }: { id: number }) {
               <Clock3 size={22} />
               <div>
                 <b>{period(r)}</b>
-                <small>Москва · {Math.round((Date.parse(r.end) - Date.parse(r.start)) / 60000)} мин</small>
+                <small>Москва · {periodLength(r)}</small>
               </div>
             </div>
             <Notice tone={r.approved ? 'success' : 'info'}>{r.next}</Notice>

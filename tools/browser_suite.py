@@ -65,6 +65,7 @@ async def run(name):
         if name in {
             "kits-ui",
             "clock-ui",
+            "dates-ui",
             "schedule-ui",
             "resilience-ui",
             "receipts-ui",
@@ -78,7 +79,9 @@ async def run(name):
                     directory / f"{engine}.sqlite",
                     demo=True,
                     background=False,
-                    clock=lambda: parse_day("2027-01-18") + 9 * 3600,
+                    clock=lambda: (
+                        parse_day("2027-01-25" if name == "dates-ui" else "2027-01-18") + 9 * 3600
+                    ),
                 )
                 env.update(BASE_URL=await start(local), TEST_ENGINE=engine)
                 command = await asyncio.create_subprocess_exec("node", f"tests/{name}.mjs", env=env)
@@ -132,6 +135,7 @@ if __name__ == "__main__":
             "guide",
             "kits-ui",
             "clock-ui",
+            "dates-ui",
             "schedule-ui",
             "resilience-ui",
             "receipts-ui",

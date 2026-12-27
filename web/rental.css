@@ -484,9 +484,13 @@
   color: var(--muted);
   opacity: 0.48;
 }
-.calendar-grid .inside {
+.calendar-grid button.inside {
   background: var(--soft);
   color: var(--accent);
+  opacity: 1;
+}
+.calendar-grid button.inside:disabled:not(.edge) span {
+  color: var(--muted);
 }
 .calendar-grid .edge {
   border-radius: 18px;

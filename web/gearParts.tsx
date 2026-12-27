@@ -3,20 +3,31 @@ import { Check, ChevronRight, Minus, Plus, Trash2, PackageOpen } from 'lucide-re
 import { Button, Modal, Notice, Tag, useApp, Loading } from './ui'
 import { TextField, useFilter } from './fields'
 import { asError, read } from './api'
-import { usePlanning } from './planning'
-import { type Cart, type Items, type Model, type Kit, qty, period } from './bookingTypes'
+import { firstCell, ReviewPeriod, usePlanning } from './planning'
+import { GearPeriod, periodProblem, useGearCalendar } from './gearPeriod'
+import {
+  type Cart,
+  type Items,
+  type Model,
+  type Kit,
+  type GearPlan,
+  type Period,
+  qty,
+} from './bookingTypes'
 
 export function Quantity({
   amount,
   model,
   onChange,
   onShortage,
+  detail = false,
   disabled = false,
 }: {
   amount: number
   model: Model
   onChange: (n: number) => void
   onShortage?: (q: number) => void
+  detail?: boolean
   disabled?: boolean
 }) {
   const [edit, set] = useState<string>()
@@ -34,11 +45,11 @@ export function Quantity({
       <Button
         kind="secondary"
         disabled={!available || disabled}
-        aria-label={'Добавить · ' + model.name}
+        aria-label={(detail ? 'Добавить в корзину · ' : 'Добавить · ') + model.name}
         onClick={() => onChange(1)}
       >
         <Plus size={18} />
-        Добавить
+        {detail ? 'Добавить в корзину' : 'Добавить'}
       </Button>
     )
   return (
@@ -497,13 +508,13 @@ export function SaveKit({
 // during a merge, even if they became unavailable after a change of dates.
 function KitPreview({
   pick,
-  models,
+  models: initial,
   d,
   patch,
   done,
-  changeTime,
-  pending,
-  shortage,
+  exclude,
+  pending: loading,
+  shortageFor,
   close,
   edit,
 }: Omit<KitProps, 'kits'> & {
@@ -516,17 +527,41 @@ function KitPreview({
   const [mode, choose] = useState<'merge' | 'replace'>()
   const [checking, check] = useState(false)
   const [error, warn] = useState('')
-  const timed = Date.parse(d.end) > Date.parse(d.start)
+  // Only applying a kit writes the cart. A date check can be cancelled even
+  // after editing a copy or selecting how to merge it.
+  const [chosen, setChosen] = useState<Period>()
+  const [editing, setEditing] = useState<Period>()
+  const current = chosen ?? { start: d.start, end: d.end }
+  const value = editing ?? current
+  const calendar = useGearCalendar(value, (v) => setEditing((old) => ({ ...(old || current), ...v })))
+  const timed = !!(value.start && value.end && !periodProblem(value))
+  const shortage = shortageFor(value)
   const nonempty = qty(d.items) > 0
   const needsChoice = nonempty && !mode
   const merge = nonempty && mode === 'merge'
   const original: Items = merge ? d.items : {}
   const full = { ...original }
-  const partial = { ...original }
+  for (const [id, q] of Object.entries(draft)) full[id] = (original[id] || 0) + q
+  const query = usePlanning<GearPlan>(
+    editing || chosen
+      ? {
+          view: 'kits',
+          kind: 'equipment',
+          responsible: d.responsible,
+          exclude,
+          items: full,
+          ...(timed ? value : {}),
+          ...(editing ? { month: firstCell(calendar.grid.month) } : {}),
+        }
+      : null,
+  )
+  const models = query.data?.models.map((m) => ({ ...m, available: m.available ?? m.total })) || initial
+  const plan = query.data && { ...query.data, models }
+  const pending = loading || query.pending || !!query.error
   const modelFor = (id: string) => models.find((m) => String(m.id) === id)
+  const partial = { ...original }
   for (const [id, q] of Object.entries(draft)) {
     const before = original[id] || 0
-    full[id] = before + q
     const accepted = Math.min(q, Math.max(0, capacity(modelFor(id)) - before))
     if (accepted) partial[id] = before + accepted
   }
@@ -535,21 +570,21 @@ function KitPreview({
   const adding = qty(partial) - qty(original)
   const disabled = pending || checking || !qty(draft) || needsChoice
   const changed = useRef('')
-  const snapshot = JSON.stringify([d, mode, draft, pending, b.revision])
+  const snapshot = JSON.stringify([d, value, mode, draft, pending, b.revision])
   useEffect(() => {
     changed.current = snapshot
     return () => {
       changed.current = ''
     }
   }, [snapshot])
-  const apply = async (onlyAvailable: boolean, dates = false) => {
+  const apply = async (onlyAvailable: boolean) => {
     if (disabled || (onlyAvailable ? !adding : blocked)) return
     check(true)
     warn('')
     try {
-      const current = (await read<{ items: Kit[] }>('/rental/kits')).items.find((k) => k.id === pick.id)
+      const latestKit = (await read<{ items: Kit[] }>('/rental/kits')).items.find((k) => k.id === pick.id)
       if (!changed.current) return
-      if (!current || current.version !== pick.version) {
+      if (!latestKit || latestKit.version !== pick.version) {
         warn('Набор изменён или больше не доступен. Открой список заново. Корзина не изменена.')
         return
       }
@@ -561,10 +596,9 @@ function KitPreview({
         const m = modelFor(id)
         if (m?.allowed && draft[id] && timed) shortage?.(m, full[id])
       }
-      patch({ items: onlyAvailable ? partial : full, kit: pick.id })
+      patch({ items: onlyAvailable ? partial : full, kit: pick.id, ...current })
       close()
-      if (dates) changeTime()
-      else done()
+      done(current)
     } catch (e) {
       warn(asError(e).message)
     } finally {
@@ -572,14 +606,70 @@ function KitPreview({
     }
   }
 
+  const retry = query.error && (
+    <Notice tone="error">
+      {query.error}
+      <Button kind="secondary" onClick={query.retry}>
+        Проверить ещё раз
+      </Button>
+    </Notice>
+  )
+  if (editing)
+    return (
+      <Modal key="period" title="Срок выдачи" close={() => setEditing(undefined)}>
+        <b>
+          {pick.name} · {qty(full)} шт.
+        </b>
+        <GearPeriod
+          calendar={calendar}
+          plan={plan}
+          pending={pending}
+          error={query.error}
+          bad={!!short.length}
+          empty={!qty(full)}
+        >
+          {retry}
+          {timed &&
+            !pending &&
+            short.map((id) => (
+              <small className="qty-blocked" key={id}>
+                {modelFor(id)?.name || 'Модель недоступна'} · нужно {full[id]}, доступно{' '}
+                {capacity(modelFor(id))}
+              </small>
+            ))}
+          <Button
+            disabled={!timed || pending || plan?.code === 'SCHEDULE'}
+            onClick={() => {
+              setChosen(editing)
+              setEditing(undefined)
+            }}
+          >
+            Вернуться к набору
+          </Button>
+          <Button kind="plain" onClick={() => setEditing(undefined)}>
+            Отмена
+          </Button>
+        </GearPeriod>
+      </Modal>
+    )
+
   return (
-    <Modal title={pick.name} close={close}>
+    <Modal key="kit" title={pick.name} close={close}>
       {pick.description && <p>{pick.description}</p>}
-      {timed ? (
-        <small>{period(d)} · мск</small>
-      ) : (
-        <Notice>Наличие проверим, когда выберешь срок. Пока показан остаток в рентале.</Notice>
-      )}
+      {!timed && <small>Наличие проверим, когда выберешь срок. Пока показан остаток в рентале.</small>}
+      <ReviewPeriod
+        value={current}
+        label={timed ? 'Изменить' : 'Проверить наличие на дату'}
+        choose={() => {
+          if (!checking) {
+            calendar.reset(current)
+            setEditing(current)
+          }
+        }}
+      />
+      {retry}
+      {query.pending && <small role="status">Проверяем доступность…</small>}
+      {timed && !pending && plan?.error && <Notice>{plan.error}</Notice>}
       {nonempty && (
         <>
           <b>В корзине · {qty(d.items)} шт.</b>
@@ -691,7 +781,7 @@ function KitPreview({
         <Notice>
           {blocked
             ? 'Скрытые позиции и модели с ограничением нужно убрать или заменить.'
-            : 'Часть комплекта недоступна. До отправки измени количество или срок.'}
+            : 'Часть техники недоступна. До отправки измени количество или срок.'}
           {merge && ' Позиции из корзины сохранятся.'}
           {adding < qty(draft) && ' Из набора можно добавить ' + adding + ' из ' + qty(draft) + ' шт.'}
         </Notice>
@@ -699,16 +789,11 @@ function KitPreview({
       {error && <Notice tone="error">{error}</Notice>}
       <Button disabled={disabled || blocked} onClick={() => void apply(false)}>
         <PackageOpen size={18} />
-        {merge ? 'Добавить к комплекту' : 'В корзину'}
+        Добавить в корзину
       </Button>
       {adding < qty(draft) && (
         <Button kind="secondary" disabled={disabled || !adding} onClick={() => void apply(true)}>
           Добавить доступное
-        </Button>
-      )}
-      {!blocked && (
-        <Button kind="secondary" disabled={disabled} onClick={() => void apply(false, true)}>
-          {timed ? 'В корзину и изменить срок' : 'В корзину и выбрать срок'}
         </Button>
       )}
       {(!pick.shared || b.rights.senior) && (
@@ -729,10 +814,10 @@ type KitProps = {
   d: Cart
   models: Model[]
   patch: (d: Partial<Cart>) => void
-  done: () => void
-  changeTime: () => void
+  done: (value: Period) => void
+  exclude?: number
   pending: boolean
-  shortage?: Shortage
+  shortageFor: (value: Period) => Shortage | undefined
 }
 
 export function KitList({ kits, ...props }: KitProps) {
@@ -759,7 +844,7 @@ export function KitList({ kits, ...props }: KitProps) {
       )}
       {!shared.length && (
         <Notice>
-          {own ? 'Собери комплект и выбери «Сохранить как набор» в корзине.' : 'Общих наборов пока нет.'}
+          {own ? 'Выбери технику и нажми «Сохранить как набор» в корзине.' : 'Общих наборов пока нет.'}
         </Notice>
       )}
       <div className="kit-grid">

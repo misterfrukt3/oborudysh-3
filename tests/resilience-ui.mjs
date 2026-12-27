@@ -162,7 +162,7 @@ try {
   const route = new URL(p.url()).hash.slice(1)
   assert.match(route, /^model\/\d+$/)
   await link(p, route)
-  await hit(p, /^Добавить ·/)
+  await hit(p, /^Добавить(?: в корзину)? ·/)
   await hit(p, 'Корзина · 1')
   await hit(p, /^Уменьшить ·/)
   await seen(p, 'В корзине пока пусто. Выбери технику или начни с набора.')

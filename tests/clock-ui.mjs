@@ -116,7 +116,7 @@ try {
   await p.getByRole('heading', { name: 'Срок выдачи', exact: true }).waitFor()
   await p.waitForTimeout(460)
   await button('Завтра').click()
-  await p.waitForFunction(() => !!document.querySelector('#field-start input[type=date]')?.value)
+  await p.waitForFunction(() => !!document.querySelector('#field-start .date-input input')?.value)
   const issue = input('Выдача'),
     ret = input('Возврат')
   await issue.fill('1435')
@@ -124,8 +124,9 @@ try {
   await button('Сутки').click()
   await p.waitForFunction(() => document.querySelector('#field-end .clock-input input')?.value === '14:35')
   assert.equal(await ret.inputValue(), '14:35')
-  const first = new Date(await p.getByLabel('Дата · Выдача').inputValue())
-  const later = new Date(await p.getByLabel('Дата · Возврат').inputValue())
+  const utc = (s) => new Date(s.split('.').reverse().join('-') + 'T00:00:00Z')
+  const first = utc(await p.getByLabel('Дата · Выдача').inputValue())
+  const later = utc(await p.getByLabel('Дата · Возврат').inputValue())
   assert.equal(later - first, 86400000)
   await fits()
   // An availability check still in flight cannot swallow the tap that keeps the dates.

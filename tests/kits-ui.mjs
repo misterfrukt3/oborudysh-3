@@ -76,6 +76,57 @@ async function moreKits(p) {
   await button(p, 'Мои наборы').click()
 }
 
+async function previewDates(who, width) {
+  const p = await open(who, width)
+  const dlg = modal(p)
+  const writes = []
+  p.on('request', (r) => {
+    if (r.method() === 'PUT' || (r.method() === 'POST' && r.url().endsWith('/rental/bookings')))
+      writes.push(new URL(r.url()).pathname)
+  })
+  const pick = async () => {
+    await card(p, 'Интервью').click()
+    await button(dlg, 'Увеличить · Sony α7 IV').click()
+    await button(dlg, 'Проверить наличие на дату').click()
+    await field(dlg, 'Дата · Выдача').fill('19012027')
+    await field(dlg, 'Время · Выдача').fill('0930')
+    await field(dlg, 'Дата · Возврат').fill('2027-01-20')
+    await field(dlg, 'Время · Возврат').fill('18:15')
+    await dlg.getByText('На этот срок всё доступно', { exact: true }).waitFor()
+    await fit(p)
+    await button(dlg, 'Вернуться к набору').click()
+    await dlg.getByText('Москва · 32 ч 45 мин', { exact: true }).waitFor()
+    assert.equal(await field(dlg, 'Количество · Sony α7 IV').inputValue(), '2')
+  }
+  await pick()
+  await button(dlg, 'Изменить').click()
+  await field(dlg, 'Дата · Возврат').fill('21.01.2027')
+  await button(dlg, 'Отмена').click()
+  await dlg.getByText('Москва · 32 ч 45 мин', { exact: true }).waitFor()
+  // The two cancel buttons can occupy the same point in successive dialogs.
+  await p.waitForTimeout(470)
+  await button(dlg, 'Отмена').click()
+  await dlg.waitFor({ state: 'hidden' })
+  await p.waitForTimeout(500)
+  assert.deepEqual(writes, [])
+  await pick()
+  const draft = await savedCart(p, 'Добавить в корзину')
+  assert.equal(draft.start, '2027-01-19T09:30:00+03:00')
+  assert.equal(draft.end, '2027-01-20T18:15:00+03:00')
+  assert.equal(draft.items[1], 2)
+  assert.equal(await p.locator('[data-range-editor]').count(), 0)
+  assert.equal(await button(p, 'Применить срок').count(), 0)
+  await fit(p)
+  await button(p, 'Изменить').click()
+  await p.locator('[data-range-editor]').waitFor()
+  assert.equal(await field(p, 'Дата · Выдача').inputValue(), '19.01.2027')
+  assert.equal(await field(p, 'Время · Возврат').inputValue(), '18:15')
+  await button(p, 'Перейти к оформлению').click()
+  await p.getByText('Москва · 32 ч 45 мин', { exact: true }).waitFor()
+  assert.deepEqual(writes, ['/api/v3/rental/draft'])
+  await p.close()
+}
+
 async function memberFlow() {
   const p = await open('member', 320)
   await fit(p)
@@ -87,7 +138,7 @@ async function memberFlow() {
   await fit(p)
   await button(dlg, 'Увеличить · Sony α7 IV').click()
   assert.equal(await field(dlg, 'Количество · Sony α7 IV').inputValue(), '2')
-  const original = await savedCart(p, 'В корзину')
+  const original = await savedCart(p, 'Добавить в корзину')
   assert.equal(original.items[1], 2)
   await button(p, 'Сохранить как набор').click()
   await dlg.getByLabel('Название набора').fill('Личный комплект')
@@ -111,7 +162,7 @@ async function memberFlow() {
   assert.equal(changed.items[11], 1)
   assert.equal(changed.items[6], undefined)
   await card(p, 'На выезде').click()
-  assert(await button(dlg, 'В корзину').isDisabled())
+  assert(await button(dlg, 'Добавить в корзину').isDisabled())
   await button(dlg, 'Добавить к текущему').click()
   await dlg.getByText('Нужно 3 · доступно 2', { exact: true }).first().waitFor()
   await fit(p)
@@ -121,9 +172,10 @@ async function memberFlow() {
   await card(p, 'На выезде').click()
   assert.equal(await field(dlg, 'Количество · Sony α7S III').count(), 0)
   await button(dlg, 'Заменить состав').click()
-  const replaced = await savedCart(p, 'В корзину')
+  const replaced = await savedCart(p, 'Добавить в корзину')
   assert.deepEqual(replaced.items, changed.items)
-  await button(p, 'Выбрать время').click()
+  assert.equal(await p.locator('[data-range-editor]').count(), 1)
+  assert.equal(await button(p, 'Применить срок').count(), 0)
   const days = p.locator('[data-day]:not([disabled])')
   await days.first().waitFor()
   const day = await days.evaluateAll((days) =>
@@ -137,7 +189,7 @@ async function memberFlow() {
   await select.click()
   await p.waitForTimeout(470)
   await select.click()
-  await button(p, 'Применить срок').click()
+  await p.getByText('На этот срок всё доступно', { exact: true }).first().waitFor()
   await p.getByText('Черновик сохранён', { exact: true }).first().waitFor()
   await moreKits(p)
   await card(p, 'На выезде').click()
@@ -189,7 +241,7 @@ async function sharedFlow() {
   const other = modal(admin)
   await other.getByText(/Только для глав/).waitFor()
   assert.equal(await button(other, 'Изменить сам набор').count(), 0)
-  assert(await button(other, 'В корзину').isDisabled())
+  assert(await button(other, 'Добавить в корзину').isDisabled())
   await fit(admin)
   await edit(senior, name)
   await dlg.getByLabel('Опубликовать для участников').uncheck()
@@ -206,11 +258,13 @@ async function sharedFlow() {
 
 try {
   await memberFlow()
+  await previewDates('head', 390)
+  await previewDates('tech', 1366)
   await sharedFlow()
   assert.deepEqual(errors, [])
   console.log(
     engine.name(),
-    '03.11–13, 19.08 · сохранение, права, публикация, замена, объединение, удаление · OK',
+    '03.11–13, 19.08 · срок до применения, отмена без записи, сохранение, права, публикация, замена, объединение, удаление · OK',
   )
 } catch (err) {
   for (const context of browser.contexts())

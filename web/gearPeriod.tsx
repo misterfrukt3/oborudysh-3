@@ -1,0 +1,137 @@
+import { useState } from 'react'
+import { day, time, iso, period, type Period, type Plan } from './bookingTypes'
+import { firstOfMonth, MonthGrid, PeriodInputs, PlanNotices } from './planning'
+import { Notice, useApp } from './ui'
+
+export function periodProblem(value: Period) {
+  if (!value.start || !value.end) return ''
+  const delta = Date.parse(value.end) - Date.parse(value.start)
+  if (delta <= 0) return 'Выбери возврат позже выдачи.'
+  // The configurable server limit can be lower, never higher.
+  if (delta > 90 * 86400000) return 'Срок больше 90 суток. Выбери более короткий срок.'
+  return ''
+}
+
+export function useGearCalendar(value: Period, change: (v: Partial<Period>) => void) {
+  const { b } = useApp()
+  const today = day(b.now)
+  const [from, pickStart] = useState(!value.start || !!value.end)
+  const startMonth = (v: string) => firstOfMonth(v && day(v) >= today ? day(v) : today)
+  const [month, move] = useState(() => startMonth(value.start))
+  const reset = (v = value) => {
+    pickStart(!v.start || !!v.end)
+    move(startMonth(v.start))
+  }
+  const patch = (update: Partial<Period>) => {
+    const next = update.start || update.end
+    if (
+      next &&
+      (day(update.start || value.start) !== day(value.start) ||
+        day(update.end || value.end) !== day(value.end))
+    ) {
+      move(startMonth(next))
+    }
+    if (update.start && !value.end) pickStart(false)
+    if (update.end) pickStart(true)
+    change(update)
+  }
+  const pick = (date: string) => {
+    move(firstOfMonth(date))
+    if (from || !value.start) {
+      change({
+        start: iso(date, time(value.start) || '10:00'),
+        end: date > day(value.end) ? '' : value.end,
+      })
+      pickStart(false)
+    } else {
+      change({ end: iso(date, time(value.end) || '18:00') })
+      pickStart(true)
+    }
+  }
+  const grid = {
+    from: day(value.start),
+    to: day(value.end),
+    month,
+    move,
+    onPick: pick,
+    operation: from || !value.start ? ('issue' as const) : ('receive' as const),
+  }
+  return { grid, reset, from, pickStart, value, patch }
+}
+
+export function GearPeriod({
+  calendar,
+  plan,
+  pending,
+  error,
+  errors,
+  bad,
+  empty,
+  columns,
+  children,
+}: {
+  calendar: ReturnType<typeof useGearCalendar>
+  plan?: Plan
+  pending: boolean
+  error?: string
+  errors?: Record<string, string>
+  bad: boolean
+  empty: boolean
+  columns?: boolean
+  children?: React.ReactNode
+}) {
+  const { grid, from, pickStart, value, patch } = calendar
+  const stop = periodProblem(value)
+  const complete = value.start && value.end && !stop
+  const info = plan?.days?.[grid.from]
+  return (
+    <div className={columns ? 'cols' : 'stack'} data-range-editor="">
+      <section className={columns ? 'panel stack' : 'stack tight'}>
+        <div className="tab-strip">
+          <button type="button" aria-pressed={from} onClick={() => pickStart(true)}>
+            Выдача
+          </button>
+          <button
+            type="button"
+            aria-pressed={!from}
+            disabled={!value.start}
+            onClick={() => pickStart(false)}
+          >
+            Возврат
+          </button>
+        </div>
+        <MonthGrid {...grid} days={plan?.days} />
+        <small>
+          {complete
+            ? 'Доступность для выбранной длительности'
+            : 'Выбери начало и конец срока. Без точного времени показываем только график.'}
+        </small>
+      </section>
+      <div className={columns ? 'panel stack' : 'stack'}>
+        {complete && <b>{period(value)}</b>}
+        <PeriodInputs d={value} days={plan?.days} patch={patch} errors={{ ...plan?.fields, ...errors }} />
+        {info && (
+          <small>
+            Выдача · {info.issue.map(([a, z]) => time(a) + '–' + time(z)).join(', ') || 'закрыта'}
+          </small>
+        )}
+        {stop && <Notice tone="error">{stop}</Notice>}
+        {complete && !pending && !error && <PlanNotices plan={plan} pick={patch} />}
+        {complete && pending && !error ? (
+          <Notice>Проверяем доступность…</Notice>
+        ) : (
+          complete &&
+          plan &&
+          !plan.error &&
+          !bad &&
+          !error && (
+            <Notice tone="success">
+              {empty ? 'Передача разрешена. Выбери состав.' : 'На этот срок всё доступно'}
+            </Notice>
+          )
+        )}
+        {children}
+      </div>
+    </div>
+  )
+}

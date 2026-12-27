@@ -34,6 +34,7 @@ function ob3_run_rental_tests() {
   node tests/rental-ui.mjs
   .venv/bin/python -m tools.browser_suite kits-ui
   .venv/bin/python -m tools.browser_suite clock-ui
+  .venv/bin/python -m tools.browser_suite dates-ui
   .venv/bin/python -m tools.browser_suite schedule-ui
   .venv/bin/python -m tools.browser_suite recipient-ui
   .venv/bin/python -m tools.browser_suite catalog-ui
