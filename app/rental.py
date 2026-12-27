@@ -1,12 +1,12 @@
 """Public resource, cart, reservation and schedule endpoints."""
 
-from . import access, stock, tasks
+from . import access, stock, stock_engine, tasks
 from . import rental_actions as actions
 from . import rental_cart as cart
 from . import rental_views as views
 from . import schedule as sc
 from .booking_core import booking, key, name
-from .common import Problem, bad, hidden, iso, only
+from .common import Problem, bad, hidden, iso, limited, only
 from .work_cases import blocked_needs
 
 
@@ -143,7 +143,10 @@ def equipment_calendar(c, b, options, start, end):
     if model_id:
         ids.add(str(model_id))
     if ids:
-        visible = {str(r["id"]) for r in stock.catalog(c, **options)}
+        visible = {
+            str(r["id"])
+            for r in stock.catalog(c, **options, selected={int(k) for k in ids}, summary=True)
+        }
         for m in ids & visible:
             timeline[m] = stock.calendar(c, int(m), day, day + 42 * sc.DAY + duration + 1800, **options)
     for i in range(42):
@@ -228,8 +231,22 @@ def preview(c, b):
             after=sc.parse_day(b["after"]) if b.get("after") else None,
             before=(sc.parse_day(b["before"]) + sc.DAY if b.get("before") else None),
         )
-    only(b, "kind", "start", "end", "month", "day", "items", "model", "responsible", "exclude", "needs")
     kind = b.get("kind")
+    filters = ("view", "q", "category", "page") if kind == "equipment" else ()
+    only(
+        b,
+        "kind",
+        "start",
+        "end",
+        "month",
+        "day",
+        "items",
+        "model",
+        "responsible",
+        "exclude",
+        "needs",
+        *filters,
+    )
     if kind not in sc.KINDS:
         bad()
     old = booking(c, b["exclude"]) if b.get("exclude") is not None else None
@@ -264,23 +281,28 @@ def preview(c, b):
     if kind == "equipment":
         options = {"responsible": resp, "exclude": exclude, "user": user}
         model_id = key(b["model"]) if b.get("model") is not None else None
-        models = stock.catalog(c, start, end, **options)
-        # Cards show a thumbnail. Load the original photo and guide for just the opened model.
-        for m in models:
-            if m["id"] != model_id:
-                for field in ("description", "contents", "guide", "guideUrl", "specs"):
-                    m.pop(field, None)
-                if m["photo"].startswith("data:"):
-                    m["photo"] = (
-                        "/art/equipment-"
-                        + (
-                            m["kind"]
-                            if m["kind"] in ("camera", "stand", "audio", "battery", "light", "lens")
-                            else "other"
-                        )
-                        + ".svg"
-                    )
-        data["models"] = models
+        view = b.get("view", "catalog")
+        page = b.get("page", 0)
+        if view not in ("catalog", "cart", "kits") or type(page) is not int or not 0 <= page <= 1000000:
+            bad()
+        if (view != "catalog" or model_id is not None) and any(
+            k in b for k in ("q", "category", "page")
+        ):
+            bad()
+        data.update(
+            stock_engine.public_catalog(
+                c,
+                start,
+                end,
+                options,
+                view=view,
+                items=items,
+                model_id=model_id,
+                page=page,
+                query=limited(b.get("q", ""), 100, "search"),
+                category=limited(b.get("category", ""), 100, "category"),
+            )
+        )
         if b.get("month"):
             data.update(equipment_calendar(c, b, options, start, end))
     else:

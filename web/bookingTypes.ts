@@ -24,22 +24,20 @@ export type Model = {
   id: number
   name: string
   full: string
-  brand: string
+  brand?: string
   category: string
   kind: string
   level: string
-  description: string
+  description?: string
   photo: string
-  contents: string
-  tags: string[]
-  search: string
-  specs: Record<string, string>
-  mount: string
-  battery: string
-  lensIncluded: boolean
-  batteryIncluded: boolean
-  guide: string
-  guideUrl: string
+  contents?: string
+  specs?: Record<string, string>
+  mount?: string
+  battery?: string
+  lensIncluded?: boolean
+  batteryIncluded?: boolean
+  guide?: string
+  guideUrl?: string
   total: number
   available: number
   allowed: boolean
@@ -199,6 +197,18 @@ export type Plan = {
   days?: Record<string, GearDay>
   timeline?: (Period & { available: number })[]
 }
+export type GearPlan = Omit<Plan, 'models'> & {
+  models: Array<Omit<Model, 'available'> & { available?: number }>
+  catalog?: {
+    ids: number[]
+    categories: string[]
+    query: string
+    category: string
+    page: number
+    size: number
+    total: number
+  }
+}
 export type Counters = {
   personal: number
   unread: number
@@ -226,16 +236,3 @@ export const period = (d: Period) =>
 export const qty = (d: Items) => Object.values(d).reduce((a, v) => a + v, 0)
 export const titleSlot = (kind: Kind, slot: Visit) =>
   slot === 'receiver' ? 'Приём' : kind === 'equipment' ? 'Выдача' : 'Открытие'
-export const matchText = (s: string, q: string) =>
-  s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/ё/g, 'е')
-    .replace(/[^\p{L}\p{N}]+/gu, '')
-    .includes(
-      q
-        .normalize('NFKC')
-        .toLowerCase()
-        .replace(/ё/g, 'е')
-        .replace(/[^\p{L}\p{N}]+/gu, ''),
-    )

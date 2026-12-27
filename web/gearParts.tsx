@@ -327,7 +327,7 @@ export function SaveKit({
   sharedByDefault?: boolean
 }) {
   const { send, busy, b } = useApp()
-  const catalog = usePlanning({ kind: 'equipment' })
+  const catalog = usePlanning({ kind: 'equipment', view: 'kits' })
   const models = catalog.data?.models || []
   const [content, change] = useState(items)
   const [name, set] = useState(existing?.name || '')

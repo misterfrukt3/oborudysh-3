@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 from collections import defaultdict
 
 from . import access
@@ -9,6 +10,8 @@ from .common import LEVELS, Problem, bad, clean, hidden
 
 PREP = 30 * 60
 OPEN_END = 2**60
+PAGE_SIZE = 12
+SEARCH_FIELDS = ("name", "full", "category", "brand", "description", "contents", "mount", "battery")
 LEVEL_OPTIONS = (*LEVELS, "special", "senior")
 ELIGIBLE = """u.state='ready' AND u.missing=0 AND u.removed IS NULL AND NOT EXISTS
               (SELECT 1 FROM stock_faults f WHERE f.unit_id=u.id AND f.closed IS NULL)"""
@@ -31,22 +34,36 @@ def matches(model, query):
     return all(fold(term) in fold(model["search"]) for term in clean(query).split())
 
 
-def models(c, model_id=None):
+def models(c, model_id=None, *, selected=None, summary=False):
+    if model_id is not None:
+        selected = {model_id}
+    if selected is not None and not selected:
+        return []
+    # Apply the same restriction to the unit aggregation and the list of models.
+    ids = json.dumps(sorted(selected)) if selected is not None else None
+    ids_filter = " IN (SELECT value FROM json_each(?))"
+    unit_filter = " AND u.model_id" + ids_filter if ids else ""
+    model_filter = " AND m.id" + ids_filter if ids else ""
+    fields = (
+        "m.id,m.name,m.full,m.category_id,m.kind,m.level,m.published,m.archived,"
+        "m.lens_included,m.battery_included,m.mount,m.battery,m.rental_limit"
+        if summary
+        else "m.*"
+    )
     return c.all(
         f"""WITH counts AS (
           SELECT u.model_id, count(*) AS accounted,
           sum(CASE WHEN {ELIGIBLE} THEN 1 ELSE 0 END) AS ready,
           count(h.id) AS issued FROM units u
           LEFT JOIN holdings h ON h.unit_id=u.id AND h.received IS NULL
-          WHERE u.removed IS NULL GROUP BY u.model_id)
-          SELECT m.*, a.name AS category, a.level AS category_level, a.visible, a.icon,
+          WHERE u.removed IS NULL {unit_filter} GROUP BY u.model_id)
+          SELECT {fields}, a.name AS category, a.level AS category_level, a.visible, a.icon,
           coalesce(n.ready,0) AS ready, coalesce(n.accounted,0) AS accounted, coalesce(n.issued,0) AS issued
           FROM models m JOIN stock_categories a ON a.id=m.category_id
           LEFT JOIN counts n ON n.model_id=m.id
-          WHERE m.removed IS NULL AND (? IS NULL OR m.id=?)
+          WHERE m.removed IS NULL {model_filter}
           ORDER BY a.position,a.id,m.id""",
-        model_id,
-        model_id,
+        *((ids, ids) if ids else ()),
     )
 
 
@@ -64,7 +81,7 @@ def blocks(c, start, end):
 
 
 def active_blocks(index, model):
-    return index["model", model["id"]] + index["category", model["category_id"]]
+    return index.get(("model", model["id"]), []) + index.get(("category", model["category_id"]), [])
 
 
 def exposure(model, reasons, now):
@@ -104,12 +121,15 @@ def restricted(model, denied):
     )
 
 
+def _search_text(model, tags, specs):
+    return " ".join((*(model[f] for f in SEARCH_FIELDS), *tags, *specs.keys(), *specs.values()))
+
+
 def base_model(model):
     tags, specs = json.loads(model["tags"]), json.loads(model["specs"])
-    fields = ("name", "full", "category", "brand", "description", "contents", "mount", "battery")
-    search = " ".join((*(model[f] for f in fields), *tags, *specs.keys(), *specs.values()))
+    search = _search_text(model, tags, specs)
     return {
-        **{f: model[f] for f in (*fields, "id", "kind", "level", "photo", "guide", "icon")},
+        **{f: model[f] for f in (*SEARCH_FIELDS, "id", "kind", "level", "photo", "guide", "icon")},
         "categoryId": model["category_id"],
         "categoryLevel": model["category_level"],
         "guideUrl": model["guide_url"],
@@ -123,12 +143,15 @@ def base_model(model):
     }
 
 
-def demand(c, start, end, exclude=None, model_id=None):
+def demand(c, start, end, exclude=None, model_id=None, *, selected=None):
     """Two independent counters. A unit cools down, a rental slot is released on receipt.
 
     Numbered issues replace the planned composition. Returned numbers never stay reserved
     for the rest of the original period, even when a sibling is under review.
     """
+    if model_id is not None:
+        selected = {model_id}
+    ids = json.dumps(sorted(selected)) if selected is not None else None
     events = defaultdict(lambda: defaultdict(lambda: [0, 0]))
 
     def add(mid, first, last, count, physical=True):
@@ -158,17 +181,18 @@ def demand(c, start, end, exclude=None, model_id=None):
     ):
         for key, count in json.loads(row["items"]).items():
             mid = int(key)
-            if model_id is None or mid == model_id:
+            if selected is None or mid in selected:
                 add(mid, row["starts"], row["ends"], count)
     for row in c.all(
         f"""SELECT h.unit_id,h.issued,h.received,b.ends,b.id,b.data,u.model_id,({ELIGIBLE}) AS physical
             FROM holdings h JOIN units u ON u.id=h.unit_id JOIN bookings b ON h.booking_id=b.id
             WHERE (h.received IS NULL OR h.received>?) AND h.issued<?
-            AND (? IS NULL OR u.model_id=?) AND (h.received IS NOT NULL OR ? IS NULL OR b.id!=?)""",
+            AND (? IS NULL OR u.model_id IN (SELECT value FROM json_each(?)))
+            AND (h.received IS NOT NULL OR ? IS NULL OR b.id!=?)""",
         start - PREP,
         end,
-        model_id,
-        model_id,
+        ids,
+        ids,
         exclude,
         exclude,
     ):
@@ -239,8 +263,23 @@ def fits(segments, start, end, count):
     return True
 
 
-def project(model, denied, reasons, start=None, end=None, events=None):
-    out = base_model(model)
+def _summary(model):
+    icon = model["icon"]
+    if icon not in ("camera", "lens", "battery", "audio", "stand", "light"):
+        icon = "other"
+    return {
+        **{
+            k: model[k] for k in ("id", "name", "full", "category", "kind", "level", "mount", "battery")
+        },
+        "photo": "/art/equipment-" + icon + ".svg",
+        "total": min(model["rental_limit"], model["ready"]),
+        "lensIncluded": bool(model["lens_included"]),
+        "batteryIncluded": bool(model["battery_included"]),
+    }
+
+
+def project(model, denied, reasons, start=None, end=None, events=None, *, summary=False):
+    out = _summary(model) if summary else base_model(model)
     amount = out["total"]
     reason = restricted(model, denied)
     if reasons:
@@ -264,23 +303,122 @@ def project(model, denied, reasons, start=None, end=None, events=None):
     return out
 
 
-def catalog(c, start=None, end=None, *, responsible=False, exclude=None, user=None):
+def catalog(
+    c, start=None, end=None, *, responsible=False, exclude=None, user=None, selected=None, summary=False
+):
     if start is not None or end is not None:
         period(start, end)
+    if selected is not None and not selected:
+        return []
     denied = policy(c, user, responsible)
     index = blocks(c, start, end) if start is not None else blocks(c, c.now, c.now + 1)
-    events = demand(c, start, end + PREP, exclude) if start is not None else None
+    events = demand(c, start, end + PREP, exclude, selected=selected) if start is not None else None
     result = []
-    for model in models(c):
+    for model in models(c, selected=selected, summary=summary):
         reasons = active_blocks(index, model)
         if exposure(model, reasons, c.now):
-            result.append(project(model, denied, reasons, start, end, events))
+            result.append(project(model, denied, reasons, start, end, events, summary=summary))
+    return result
+
+
+def _page(c, start, end, page, query, category):
+    """Select IDs before loading stock, images or the reservation timeline."""
+    terms = [t for word in unicodedata.normalize("NFKC", query).split() if (t := fold(word))]
+    needle = "".join(terms)
+    # The unfiltered view needs only the public category and model identifiers.
+    fields = (
+        ", m.name, m.full, m.brand, m.description, m.contents, m.mount, m.battery, m.tags, m.specs"
+        if needle
+        else ""
+    )
+    index = blocks(c, start, end) if start is not None else blocks(c, c.now, c.now + 1)
+    categories = {}
+    offset = page * PAGE_SIZE
+    ids = []
+    total = 0
+    for row in c.sql(f"""SELECT m.id, m.category_id, a.name AS category, m.published, m.archived, a.visible {fields}
+          FROM models m JOIN stock_categories a ON a.id=m.category_id
+          WHERE m.removed IS NULL AND m.published=1 AND m.archived IS NULL AND a.visible=1
+          ORDER BY a.position,a.id,m.id"""):
+        if not exposure(row, active_blocks(index, row), c.now):
+            continue
+        categories[row["category"]] = None
+        if category and row["category"] != category:
+            continue
+        if needle:
+            text = _search_text(row, json.loads(row["tags"]), json.loads(row["specs"]))
+            haystack = fold(unicodedata.normalize("NFKC", text))
+            if needle not in haystack and not all(len(t) > 1 and t in haystack for t in terms):
+                continue
+        if offset <= total < offset + PAGE_SIZE:
+            ids.append(row["id"])
+        total += 1
+    return {
+        "categories": list(categories),
+        "page": page,
+        "size": PAGE_SIZE,
+        "total": total,
+        "ids": ids,
+        "category": category,
+        "query": query,
+    }
+
+
+def _accessories(c, entries):
+    cameras = [m for m in entries if m["kind"] == "camera"]
+    if not cameras:
+        return set()
+    lenses = {m["mount"] for m in cameras if m["mount"] and not m["lensIncluded"]}
+    batteries = {m["battery"] for m in cameras if m["battery"] and not m["batteryIncluded"]}
+    return {
+        r[0]
+        for r in c.sql(
+            """SELECT id FROM models WHERE removed IS NULL AND (
+              (kind='lens' AND mount IN (SELECT value FROM json_each(?))) OR
+              (kind='battery' AND battery IN (SELECT value FROM json_each(?))))""",
+            json.dumps(sorted(lenses)),
+            json.dumps(sorted(batteries)),
+        )
+    }
+
+
+def public_catalog(c, start, end, options, *, view, items, model_id, page, query, category):
+    selected = {int(k) for k in items}
+    result = {}
+    if model_id is not None:
+        selected.add(model_id)
+    elif view == "catalog":
+        result["catalog"] = _page(c, start, end, page, query, category)
+        selected.update(result["catalog"]["ids"])
+    models = catalog(
+        c, start, end, **options, selected=None if view == "kits" else selected, summary=True
+    )
+    if view == "cart":
+        extra = _accessories(c, models) - selected
+        if extra:
+            models.extend(catalog(c, start, end, **options, selected=extra, summary=True))
+    for model in models:
+        if model["id"] == model_id:
+            detail = c.one(
+                """SELECT photo,description,brand,contents,guide,guide_url AS guideUrl,specs
+                                FROM models WHERE id=?""",
+                model_id,
+            )
+            model.update(detail)
+            model["specs"] = json.loads(detail["specs"])
+        elif view == "catalog":
+            # A count in the rental pool is not an interval-specific availability check.
+            if start is None:
+                model.pop("available")
+            for key in ("mount", "battery", "lensIncluded", "batteryIncluded"):
+                model.pop(key)
+    result["models"] = models
     return result
 
 
 def calendar(c, model_id, start, end, *, responsible=False, exclude=None, user=None):
     period(start, end)
-    rows = models(c, model_id)
+    rows = models(c, model_id, summary=True)
     if not rows:
         hidden()
     model = rows[0]
@@ -305,7 +443,16 @@ def check(c, items, start, end, *, responsible=False, exclude=None, user=None):
         bad("Выбери технику и укажи количество от 1 до 999999.")
     by_id = {
         str(m["id"]): m
-        for m in catalog(c, start, end, responsible=responsible, exclude=exclude, user=user)
+        for m in catalog(
+            c,
+            start,
+            end,
+            responsible=responsible,
+            exclude=exclude,
+            user=user,
+            selected={int(k) for k in items},
+            summary=True,
+        )
     }
     errors = {}
     denied = False

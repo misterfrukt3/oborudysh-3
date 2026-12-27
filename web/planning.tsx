@@ -41,9 +41,17 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
     b.stage,
     b.training?.generation,
     b.rights,
-    source?.view
+    source?.view === 'mine'
       ? body
-      : [source?.kind, source?.model, source?.exclude, source?.day, source?.month, source?.responsible],
+      : [
+          source?.view,
+          source?.kind,
+          source?.model,
+          source?.exclude,
+          source?.day,
+          source?.month,
+          source?.responsible,
+        ],
   ])
   const [result, set] = useState<{
     data?: T

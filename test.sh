@@ -30,7 +30,10 @@ function ob3_run_rental_tests() {
   node tests/rental-ui.mjs
   .venv/bin/python -m tools.browser_suite kits-ui
   .venv/bin/python -m tools.browser_suite clock-ui
+  .venv/bin/python -m tools.browser_suite recipient-ui
+  .venv/bin/python -m tools.browser_suite catalog-ui
   .venv/bin/python -m tools.browser_suite resilience-ui
+  .venv/bin/python -m tools.browser_suite receipts-ui
   node tests/archive-ui.mjs
 }
 function ob3_run_operations_tests() {
@@ -68,7 +71,9 @@ case "$mode" in
   operations) ob3_run_operations_tests ;;
   communication) .venv/bin/python tests/test_reports_browser.py ;;
   training) ob3_run_training_tests ;;
-  resilience) .venv/bin/python -m tools.browser_suite resilience-ui ;;
+  resilience)
+    .venv/bin/python -m tools.browser_suite resilience-ui
+    .venv/bin/python -m tools.browser_suite receipts-ui ;;
   guide)
     if ! .venv/bin/python -m tools.guide 2>/dev/null; then
       node tests/browser.mjs

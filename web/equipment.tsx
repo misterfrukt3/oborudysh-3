@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, CalendarDays, Camera, Check, ChevronRight, Layers3, ShoppingBag } from 'lucide-react'
 import { date, Button, Loading, Notice, PageTitle, Tag, useApp, useLoad, focusField } from './ui'
 import {
@@ -10,7 +10,7 @@ import {
   caption,
   day,
   iso,
-  matchText,
+  type GearPlan,
   qty,
   time,
 } from './bookingTypes'
@@ -32,6 +32,37 @@ import {
 
 const purposes = ['Интервью', 'Видео', 'Фото', 'Подкаст', 'Трансляция', 'Другое']
 const empty = { version: 0, data: null, updated: null }
+function modelRows(data?: GearPlan): Model[] {
+  return (data?.models || []).map((m) => ({ ...m, available: m.available ?? m.total }))
+}
+
+type CatalogRequest = {
+  kind: 'equipment'
+  view: 'catalog'
+  q: string
+  category: string
+  start?: string
+  end?: string
+  exclude?: number
+  responsible: boolean
+}
+
+// The first page carries the cart. Additional pages hold only their own rows
+// and can be reloaded independently when reopening the catalog.
+function CatalogPage({
+  request,
+  number,
+  render,
+}: {
+  request: CatalogRequest
+  number: number
+  render: (model: Model) => ReactNode
+}) {
+  const part = usePlanning<GearPlan>({ ...request, page: number })
+  if (!part.data) return <Loading error={part.error} retry={part.retry} />
+  return <>{modelRows(part.data).map(render)}</>
+}
+
 export default function Gear({ original, stale }: { original?: Booking; stale?: boolean }) {
   const { b } = useApp()
   const server = useLoad<CartSnapshot>(original ? null : '/rental/draft', b.revision)
@@ -62,10 +93,19 @@ function GearForm({
   const [kit, saveKit] = useState(false)
   const [removed, undo] = useState<{ id: string; count: number; name: string }>()
   const [sort, setSort] = useFilter('catalog.order', 'gear')
-  const [cat, filter] = useFilter('catalog.category', '')
+  const [cat, setCategory] = useFilter('catalog.category', '')
   const rail = useRef<HTMLDivElement>(null)
   const [railLeft, keepRail] = useFilter('catalog.scroll', 0)
-  const [q, search] = useFilter('catalog.query', '')
+  const [q, setQ] = useFilter('catalog.query', '')
+  const [depth, setDepth] = useFilter('catalog.depth', 1)
+  const filter = (value: string) => {
+    setCategory(value)
+    setDepth(1)
+  }
+  const search = (value: string) => {
+    setQ(value)
+    setDepth(1)
+  }
   const [error, warn] = useState('')
   const [errs, errors] = useState<Record<string, string>>({})
   const [locked, lock] = useState(false)
@@ -80,19 +120,32 @@ function GearForm({
   const model = page.startsWith('model/') ? Number(page.split('/')[1]) : undefined
   const selected = model || highlight
   const calendar = page === 'gear-time' || !!model
-  const query = usePlanning({
-    kind: 'equipment',
-    items: { ...d.items, ...(selected && !d.items[selected] ? { [selected]: 1 } : {}) },
+  const common = {
+    kind: 'equipment' as const,
     responsible: d.responsible,
     ...(validTime ? { start: d.start, end: d.end } : {}),
     exclude: original?.number,
+  }
+  const catalog: CatalogRequest = {
+    ...common,
+    view: 'catalog',
+    q: q.normalize('NFC').trim().replace(/\s+/g, ' '),
+    category: cat,
+  }
+  const query = usePlanning<GearPlan>({
+    ...(page === 'catalog'
+      ? catalog
+      : { ...common, view: page === 'kits' ? 'kits' : model ? undefined : 'cart' }),
+    items: { ...d.items, ...(selected && !d.items[selected] ? { [selected]: 1 } : {}) },
     ...(calendar ? { month: firstCell(month), model: selected } : {}),
   })
-  const data = query.data
-  const models = data?.models || []
+  const models = modelRows(query.data)
+  const data = query.data && { ...query.data, models }
+  const index = data?.catalog
+  const searching = index?.query !== catalog.q || index?.category !== cat
   useLayoutEffect(() => {
-    if (page === 'catalog' && models.length && rail.current) rail.current.scrollLeft = railLeft
-  }, [page, models.length])
+    if (page === 'catalog' && index && rail.current) rail.current.scrollLeft = railLeft
+  }, [page, index?.categories.length])
   const active = models.find((x) => x.id === model)
   const counts = Object.entries(d.items)
   const amount = qty(d.items)
@@ -177,7 +230,23 @@ function GearForm({
       pickStart(true)
     }
   }
-  const list = models.filter((m) => (!cat || m.category === cat) && matchText(m.search, q))
+  const tile = (m: Model) => (
+    <article key={m.id} className="model-tile panel">
+      <button className="model-open" aria-label={'Открыть · ' + m.name} onClick={() => open(m)}>
+        <div className="model-art">
+          <img alt="" loading="lazy" decoding="async" src={m.photo} />
+        </div>
+        <b>{m.name}</b>
+      </button>
+      <Availability model={m} timed={validTime} asked={d.items[m.id]} />
+      <Quantity
+        model={m}
+        amount={d.items[m.id] || 0}
+        onChange={(n) => add(String(m.id), n)}
+        onShortage={shortage ? (n) => shortage(m, n) : undefined}
+      />
+    </article>
+  )
   const responsibility = (
     <label className="check">
       <input
@@ -407,7 +476,7 @@ function GearForm({
                     <button aria-pressed={!cat} onClick={() => filter('')}>
                       Все
                     </button>
-                    {[...new Set(models.map((m) => m.category))].map((k) => (
+                    {index?.categories.map((k) => (
                       <button key={k} aria-pressed={cat === k} onClick={() => filter(k)}>
                         {k}
                       </button>
@@ -415,52 +484,63 @@ function GearForm({
                   </div>
                   {responsibility}
                 </div>
-                <div className="row">
-                  <h2>{cat || 'Все позиции'}</h2>
-                  <Tag>{list.length}</Tag>
-                </div>
-                {!list.length && (
-                  <div className="panel stack">
-                    <p>Ничего не нашлось.</p>
-                    {cat && (
-                      <Button kind="secondary" onClick={() => filter('')}>
-                        Искать во всех категориях
+                {!index || searching ? (
+                  <Loading error={query.error} retry={query.retry} />
+                ) : (
+                  <>
+                    <div className="row">
+                      <h2>{cat || 'Все позиции'}</h2>
+                      <Tag>{index.total}</Tag>
+                    </div>
+                    {!index.total ? (
+                      <div className="panel stack" role="status">
+                        <p>
+                          {cat
+                            ? 'В этой категории ничего не нашлось.'
+                            : catalog.q
+                              ? 'По запросу ничего не нашлось.'
+                              : 'В каталоге пока нет техники.'}
+                        </p>
+                        {cat && (
+                          <Button kind="secondary" onClick={() => filter('')}>
+                            Искать во всех категориях
+                          </Button>
+                        )}
+                        {(cat || q) && (
+                          <Button
+                            kind="plain"
+                            onClick={() => {
+                              search('')
+                              filter('')
+                            }}
+                          >
+                            Сбросить
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="model-grid">
+                        {models.filter((m) => index.ids.includes(m.id)).map(tile)}
+                        {Array.from(
+                          { length: Math.min(depth, Math.ceil(index.total / index.size)) - 1 },
+                          (_, i) => (
+                            <CatalogPage
+                              key={JSON.stringify([catalog, i])}
+                              request={catalog}
+                              number={i + 1}
+                              render={tile}
+                            />
+                          ),
+                        )}
+                      </div>
+                    )}
+                    {depth * index.size < index.total && (
+                      <Button kind="secondary" onClick={() => setDepth((v) => v + 1)}>
+                        Показать ещё
                       </Button>
                     )}
-                    <Button
-                      kind="plain"
-                      onClick={() => {
-                        search('')
-                        filter('')
-                      }}
-                    >
-                      Сбросить
-                    </Button>
-                  </div>
+                  </>
                 )}
-                <div className="model-grid">
-                  {list.map((m) => (
-                    <article key={m.id} className="model-tile panel">
-                      <button
-                        className="model-open"
-                        aria-label={'Открыть · ' + m.name}
-                        onClick={() => open(m)}
-                      >
-                        <div className="model-art">
-                          <img alt="" loading="lazy" decoding="async" src={m.photo} />
-                        </div>
-                        <b>{m.name}</b>
-                      </button>
-                      <Availability model={m} timed={validTime} asked={d.items[m.id]} />
-                      <Quantity
-                        model={m}
-                        amount={d.items[m.id] || 0}
-                        onChange={(n) => add(String(m.id), n)}
-                        onShortage={shortage ? (n) => shortage(m, n) : undefined}
-                      />
-                    </article>
-                  ))}
-                </div>
               </div>
               <aside className="panel stack side-cart">
                 <div className="row">
