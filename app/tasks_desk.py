@@ -5,7 +5,7 @@ from collections import defaultdict
 
 from . import access, rental_actions, schedule
 from . import tasks_board as board
-from .booking_core import assigned, booking, commit, key, name
+from .booking_core import assigned, booking, booking_label, commit, key, name
 from .common import bad, conflict, digest, hidden, iso, only, packed, require_version
 from .reports_digest import ACTIONS, snapshot
 from .work_common import valid_permit
@@ -64,6 +64,7 @@ def visit(c, a):
         "key": a["key"],
         "version": r["version"],
         "number": r["id"],
+        "displayNo": r["ref_no"],
         "kind": r["kind"],
         "action": a["action"],
         "label": ACTIONS[a["action"]],
@@ -344,7 +345,7 @@ def claim(c, b, p):
         events.append((n, result["version"]))
         for v in visits:
             if v["owner"]:
-                previous[v["owner"]].append(f"№{n} · {v['label'].lower()}")
+                previous[v["owner"]].append(f"{booking_label(row)} · {v['label'].lower()}")
     for uid, labels in previous.items():
         c.notify(
             "desk-taken:" + digest(packed(events)),

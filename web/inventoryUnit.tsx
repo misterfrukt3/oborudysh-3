@@ -39,6 +39,7 @@ type Repair = {
   photo: string
   expected: string | null
   booking_id: number | null
+  displayNo: number | null
 }
 type Passport = Unit & {
   model_id: number
@@ -302,7 +303,7 @@ export default function UnitPage({ model, uid }: { model: Model; uid: number }) 
             </b>
             {u.booking && (
               <Button kind="secondary" onClick={() => go('booking/' + u.booking)}>
-                №{u.booking} · {u.holder} до {date(u.due)}
+                Техника №{u.displayNo} · {u.holder} до {date(u.due)}
               </Button>
             )}
             <div className="inv-stats">
@@ -414,7 +415,7 @@ export default function UnitPage({ model, uid }: { model: Model; uid: number }) 
                   {r.photo && <img className="inv-shot" src={r.photo} alt="Фото неисправности" />}
                   {r.booking_id && (
                     <Button kind="plain" onClick={() => go('booking/' + r.booking_id)}>
-                      Бронь №{r.booking_id}
+                      Техника №{r.displayNo}
                     </Button>
                   )}
                 </div>

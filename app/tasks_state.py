@@ -3,10 +3,9 @@
 import json
 from collections import defaultdict
 
-from . import access
-from .booking_core import key, name
+from . import access, rental_views
+from .booking_core import key, profile_name
 from .common import hidden, iso
-from .rental_views import brief
 from .stock_engine import PREP, active_blocks, blocks, demand, exposure, models, stock_intervals
 from .tasks_orders import person_view
 
@@ -60,9 +59,10 @@ def unit_status(c, r, blocked):
         "inventory": r["inventory"],
         "serial": r["serial"],
         "booking": r["booking_id"],
+        "displayNo": r["ref_no"],
         "uid": r["user_id"],
-        "holder": name(c, r["user_id"]),
-        "issuer": name(c, r["issuer"]),
+        "holder": profile_name({"profile": r["holder_profile"], "first_name": r["holder_name"]}),
+        "issuer": profile_name({"profile": r["issuer_profile"], "first_name": r["issuer_name"]}),
         "due": iso(r["ends"]),
         "eta": iso(eta),
         "ready": iso(ready),
@@ -73,11 +73,15 @@ def unit_status(c, r, blocked):
 def units(c, restrictions, uid=None):
     rows = c.all(
         """SELECT u.id,u.number,u.state,u.place,u.model_id,u.serial,u.inventory,u.missing,
-        h.booking_id,h.issuer,b.user_id,b.ends,b.status,b.data,
+        h.booking_id,h.issuer,b.user_id,b.ends,b.status,b.data,b.ref_no,
+        a.profile AS holder_profile,a.first_name AS holder_name,
+        i.profile AS issuer_profile,i.first_name AS issuer_name,
         (SELECT max(received) FROM holdings WHERE unit_id=u.id) AS last_received,
         EXISTS(SELECT 1 FROM stock_faults f WHERE f.unit_id=u.id AND f.closed IS NULL) AS issue
         FROM units u LEFT JOIN holdings h ON u.id=h.unit_id AND h.received IS NULL
-        LEFT JOIN bookings b ON h.booking_id=b.id WHERE u.removed IS NULL AND (? IS NULL OR b.user_id=?)
+        LEFT JOIN bookings b ON h.booking_id=b.id
+        LEFT JOIN users a ON a.id=b.user_id LEFT JOIN users i ON i.id=h.issuer
+        WHERE u.removed IS NULL AND (? IS NULL OR b.user_id=?)
         ORDER BY u.model_id,u.number,u.id""",
         uid,
         uid,
@@ -99,10 +103,10 @@ def state(c):
     for u in units(c, limited):
         groups[u["model"]].append(u)
     for b in c.all(
-        """SELECT id,user_id,starts,ends,items FROM bookings
-             WHERE kind='equipment' AND closed_at IS NULL AND issue_at IS NULL
-               AND status IN ('pending','approved','correction') AND ends>?
-               AND (status!='correction' OR due IS NULL OR due>?) ORDER BY starts,id""",
+        """SELECT b.id,b.ref_no,b.starts,b.ends,b.items,a.profile,a.first_name FROM bookings b JOIN users a ON a.id=b.user_id
+             WHERE b.kind='equipment' AND b.closed_at IS NULL AND b.issue_at IS NULL
+               AND b.status IN ('pending','approved','correction') AND b.ends>?
+               AND (b.status!='correction' OR b.due IS NULL OR b.due>?) ORDER BY b.starts,b.id""",
         c.now,
         c.now,
     ):
@@ -110,7 +114,8 @@ def state(c):
             future[int(model)].append(
                 {
                     "number": b["id"],
-                    "user": name(c, b["user_id"]),
+                    "displayNo": b["ref_no"],
+                    "user": profile_name(b),
                     "count": count,
                     "start": iso(b["starts"]),
                     "end": iso(b["ends"]),
@@ -151,16 +156,19 @@ def person_card(c, uid):
     for h in held:
         m = index[h["model"]]
         h.update(name=m["name"], numbered=bool(m["numbered"]))
-    active = [
-        brief(c, r)
-        for r in c.all(
-            "SELECT * FROM bookings WHERE user_id=? AND closed_at IS NULL ORDER BY starts", uid
-        )
-    ]
+    active = rental_views.briefs(
+        c, c.all("SELECT * FROM bookings WHERE user_id=? AND closed_at IS NULL ORDER BY starts", uid)
+    )
     problems = [
-        {"id": r["id"], "number": r["booking_id"], "text": r["description"]}
+        {
+            "id": r["id"],
+            "number": r["booking_id"],
+            "displayNo": r["ref_no"],
+            "kind": r["kind"],
+            "text": r["description"],
+        }
         for r in c.all(
-            """SELECT w.* FROM work_cases w JOIN bookings b ON w.booking_id=b.id
+            """SELECT w.id,w.booking_id,w.description,b.ref_no,b.kind FROM work_cases w JOIN bookings b ON w.booking_id=b.id
             WHERE b.user_id=? AND w.resolved IS NULL ORDER BY w.reported""",
             uid,
         )

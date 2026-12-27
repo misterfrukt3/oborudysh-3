@@ -28,9 +28,9 @@ def test_staff_search_single_pass_with_empty_or_rare_result(history, role, monke
     visits = Counter()
     original = tasks_orders._booking_match
 
-    def track(terms, n, *fields):
-        visits[n] += 1
-        return original(terms, n, *fields)
+    def track(terms, n, title, org, kind):
+        visits[kind, n] += 1
+        return original(terms, n, title, org, kind)
 
     monkeypatch.setattr(tasks_orders, "_booking_match", track)
     for query, expected in ((RARE.upper(), [1]), ("Тестбезсовпадений", [])):

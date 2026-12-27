@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ChevronRight, MessageCircle } from 'lucide-react'
-import { type Brief, period } from './bookingTypes'
+import { type Brief, type Kind, kinds, period } from './bookingTypes'
 import { SummaryCard } from './bookingHome'
 import { TextField, useFilter } from './fields'
 import { states } from './inventoryCommon'
@@ -23,6 +23,7 @@ type Unit = {
   issuer: string | null
   due: string | null
   booking: number | null
+  displayNo: number | null
   eta: string | null
   ready: string | null
   late: number
@@ -38,7 +39,7 @@ type Gear = {
   available: number
   blocked: boolean
   units: Unit[]
-  future: { number: number; user: string; count: number; start: string; end: string }[]
+  future: { number: number; displayNo: number; user: string; count: number; start: string; end: string }[]
 }
 type Data = { models: Gear[]; labels: Record<string, string>; now: string }
 type Card = {
@@ -46,7 +47,7 @@ type Card = {
   held: (Unit & { name: string; numbered: boolean })[]
   archive: number
   active: Brief[]
-  issues: { id: number; number: number; text: string }[]
+  issues: { id: number; number: number; displayNo: number; kind: Kind; text: string }[]
 }
 const tone = (u: Unit) =>
   u.late || u.fault || u.missing ? 'negative' : u.status === 'free' ? 'good' : 'attention'
@@ -78,7 +79,7 @@ function Physical({ u }: { u: Unit }) {
       {u.booking && (
         <div className="toolbar">
           <Button kind="secondary" onClick={() => go('booking/' + u.booking)}>
-            Заявка №{u.booking}
+            Техника №{u.displayNo}
           </Button>
           <Button onClick={() => go('work/' + u.booking)}>К приёму</Button>
           <Button kind="plain" onClick={() => go('chat/' + u.booking)}>
@@ -142,7 +143,11 @@ export function State() {
     .filter((m) => !group || m.category === group)
     .map((m) => {
       const base = norm(
-        m.name + ' ' + m.category + ' ' + m.future.map((r) => r.user + ' ' + r.number).join(' '),
+        m.name +
+          ' ' +
+          m.category +
+          ' ' +
+          m.future.map((r) => r.user + ' Техника №' + r.displayNo).join(' '),
       ).includes(search)
       return {
         ...m,
@@ -152,7 +157,15 @@ export function State() {
             (!status || status === u.status) &&
             (base ||
               norm(
-                [u.number, u.serial, u.inventory, u.holder, u.place, u.booking, u.issuer].join(' '),
+                [
+                  u.number,
+                  u.serial,
+                  u.inventory,
+                  u.holder,
+                  u.place,
+                  u.displayNo ? 'Техника №' + u.displayNo : '',
+                  u.issuer,
+                ].join(' '),
               ).includes(search)),
         ),
       }
@@ -242,7 +255,7 @@ export function State() {
                     onClick={() => go('booking/' + r.number)}
                   >
                     <b>
-                      №{r.number} · {r.count} шт.
+                      Техника №{r.displayNo} · {r.count} шт.
                     </b>
                     <span>{r.user}</span>
                     <small>{period(r)}</small>
@@ -332,7 +345,9 @@ export function PersonWork({ uid }: { uid: number }) {
                   key={v.id}
                   onClick={() => go('work/' + v.number)}
                 >
-                  <b>№{v.number}</b>
+                  <b>
+                    {kinds[v.kind]} №{v.displayNo}
+                  </b>
                   <span>{v.text}</span>
                 </button>
               ))}

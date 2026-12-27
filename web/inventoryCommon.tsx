@@ -69,6 +69,7 @@ export type Unit = {
   serial: string
   place: string
   booking: number | null
+  displayNo: number | null
   due: string | null
   readyAt: string | null
   missing: boolean
@@ -78,7 +79,9 @@ export type EventItem = {
   actor: string
   at: string
   number?: number
-  booking?: number
+  booking?: number | null
+  displayNo?: number | null
+  previousDisplayNo?: number | null
   note: string
   photo?: string
   detail: {
@@ -93,6 +96,7 @@ export type EventItem = {
 }
 export type Booking = {
   id: number
+  displayNo: number
   title: string
   name: string
   starts: string
@@ -391,7 +395,7 @@ export function Impact({ rows }: { rows: Booking[] }) {
         <button type="button" className="inv-link" key={x.id} onClick={() => go('booking/' + x.id)}>
           <span>
             <b>
-              №{x.id} · {x.title}
+              Техника №{x.displayNo} · {x.title}
             </b>
             <small>
               {x.name} · {date(x.starts)} — {date(x.ends)}
@@ -479,12 +483,12 @@ export function History({ events }: { events: EventItem[] }) {
           )}
           {item.booking && (
             <Button kind="plain" onClick={() => go('booking/' + item.booking)}>
-              Бронь №{item.booking}
+              Техника №{item.displayNo}
             </Button>
           )}
           {item.detail.previous && (
             <Button kind="plain" onClick={() => go('booking/' + item.detail.previous)}>
-              Прежняя бронь №{item.detail.previous}
+              Прежняя бронь · Техника №{item.previousDisplayNo}
             </Button>
           )}
         </article>

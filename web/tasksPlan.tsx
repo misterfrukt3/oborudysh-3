@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3, ListChecks, Search } from 'lucide-react'
-import { addDay, caption, day, time } from './bookingTypes'
+import { addDay, caption, day, kinds, time } from './bookingTypes'
 import { useFilter } from './fields'
 import { openTeamDigest } from './reports-common'
 import { Button, Loading, Modal, Notice, Tag, useApp, date } from './ui'
@@ -88,8 +88,7 @@ function TaskCard({ r, closest = false, reload }: { r: Task; closest?: boolean; 
       </div>
       <button type="button" className="task-open" onClick={() => go('booking/' + r.number)}>
         <b>
-          {r.label}
-          {r.kind === 'equipment' ? '' : ' ' + r.kind} · №{r.number}
+          {r.label} · {kinds[r.kind]} №{r.displayNo}
         </b>
         <span>{r.title}</span>
         <small>
@@ -227,11 +226,9 @@ function Week({ data, reload, pick }: { data: Data; reload: () => void; pick: (d
                       onClick={() => set(r.key)}
                     >
                       <b>
-                        {time(r.at)} · №{r.number}
+                        {time(r.at)} · {kinds[r.kind]} №{r.displayNo}
                       </b>
-                      <span>
-                        {r.label} {r.kind !== 'equipment' ? r.kind : ''}
-                      </span>
+                      <span>{r.label}</span>
                       <small>{r.staff || 'Без куратора'}</small>
                       {tag(r) && <small>{tag(r)}</small>}
                     </button>

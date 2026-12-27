@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Bell, Check, Clock3, DoorOpen, Plus, Users } from 'lucide-react'
 import { read, asError } from './api'
-import { time } from './bookingTypes'
+import { kinds, time } from './bookingTypes'
 import { ClockInput } from './clockInput'
 import { Button, Loading, Modal, Notice, Tag, useApp, useLoad } from './ui'
 import {
@@ -340,7 +340,7 @@ function Claims({ d, reload }: { d: DeskData; reload: () => void }) {
               <label className="task-check">
                 <input
                   type="checkbox"
-                  aria-label={'Взять ' + v.label.toLowerCase() + ' №' + v.number}
+                  aria-label={'Взять визит · ' + v.label + ' · ' + kinds[v.kind] + ' №' + v.displayNo}
                   checked={selected[v.key] === v.signature}
                   onChange={(e) =>
                     select({ ...selected, [v.key]: e.target.checked ? v.signature : undefined })
@@ -407,7 +407,7 @@ function Outstanding({ rows }: { rows: Appointment[] }) {
           <VisitText v={v} />
           <div className="toolbar">
             <button type="button" className="textlink" onClick={() => go('booking/' + v.number)}>
-              Заявка №{v.number}
+              {kinds[v.kind]} №{v.displayNo}
             </button>
             <button
               type="button"

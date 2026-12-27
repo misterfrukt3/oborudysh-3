@@ -467,8 +467,11 @@ def passport(c, unit_id):
     record.update({"pinnedPhoto": record.pop("pinned_photo"), "missing": bool(u["missing"])})
     events = []
     for row in c.all(
-        """SELECT s.*,u.profile FROM stock_events s LEFT JOIN users u ON s.actor=u.id
-       WHERE unit_id=? ORDER BY s.at DESC,s.id DESC""",
+        """SELECT s.*,u.profile,b.ref_no,old.ref_no AS previous_ref_no
+       FROM stock_events s LEFT JOIN users u ON s.actor=u.id
+       LEFT JOIN bookings b ON b.id=s.booking_id
+       LEFT JOIN bookings old ON old.id=json_extract(s.detail,'$.previous')
+       WHERE s.unit_id=? ORDER BY s.at DESC,s.id DESC""",
         unit_id,
     ):
         events.append(
@@ -478,6 +481,8 @@ def passport(c, unit_id):
                 "at": iso(row["at"]),
                 "actor": names(json.loads(row["profile"])) if row["profile"] else "Система",
                 "booking": row["booking_id"],
+                "displayNo": row["ref_no"],
+                "previousDisplayNo": row["previous_ref_no"],
                 "number": row["number"],
                 "note": row["note"],
                 "photo": row["photo"],
@@ -485,7 +490,7 @@ def passport(c, unit_id):
             }
         )
     history = c.all(
-        """SELECT h.*,b.ends,u.profile FROM holdings h JOIN bookings b ON h.booking_id=b.id
+        """SELECT h.*,b.ends,b.ref_no,u.profile FROM holdings h JOIN bookings b ON h.booking_id=b.id
                     JOIN users u ON b.user_id=u.id WHERE h.unit_id=? ORDER BY h.id DESC""",
         unit_id,
     )
@@ -496,8 +501,9 @@ def passport(c, unit_id):
     repairs = [
         dict(r)
         for r in c.all(
-            """SELECT r.*,u.profile FROM stock_repairs r JOIN users u
-                         ON r.responsible=u.id WHERE r.unit_id=? ORDER BY r.id DESC""",
+            """SELECT r.*,u.profile,b.ref_no AS displayNo FROM stock_repairs r
+                         JOIN users u ON r.responsible=u.id LEFT JOIN bookings b ON b.id=r.booking_id
+                         WHERE r.unit_id=? ORDER BY r.id DESC""",
             unit_id,
         )
     ]
@@ -510,6 +516,7 @@ def passport(c, unit_id):
             "holder": names(json.loads(holder["profile"])) if holder else None,
             "due": iso(holder["ends"]) if holder else None,
             "booking": holder["booking_id"] if holder else None,
+            "displayNo": holder["ref_no"] if holder else None,
             "issues": len(history),
             "days": (seconds + 86399) // 86400,
             "events": events,

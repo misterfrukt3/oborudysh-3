@@ -303,7 +303,7 @@ function OrderResults({
                     onClick={() => choose(x.number)}
                   >
                     <b>
-                      {kinds[x.kind]} №{x.number}
+                      {kinds[x.kind]} №{x.displayNo}
                     </b>
                     <span>{x.title}</span>
                     <small>{x.user}</small>
@@ -319,7 +319,9 @@ function OrderResults({
           </tbody>
         </table>
         <aside className="panel stack">
-          <h2>Заявка №{r.number}</h2>
+          <h2>
+            {kinds[r.kind]} №{r.displayNo}
+          </h2>
           <SummaryCard row={r} unread={counts?.bookings?.[r.number]} />
           <button className="textlink" type="button" onClick={() => go('search/person/' + r.applicant)}>
             {r.user}
@@ -332,7 +334,10 @@ function OrderResults({
           {r.availableTask && <Tag tone="attention">Без куратора</Tag>}
           {r.linked && (
             <Button kind="secondary" onClick={() => go('booking/' + r.linked)}>
-              Связанная бронь №{r.linked}
+              Связанная бронь
+              {r.linkedKind && r.linkedDisplayNo
+                ? ' · ' + kinds[r.linkedKind] + ' №' + r.linkedDisplayNo
+                : ''}
             </Button>
           )}
           <Button onClick={() => go('booking/' + r.number)} arrow>
@@ -448,7 +453,7 @@ export function Orders({ search, filter }: { search: boolean; filter?: string })
             label={search ? 'Номер, человек, мероприятие или техника' : 'Поиск по заявкам'}
             value={q}
             search
-            placeholder={search ? 'ФИО, ник, отдел, инвентарный номер…' : 'Номер или название…'}
+            placeholder={search ? '№1, Студия 626 №1, ФИО, ник…' : 'Номер или название…'}
             onChange={(v) => {
               setQ(v)
               if (!search) patch({ query: v })

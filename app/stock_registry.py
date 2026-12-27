@@ -314,7 +314,11 @@ def affected(c, mids, start=None, end=None):
     end = OPEN_END if end is None else end
     results = []
     for row in c.all(
-        """SELECT b.*,u.profile FROM bookings b JOIN users u ON u.id=b.user_id
+        """SELECT b.*,u.profile,
+         CASE WHEN b.issue_at IS NOT NULL THEN (SELECT json_group_array(i.model_id)
+                FROM holdings h JOIN units i ON i.id=h.unit_id
+                WHERE h.booking_id=b.id AND h.received IS NULL) ELSE b.items END AS model_ids
+         FROM bookings b JOIN users u ON u.id=b.user_id
          WHERE b.kind='equipment' AND b.closed_at IS NULL AND b.starts<?
          AND (b.ends>? OR EXISTS(SELECT 1 FROM holdings h WHERE h.booking_id=b.id AND h.received IS NULL))
          AND b.status NOT IN ('cancelled','declined','closed','expired')
@@ -322,21 +326,13 @@ def affected(c, mids, start=None, end=None):
         end,
         start,
     ):
-        keyset = {int(k) for k in json.loads(row["items"])}
-        if row["issue_at"] is not None:
-            keyset = {
-                r[0]
-                for r in c.all(
-                    """SELECT u.model_id FROM holdings h JOIN units u ON u.id=h.unit_id
-                          WHERE h.booking_id=? AND h.received IS NULL""",
-                    row["id"],
-                )
-            }
+        keyset = {int(k) for k in json.loads(row["model_ids"])}
         match = sorted(keyset.intersection(mids))
         if match:
             results.append(
                 {
                     "id": row["id"],
+                    "displayNo": row["ref_no"],
                     "author": row["user_id"],
                     "name": names(json.loads(row["profile"] or "{}")),
                     "title": row["title"],
@@ -521,7 +517,7 @@ def inventory(c, mid=None):
     all_units = defaultdict(list)
     for u in c.all(
         """SELECT u.id,u.number,u.state,u.place,u.model_id,u.serial,u.inventory,u.missing,
-             h.booking_id AS booking, b.ends, h.issued, h2.received
+             h.booking_id AS booking, b.ref_no, b.ends, h.issued, h2.received
              FROM units u LEFT JOIN holdings h ON u.id=h.unit_id AND h.received IS NULL
              LEFT JOIN bookings b ON h.booking_id=b.id
              LEFT JOIN (SELECT unit_id,max(received) AS received FROM holdings WHERE received>? GROUP BY unit_id) h2 ON h2.unit_id=u.id
@@ -533,6 +529,7 @@ def inventory(c, mid=None):
         all_units[u["model_id"]].append(
             {k: u[k] for k in ("id", "number", "state", "place", "inventory", "serial", "booking")}
             | {
+                "displayNo": u["ref_no"],
                 "due": iso(u["ends"]),
                 "missing": bool(u["missing"]),
                 "readyAt": iso(u["received"] + PREP) if u["received"] else None,

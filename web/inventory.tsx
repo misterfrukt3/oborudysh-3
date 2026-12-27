@@ -181,7 +181,7 @@ function Details({ mid, uid }: { mid: number; uid?: number }) {
                   </Tag>
                   {u.booking ? (
                     <Tag>
-                      №{u.booking} до {date(u.due)}
+                      Техника №{u.displayNo} до {date(u.due)}
                     </Tag>
                   ) : (
                     u.readyAt && <Tag>Готов с {date(u.readyAt)}</Tag>

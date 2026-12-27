@@ -1,10 +1,11 @@
 """07.05–08. Parameterized, paged order register and a private search history."""
 
 import json
+import re
 import unicodedata
 
 from . import rental_views
-from .booking_core import key, name, team
+from .booking_core import key, profile_name, team
 from .common import bad, clean, hidden, limited, names, only, packed
 from .schedule import DAY, parse_day
 
@@ -15,8 +16,8 @@ SORTS = {
        WHEN b.issue_at IS NULL THEN b.starts ELSE b.ends END""",
     "new": "b.created DESC,b.id DESC",
     "old": "b.created,b.id",
-    "asc": "b.id",
-    "desc": "b.id DESC",
+    "asc": "b.ref_no",
+    "desc": "b.ref_no DESC",
     "start": "b.starts",
     "end": "b.ends",
 }
@@ -32,6 +33,18 @@ REPEAT = """(EXISTS(SELECT 1 FROM work_reviews r WHERE r.booking_id=b.id AND r.s
 
 def norm(value):
     return clean(value).casefold().replace("ё", "е").lstrip("@№#").strip()
+
+
+def reference(query):
+    """An explicit № refers to the displayed booking number, never a serial or database key."""
+    match = re.fullmatch(
+        r"(?:(техника|(?:студия )?62[68]) *(?:· *)?)?[№#] *([0-9]+)", clean(query).casefold()
+    )
+    if not match:
+        return None
+    kind = (match[1] or "").removeprefix("студия ")
+    number = int(match[2])
+    return ("equipment" if kind == "техника" else kind), (number if number < 2**63 else 0)
 
 
 def matches(needle, *fields):
@@ -145,8 +158,9 @@ def preferences(c, b):
     elif action == "remember":
         only(b, "action", "query")
         q = limited(b.get("query"), 100, "query", required=True)
+        needle = clean(q).casefold() if reference(q) else norm(q)
         c.sql(
-            "INSERT OR REPLACE INTO task_search(user_id,query,needle) VALUES(?,?,?)", c.uid, q, norm(q)
+            "INSERT OR REPLACE INTO task_search(user_id,query,needle) VALUES(?,?,?)", c.uid, q, needle
         )
         c.sql(
             """DELETE FROM task_search WHERE user_id=? AND id NOT IN
@@ -270,11 +284,20 @@ def clauses(c, f, group, search):
         elif group == "active":
             where.extend(["b.kind='equipment'", "NOT " + HELD])
     q = norm(f.get("query", ""))
+    if ref := reference(f.get("query", "")):
+        kind, args["refno"] = ref
+        where.append("b.ref_no=:refno")
+        if kind:
+            args["resource"] = kind
+            where.append("b.kind=:resource")
+        # No model or author substring search is needed for an explicit reference.
+        args["q"] = q
+        return " FROM bookings b JOIN users u ON u.id=b.user_id WHERE " + " AND ".join(where), args
     if group is None:
         # All groups share one filtered set in _search_page. Each of the two
         # equipment branches must match a single model or a single actual unit.
         args["q"] = q
-        where.append("""(task_booking(u.required,b.id,b.title,b.org,b.kind)
+        where.append("""(task_booking(u.required,b.ref_no,b.title,b.org,b.kind)
             OR (EXISTS(SELECT 1 FROM found_models) AND EXISTS(
                 SELECT 1 FROM json_each(b.items) z WHERE CAST(z.key AS INTEGER) IN found_models))
             OR (EXISTS(SELECT 1 FROM found_units) AND EXISTS(
@@ -282,7 +305,7 @@ def clauses(c, f, group, search):
         return " FROM bookings b JOIN authors u ON u.id=b.user_id WHERE " + " AND ".join(where), args
     if q:
         args["q"] = q
-        where.append("""(task_match(:q, b.id,b.title,b.org,b.kind,u.username,
+        where.append("""(task_match(:q, b.ref_no,b.title,b.org,b.kind,u.username,
                     json_extract(u.profile,'$.first'),json_extract(u.profile,'$.middle'),json_extract(u.profile,'$.last'),
                     json_extract(u.profile,'$.org'),json_extract(u.profile,'$.unit'))
             OR EXISTS(SELECT 1 FROM json_each(b.items) z JOIN models m ON m.id=CAST(z.key AS INTEGER)
@@ -343,7 +366,9 @@ def _search_page(c, f, group, offset):
     query += f""", page_ids AS (
         SELECT b.id FROM matched m JOIN bookings b ON b.id=m.id
         WHERE {groups[group]} ORDER BY {order} LIMIT :limit OFFSET :offset)
-        SELECT totals.*,b.* FROM totals LEFT JOIN bookings b ON b.id IN page_ids ORDER BY {order}"""
+        SELECT totals.*,b.*,u.first_name,u.profile
+        FROM totals LEFT JOIN bookings b ON b.id IN page_ids LEFT JOIN users u ON u.id=b.user_id
+        ORDER BY {order}"""
     result = c.db.execute(query, args).fetchall()
     return {k: result[0][k] for k in groups}, [r for r in result if r["id"] is not None]
 
@@ -359,7 +384,7 @@ def orders(c, b):
     offset = page * PAGE
     c.db.create_function("task_match", -1, matches, deterministic=True)
     needle = norm(f.get("query", ""))
-    people = search_users(c, needle) if search else []
+    people = search_users(c, needle) if search and not reference(f.get("query", "")) else []
     if search and needle:
         counts, records = _search_page(c, f, group, offset)
     else:
@@ -374,23 +399,26 @@ def orders(c, b):
             args.update(limit=PAGE, offset=offset)
             order = SORTS[f.get("sort", "nearest")]
             records = c.db.execute(
-                "SELECT b.*" + where + " ORDER BY " + order + ",b.id LIMIT :limit OFFSET :offset", args
-            )
+                "SELECT b.*,u.first_name,u.profile"
+                + where
+                + " ORDER BY "
+                + order
+                + ",b.id LIMIT :limit OFFSET :offset",
+                args,
+            ).fetchall()
     if search:
         counts = {"people": len(people), **counts}
-    rows = []
-    for row in records:
-        item = rental_views.brief(c, row)
+    rows = rental_views.briefs(c, records)
+    for row, item in zip(records, rows, strict=True):
         item.update(
             applicant=row["user_id"],
-            user=name(c, row["user_id"]),
+            user=profile_name(row),
             availableTask=bool(
                 not row["closed_at"]
                 and row["status"] in ("pending", "approved", "issued", "returned", "problem")
                 and ((not row["issue_at"] and not item["opener"]) or not item["receiver"])
             ),
         )
-        rows.append(item)
     return {
         "counts": counts,
         "rows": rows,

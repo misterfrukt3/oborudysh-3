@@ -10,6 +10,7 @@ export type Appointment = {
   key: string
   version: number
   number: number
+  displayNo: number
   kind: Kind
   action: 'issue' | 'return' | 'open' | 'receive' | 'check'
   label: string
@@ -178,7 +179,7 @@ export function VisitText({ v }: { v: Appointment }) {
         {date(v.at)} · {v.label}
       </b>
       <span>
-        {kinds[v.kind]} №{v.number} · {v.title}
+        {kinds[v.kind]} №{v.displayNo} · {v.title}
       </span>
       <small>
         {v.user}
