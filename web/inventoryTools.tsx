@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Download, Upload, LockOpen } from 'lucide-react'
 import { Modal, Notice, Button, useApp, date, Tag } from './ui'
 import { read, asError } from './api'
@@ -233,6 +233,8 @@ type SheetPlan = {
     row: number
     name: string
     number?: number
+    brand?: string
+    categoryId?: number
     status: string
     error?: string
     diff?: Record<string, [unknown, unknown]>
@@ -240,19 +242,112 @@ type SheetPlan = {
   absent: string[]
   token: string
 }
-const statuses: Record<string, string> = {
-  new: 'Новый паспорт',
-  newModel: 'Новая модель и паспорт',
-  same: 'Совпадает',
-  error: 'Проверь строку',
-  change: 'Изменение',
+type SheetRow = SheetPlan['rows'][number]
+const writes = [
+  {
+    status: 'newModel',
+    title: 'Новые модели',
+    note: 'Для выбранных номеров создадим паспорта. Модель останется черновиком до публикации.',
+  },
+  {
+    status: 'new',
+    title: 'Новые экземпляры',
+    note: 'Эти паспорта относятся к моделям, которые уже есть в реестре.',
+  },
+  {
+    status: 'change',
+    title: 'Изменения характеристик',
+    note: 'Слева указаны текущие значения, справа — значения из файла.',
+  },
+]
+const applicable = (r: SheetRow) => !r.error && writes.some((g) => g.status === r.status)
+const rowLabel = (r: SheetRow) =>
+  'Строка ' + r.row + (r.name ? ' · ' + r.name : '') + (r.number ? ' №' + r.number : '')
+
+function SheetCheck({
+  label,
+  count,
+  total,
+  onChange,
+}: {
+  label: string
+  count: number
+  total: number
+  onChange: (on: boolean) => void
+}) {
+  return (
+    <label className="inv-toggle">
+      <input
+        type="checkbox"
+        checked={count === total}
+        ref={(node) => {
+          if (node) node.indeterminate = count > 0 && count < total
+        }}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>{label}</span>
+    </label>
+  )
 }
+
+// A workbook may contain 2,000 rows. Render only open groups, in small batches.
+// Selection lives outside the groups and survives closing or expanding them.
+function SheetGroup<T>({
+  title,
+  items,
+  count = items.length,
+  note,
+  progress,
+  control,
+  children,
+}: {
+  title: string
+  items: T[]
+  count?: number
+  note: string
+  progress?: string
+  control?: ReactNode
+  children: (item: T) => ReactNode
+}) {
+  const [open, expand] = useState(false)
+  const [limit, show] = useState(30)
+  if (!items.length) return null
+  return (
+    <details className="inv-fold inv-sheet-group" onToggle={(e) => expand(e.currentTarget.open)}>
+      <summary>
+        <span>
+          {title} · {count}
+        </span>
+        {progress && <small>{progress}</small>}
+      </summary>
+      {open && (
+        <div className="inv-stack">
+          <small>{note}</small>
+          {control}
+          <div className="inv-select" role="region" aria-label={title} tabIndex={0}>
+            {items.slice(0, limit).map((item, i) => (
+              <article className="subcard stack tight" key={i}>
+                {children(item)}
+              </article>
+            ))}
+            {limit < items.length && (
+              <Button kind="secondary" onClick={() => show((n) => n + 30)}>
+                Показать ещё · {items.length - limit}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </details>
+  )
+}
+
 export function Exchange({ close }: Close) {
   const { send } = useApp()
   const [source, setSource] = useState(''),
     [loading, setLoading] = useState(false),
     [plan, setPlan] = useState<SheetPlan>()
-  const [rows, setRows] = useState<number[]>([])
+  const [rows, setRows] = useState<Set<number>>(() => new Set())
   const { save, busy, error, setError } = useSave(close)
   const download = async () => {
     setLoading(true)
@@ -274,7 +369,8 @@ export function Exchange({ close }: Close) {
   const choose = async (f?: File) => {
     if (!f) return
     setPlan(undefined)
-    setRows([])
+    setSource('')
+    setRows(new Set())
     setError('')
     if (!f.name.toLowerCase().endsWith('.xlsx') || f.size > 88 * 1024) {
       setError('Нужна таблица XLSX до 88 КБ.')
@@ -294,8 +390,20 @@ export function Exchange({ close }: Close) {
       setLoading(false)
     }
   }
-  const changes = plan?.rows.filter((x) => x.status !== 'same') || []
-  const valid = changes.filter((x) => x.status !== 'error').map((x) => x.row)
+  const all = plan?.rows || []
+  const same = all.filter((r) => r.status === 'same' && !r.error)
+  const valid = all.filter(applicable)
+  const issues = all.filter((r) => !applicable(r) && (r.status !== 'same' || !!r.error))
+  const selected = valid.filter((r) => rows.has(r.row)).map((r) => r.row)
+  const mark = (group: SheetRow[], on: boolean) =>
+    setRows((current) => {
+      const next = new Set(current)
+      for (const r of group) {
+        if (on) next.add(r.row)
+        else next.delete(r.row)
+      }
+      return next
+    })
   return (
     <Modal title="Сверка с Excel" close={close}>
       <div className="inv-stack">
@@ -325,61 +433,113 @@ export function Exchange({ close }: Close) {
           паспорте.
         </small>
         {plan && (
-          <>
+          <div className="inv-stack" inert={busy || loading}>
             <h3>
-              Совпали {plan.rows.length - changes.length} из {plan.rows.length} строк
+              Совпали {same.length} из {all.length} строк
             </h3>
-            {!!plan.absent.length && (
-              <details className="inv-fold">
-                <summary>Без совпадения · {plan.absent.length}</summary>
-                <p>Эти записи сохранятся в реестре.</p>
-                <small>{plan.absent.join(' · ')}</small>
-              </details>
+            {issues.length > 0 && (
+              <Notice tone="error">
+                Строки с ошибками не будут применены. Причины указаны в группе «Ошибки и возможные дубли».
+              </Notice>
             )}
-            {!changes.length && <Notice tone="success">Изменений нет.</Notice>}
+            {!valid.length && (
+              <Notice tone={issues.length ? 'info' : 'success'}>
+                {issues.length
+                  ? 'Нет корректных изменений. Исправь файл и выбери его снова.'
+                  : 'Изменений нет.'}
+              </Notice>
+            )}
             {!!valid.length && (
-              <Toggle
-                label={'Выбрать все корректные строки · ' + valid.length}
-                checked={valid.length === rows.length}
-                onChange={(v) => setRows(v ? valid : [])}
-              />
+              <>
+                <SheetCheck
+                  label={'Выбрать все корректные строки · ' + valid.length}
+                  total={valid.length}
+                  count={selected.length}
+                  onChange={(on) => mark(valid, on)}
+                />
+                <small role="status">
+                  К применению выбрано {selected.length} из {valid.length} строк.
+                </small>
+              </>
             )}
-            <div className="inv-select">
-              {changes.map((r) => (
-                <article className="subcard" key={r.row}>
-                  {r.error ? (
-                    <Notice tone="error">
-                      Строка {r.row}. {r.name} · {r.error}
-                    </Notice>
-                  ) : (
+            {writes.map(({ status, title, note }) => {
+              const items = valid.filter((r) => r.status === status)
+              if (!items.length) return null
+              const count = items.filter((r) => rows.has(r.row)).length
+              // Mirror the server's model identity: different numbers on one
+              // new model create separate passports, not separate models.
+              const models =
+                status === 'newModel'
+                  ? new Set(items.map((r) => JSON.stringify([r.name, r.categoryId, r.brand]))).size
+                  : undefined
+              return (
+                <SheetGroup
+                  key={status}
+                  title={title}
+                  count={models}
+                  items={items}
+                  note={note}
+                  progress={'Выбрано строк · ' + count + ' из ' + items.length}
+                  control={
+                    <SheetCheck
+                      label={'Выбрать группу «' + title + '»'}
+                      total={items.length}
+                      count={count}
+                      onChange={(on) => mark(items, on)}
+                    />
+                  }
+                >
+                  {(r) => (
                     <>
                       <Toggle
-                        label={'Строка ' + r.row + ' · ' + r.name + ' №' + r.number}
-                        checked={rows.includes(r.row)}
-                        onChange={() => setRows(toggle(rows, r.row))}
+                        label={rowLabel(r)}
+                        checked={rows.has(r.row)}
+                        onChange={(on) => mark([r], on)}
                       />
-                      <b>{statuses[r.status]}</b>
+                      {status === 'newModel' && r.brand && <small>Производитель · {r.brand}</small>}
                       <Delta diff={r.diff} />
                     </>
                   )}
-                </article>
-              ))}
-            </div>
-          </>
+                </SheetGroup>
+              )
+            })}
+            <SheetGroup
+              title="Ошибки и возможные дубли"
+              items={issues}
+              note="Исправь эти строки в Excel и выбери файл снова. Пока можно применить другие корректные изменения."
+            >
+              {(r) => (
+                <>
+                  <b>{rowLabel(r)}</b>
+                  <small className="error">{r.error || 'Проверь данные строки.'}</small>
+                </>
+              )}
+            </SheetGroup>
+            <SheetGroup
+              title="Без совпадения в файле"
+              items={plan.absent}
+              note="Эти паспорта сохранятся в реестре. Здесь могут быть и позиции, которые не удалось распознать из-за ошибок."
+            >
+              {(label) => <span>{label}</span>}
+            </SheetGroup>
+            <SheetGroup title="Без изменений" items={same} note="Эти строки уже совпадают с реестром.">
+              {(r) => <span>{rowLabel(r)}</span>}
+            </SheetGroup>
+          </div>
         )}
         {error && <Notice tone="error">{error}</Notice>}
         {plan && !!valid.length && (
           <Button
-            disabled={busy || !rows.length}
+            disabled={busy || loading || !selected.length}
             onClick={() =>
               void save(
                 'import/apply',
-                { file: source, selected: rows, token: plan.token },
+                { file: source, selected, token: plan.token },
                 'Выбранные строки применены',
               )
             }
           >
-            Применить выбранные · {rows.length}
+            Применить выбранные · {selected.length}
           </Button>
         )}
       </div>

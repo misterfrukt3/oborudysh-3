@@ -367,3 +367,18 @@
     gap: 9px;
   }
 }
+.inv-sheet-group > summary small {
+  margin-top: 4px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.inv-sheet-group .inv-toggle span,
+.inv-sheet-group .inv-select > article {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inv-sheet-group .inv-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 12px;
+}

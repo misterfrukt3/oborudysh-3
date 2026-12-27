@@ -115,6 +115,13 @@ function editedWorkbook(file) {
         'rows=[r for _,r in read_book(sys.stdin.read())]',
         'rows[0][8]="Учебная полка А"',
         'rows[1][8]="Учебная полка Б"',
+        'rows.pop()',
+        'rows.append([*rows[0][:4],"","99","УЧ-99","E-99","Полка 1","Готов","","","",""])',
+        'for n in (11,13):',
+        '    rows.append(["","Пробный комплект","Звук","Учебный","",n,f"ДОП-{n}",f"P-{n}","Полка 1","Готов","","","",""])',
+        'for n in (97,98):',
+        '    rows.append([*rows[0][:4],"",n,"ДУБЛЬ",f"D-{n}","Полка 1","Готов","","","",""])',
+        'rows.append([*rows[0][:4],"",96,"УЧ-96","E-96","Полка 1","Списан","","","",""])',
         'print(workbook(rows))',
       ].join('\n'),
     ],
@@ -265,12 +272,56 @@ async function run(browser, engine, width, theme) {
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer: editedWorkbook(ex.file),
     })
-    await modal.getByText('Совпали 70 из 72 строк').waitFor()
-    await modal.getByRole('checkbox').nth(1).check()
+    await modal.getByText('Совпали 69 из 77 строк').waitFor()
+    assert.equal(await modal.locator('.inv-sheet-group').count(), 6)
+    const group = async (label, total) => {
+      const title = modal.getByText(label + ' · ' + total, { exact: true })
+      await click(title)
+      const part = modal.getByRole('region', { name: label, exact: true })
+      await part.waitFor()
+      return part
+    }
+    const all = modal.getByRole('checkbox', { name: 'Выбрать все корректные строки · 5' })
+    assert(await btn('Применить выбранные · 0', modal).isDisabled())
+    await click(all)
+    await btn('Применить выбранные · 5', modal).waitFor()
+    await click(all)
+    const issues = await group('Ошибки и возможные дубли', 3)
+    assert.equal(await issues.getByText(/Возможный дубль строки/).count(), 2)
+    await issues.getByText(/Состояние меняется в паспорте/).waitFor()
+    const absent = await group('Без совпадения в файле', 1)
+    await absent.getByText('Учебный объектив №1', { exact: true }).waitFor()
+    const same = await group('Без изменений', 69)
+    assert.equal(await same.locator('article').count(), 30)
+    await click(btn('Показать ещё · 39', same))
+    await same.locator('article').nth(59).waitFor()
+    for (const part of [issues, absent, same]) assert.equal(await part.getByRole('checkbox').count(), 0)
+    const extra = await group('Новые экземпляры', 1)
+    await extra.getByRole('checkbox', { name: /Строка 73 · .*№99/ }).waitFor()
+    const drafts = await group('Новые модели', 1)
+    assert.equal(await drafts.getByRole('checkbox').count(), 2)
+    const chooseNew = modal.getByRole('checkbox', { name: 'Выбрать группу «Новые модели»' })
+    await click(chooseNew)
+    await click(drafts.getByRole('checkbox', { name: /Строка 75 ·/ }))
+    assert(await chooseNew.evaluate((el) => el.indeterminate))
+    await click(modal.getByText('Новые модели · 1', { exact: true }))
+    await drafts.waitFor({ state: 'hidden' })
+    await group('Новые модели', 1)
+    assert(await drafts.getByRole('checkbox', { name: /Строка 74 ·/ }).isChecked())
+    const changes = await group('Изменения характеристик', 2)
+    await changes.getByText(/→ Учебная полка А/).waitFor()
+    await click(changes.getByRole('checkbox', { name: /Строка 2 ·/ }))
     await check('import')
-    await save('Применить выбранные · 1')
+    const sent = page.waitForRequest((r) => r.url().endsWith('/stock/import/apply'))
+    await save('Применить выбранные · 2')
+    assert.deepEqual((await sent).postDataJSON().selected, [2, 74])
     assert.equal((await staff.get('stock/units/1')).unit.place, 'Учебная полка А')
     assert.notEqual((await staff.get('stock/units/2')).unit.place, 'Учебная полка Б')
+    assert.equal((await staff.get('stock/units/72')).unit.id, 72)
+    const draft = (await staff.get('stock')).models.find((m) => m.name === 'Пробный комплект')
+    assert.equal(draft.accounted, 1)
+    assert.equal(draft.published, false)
+    assert.equal((await staff.get('stock/export')).count, 73)
     await click('Excel')
     await modal.waitFor()
     const first = (await staff.get('people')).items.find((p) => p.username === 'demo_vetrova')
