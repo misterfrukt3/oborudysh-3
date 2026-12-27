@@ -153,7 +153,7 @@ function Manage({ d, act }: { d: Conversation; act: (v: object) => Promise<boole
           </div>
         )}
         <label className="field">
-          Ответственный за переписку
+          {d.anonymous ? 'Кого пригласить' : 'Ответственный за переписку'}
           <select value={target} disabled={busy} onChange={(e) => to(e.target.value)}>
             <option value="0">{d.booking ? 'По назначению в брони' : 'Общая очередь'}</option>
             {d.team
@@ -165,13 +165,16 @@ function Manage({ d, act }: { d: Conversation; act: (v: object) => Promise<boole
               ))}
           </select>
         </label>
+        {d.anonymous && (
+          <small>Обращение останется в общей очереди, пока сотрудник не примет его или не ответит.</small>
+        )}
         {d.booking && <small>Передача диалога не меняет назначений на выдачу, открытие и приём.</small>}
         <Button
           disabled={disabled}
           kind="secondary"
           onClick={() => void act({ action: 'transfer', to: Number(target) || null })}
         >
-          Передать диалог
+          {d.anonymous && Number(target) ? 'Пригласить в диалог' : 'Передать диалог'}
         </Button>
         {!d.booking && (
           <>
