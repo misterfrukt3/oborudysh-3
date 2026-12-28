@@ -40,6 +40,7 @@ function ob3_run_rental_tests() {
   .venv/bin/python -m tools.browser_suite clock-ui
   .venv/bin/python -m tools.browser_suite dates-ui
   .venv/bin/python -m tools.browser_suite schedule-ui
+  .venv/bin/python -m tools.browser_suite studio-refresh-ui
   .venv/bin/python -m tools.browser_suite recipient-ui
   .venv/bin/python -m tools.browser_suite catalog-ui
   .venv/bin/python -m tools.browser_suite live-stock-ui

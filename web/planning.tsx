@@ -67,7 +67,8 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
     offline?: boolean
   }>({ key: '', scope: '' })
   const [turn, retry] = useState(0)
-  const key = request + '!' + b.revision + ':' + turn + ':' + refresh
+  const inputKey = request + '!'
+  const key = inputKey + b.revision + ':' + turn + ':' + refresh
   useEffect(() => {
     let active = true
     if (!request) return
@@ -126,6 +127,9 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
     data: same ? result.data : undefined,
     error: same ? result.error : undefined,
     pending: !!request && (!same || key !== result.key || !!(result.offline && result.data)),
+    // Distinguish a background revision check from validation of a new selection.
+    rechecking:
+      same && !!result.data && !result.offline && result.key.startsWith(inputKey) && key !== result.key,
     retry: () => retry((v) => v + 1),
   }
 }

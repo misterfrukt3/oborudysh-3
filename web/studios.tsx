@@ -218,6 +218,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
     }
   })
   const [details, setDetails] = useState(!!original)
+  const [requested, requestDetails] = useState<typeof d>()
   const next = original ? details : route.endsWith('/details')
   const [month, move] = useState(firstOfMonth(d.date))
   const cfg = useLoad<PolicyResponse>('/rental/policy', b.revision)
@@ -269,6 +270,21 @@ export default function Studios({ original, stale }: { original?: Booking; stale
       document.querySelector('.work')?.scrollTo(0, 0)
     } else go('studio/' + d.kind + (details ? '/details' : ''), !details)
   }
+  const canContinue =
+    valid &&
+    !query.error &&
+    !!query.data &&
+    (!query.data.error || query.data.code === 'TOO_EARLY' || !!query.data.fields?.needs)
+  // A staff change may start a refresh between pointerdown and click. Keep
+  // that intent for this selection only. This never queues a reservation.
+  useEffect(() => {
+    if (!requested) return
+    if (requested === d && !next && canContinue) {
+      if (query.rechecking) return
+      if (!query.pending) when(true)
+    }
+    requestDetails(undefined)
+  }, [requested, d, next, canContinue, query.pending, query.rechecking])
   const submit = async () => {
     if (busy || selecting.current) return
     if (stale) {
@@ -405,15 +421,11 @@ export default function Studios({ original, stale }: { original?: Booking; stale
       )}
       <Button
         arrow
-        disabled={
-          !valid ||
-          !!query.error ||
-          query.pending ||
-          (!!plan.error && plan.code !== 'TOO_EARLY' && !plan.fields?.needs)
-        }
-        onClick={() => when(true)}
+        disabled={!canContinue || !!requested || (query.pending && !query.rechecking)}
+        aria-busy={!!requested}
+        onClick={() => (query.pending ? requestDetails(d) : when(true))}
       >
-        Далее
+        {requested ? 'Проверяем время…' : 'Далее'}
       </Button>
       <small>Время резервируется при отправке заявки.</small>
     </div>

@@ -84,6 +84,7 @@ async def run(name):
             "recipient-ui",
             "catalog-ui",
             "live-stock-ui",
+            "studio-refresh-ui",
         }:
             from app.schedule import parse_day
 
@@ -163,6 +164,7 @@ if __name__ == "__main__":
             "recipient-ui",
             "catalog-ui",
             "live-stock-ui",
+            "studio-refresh-ui",
         ],
     )
     raise SystemExit(asyncio.run(run(p.parse_args().name)))
