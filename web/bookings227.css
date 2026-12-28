@@ -94,6 +94,7 @@
   line-height: 1.2;
 }
 .bk-time time {
+  white-space: nowrap;
   color: var(--ink);
   font-size: 18px;
   font-weight: 760;
@@ -205,6 +206,7 @@
   font-weight: 750;
   font-size: 11px;
 }
+.summary-placeholder.bk-blank,
 .bk-blank,
 .bk-draft {
   padding: 14px;
@@ -337,7 +339,7 @@
     grid-template-areas:
       'time event status'
       'more more more';
-    grid-template-columns: 68px minmax(0, 1fr) fit-content(36%);
+    grid-template-columns: minmax(80px, max-content) minmax(0, 1fr) fit-content(36%);
     gap: 0 13px;
     align-items: center;
     min-height: 91px;

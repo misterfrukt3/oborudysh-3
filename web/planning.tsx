@@ -1,5 +1,5 @@
 import { tabStorage } from './tabStorage'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3 } from 'lucide-react'
 import { asError, preview } from './api'
 import {
@@ -23,6 +23,11 @@ import { type ClockWindow, ClockInput, Durations, QuickTime, minute, parseClock 
 import { DateInput } from './dateInput'
 import { TextField } from './fields'
 
+function sameWeek(selected: string, today: string) {
+  const offset = (new Date(selected).getUTCDay() + 6) % 7
+  return today >= addDay(selected, -offset) && today <= addDay(selected, 6 - offset)
+}
+
 export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
   const { b } = useApp()
   const request = body ? JSON.stringify(body) : ''
@@ -37,6 +42,7 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
     model?: number
     exclude?: number
     day?: string
+    week?: boolean
     month?: string
     responsible?: boolean
   } | null
@@ -73,7 +79,14 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
   }>({ key: '', scope: '' })
   const [turn, retry] = useState(0)
   const inputKey = request + '!'
-  const key = inputKey + b.revision + ':' + turn + ':' + refresh
+  // A free start time can expire without a revision change. Recheck a visible
+  // studio week on the server minute, including when a suspended tab wakes.
+  const room = source?.kind === '626' || source?.kind === '628'
+  const today = day(b.now)
+  const usesToday =
+    room && (source.day === today || (source.week && source.day && sameWeek(source.day, today)))
+  const clock = usesToday ? local(b.now) : today
+  const key = inputKey + b.revision + ':' + turn + ':' + refresh + ':' + clock
   useEffect(() => {
     let active = true
     if (!request) return
@@ -346,7 +359,8 @@ export function When({
   // Only complete times are exposed to the booking. Keep the date and raw
   // input visible through an incomplete or invalid edit.
   const sent = useRef<string | undefined>(undefined)
-  useEffect(() => {
+  // Sync a slider or calendar selection before painting its new preview.
+  useLayoutEffect(() => {
     if (knownDate !== undefined) setDate(knownDate)
     if (sent.current !== value) {
       setDate(knownDate || day(value))

@@ -3,6 +3,7 @@ import { ChevronRight, Plus, Trash2 } from 'lucide-react'
 import type { Config, Contact, Mode, Person, Rule, Settings as Schema } from './types'
 import { Log } from './people'
 import { Choices, Field } from './forms'
+import { SectionNav } from './sectionNav'
 import {
   Button,
   date,
@@ -16,6 +17,7 @@ import {
   useApp,
   useLoad,
 } from './ui'
+import './settings227.css'
 
 const sections = [
   'Режим работы',
@@ -314,21 +316,16 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
   const reviewers = people.data?.items.filter((p) => p.staff === 'senior') || []
   return (
     <div className="config" data-unsaved={dirty || undefined} inert={busy}>
-      <div className="panel config-menu">
-        {sections.map((x, k) => (
-          <button
-            type="button"
-            onClick={() => {
-              section(k)
-              document.querySelector('.work')?.scrollTo(0, 0)
-            }}
-            aria-pressed={i === k}
-            key={x}
-          >
-            {x}
-          </button>
-        ))}
-      </div>
+      <SectionNav
+        className="panel config-menu"
+        label="Разделы настроек"
+        active={String(i)}
+        options={sections.map((title, k) => ({ key: String(k), title }))}
+        onSelect={(key) => {
+          section(Number(key))
+          document.querySelector('.work')?.scrollTo(0, 0)
+        }}
+      />
       <section className="panel stack">
         <h2>{sections[i]}</h2>
         {version !== s.version && (
@@ -590,7 +587,7 @@ export default function Settings() {
   const { b } = useApp()
   const info = useLoad<Schema>('/settings', b.revision)
   return (
-    <div className="wide stack">
+    <div className="wide stack settings-227">
       <PageTitle title="Настройки" back />
       {info.data ? (
         <Edit schema={info.data} refetch={info.retry} />

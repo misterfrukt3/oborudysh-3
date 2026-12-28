@@ -59,6 +59,20 @@
 .directory-227 .filters {
   gap: 10px;
 }
+.directory-227 .filters .people-tags {
+  flex: none;
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 6px;
+}
+.directory-227 .people-tags .section-toggle {
+  margin-top: 2px;
+}
+.directory-227 .filters .chips[data-expanded='true'] {
+  flex-wrap: wrap;
+  white-space: normal;
+}
 .directory-227 .filters .chips {
   padding: 2px 1px;
   gap: 6px;

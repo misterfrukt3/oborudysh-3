@@ -53,7 +53,7 @@ import { Editor } from './forms'
 import { Backup } from './backup'
 import { BookingSummary } from './bookingHome'
 import { StartBooking } from './homeTiles'
-import type { Brief, CartSnapshot, Counters } from './bookingTypes'
+import { day, type Brief, type CartSnapshot, type Counters } from './bookingTypes'
 
 export function Tile({
   icon: Icon,
@@ -134,7 +134,7 @@ export function Home() {
   const { b, go, openHelp } = useApp()
   const { data, error } = useLoad<{ items: Brief[]; total: number; draft: CartSnapshot; board?: number }>(
     '/rental',
-    b.revision,
+    b.revision + ':' + day(b.now),
   )
   const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
   return (
@@ -365,7 +365,7 @@ const stages = [
 
 export function Admin() {
   const { b, go } = useApp()
-  const { data, error, retry } = useLoad<Overview>('/tasks/overview', b.revision)
+  const { data, error, retry } = useLoad<Overview>('/tasks/overview', b.revision + ':' + day(b.now))
   const senior = b.rights.senior
   return (
     <div className="wide admin-227">

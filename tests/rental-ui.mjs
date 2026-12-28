@@ -33,6 +33,89 @@ async function hit(p, target) {
 function selection(p, role, label) {
   return p.getByRole(role, { name: label, exact: true }).first()
 }
+async function checkStudioDrag(p) {
+  const start = selection(p, 'slider', 'Начало брони')
+  const preview = (time) => p.locator(`.studio-handle.start[aria-valuetext="${time}"]`).waitFor()
+  await preview('09:00')
+  await start.scrollIntoViewIfNeeded()
+  const box = await start.boundingBox()
+  const x = Math.floor(box.x + box.width / 2)
+  const y = Math.floor(box.y + box.height / 2)
+  // The fixture opens 09:00–21:30 on Tuesday.
+  const hour = (await p.locator('.studio-track').evaluate((el) => el.clientHeight)) / 12.5
+  await p.mouse.move(x, y)
+  await p.mouse.down()
+  await p.mouse.move(x, y + Math.round(hour))
+  await preview('10:00')
+  await p.mouse.move(x, y + 1)
+  await preview('09:00')
+  await p.mouse.move(x, y)
+  await p.mouse.up()
+  assert.equal(await p.getByLabel('Время · Начало').inputValue(), '09:00')
+
+  // Simulate a final movement that the browser did not deliver before release.
+  await p.mouse.down()
+  await p.mouse.move(x, y + Math.round(hour))
+  await preview('10:00')
+  await p.evaluate(() =>
+    window.addEventListener('pointermove', (e) => e.stopPropagation(), { capture: true, once: true }),
+  )
+  await p.mouse.move(x, y + Math.round(hour * 2))
+  await p.mouse.up()
+  await preview('11:00')
+  await p.waitForFunction(() => document.querySelector('#field-start input')?.value === '11:00')
+  assert.equal(await p.getByLabel('Время · Начало').inputValue(), '11:00')
+  await start.press('Home')
+  await preview('09:00')
+  await p.waitForFunction(() => document.querySelector('#field-start input')?.value === '09:00')
+}
+
+async function checkStudioAmendment(p, phone) {
+  let writes = 0
+  const count = (request) => {
+    if (request.method() !== 'GET' && /\/rental\/bookings?(\/\d+)?$/.test(new URL(request.url()).pathname))
+      writes++
+  }
+  p.on('request', count)
+  await hit(p, 'Изменить заявку')
+  await title(p, 'Бронь студии 626')
+  const amendment = new URL(p.url()).hash.slice(1)
+  assert.match(amendment, /^amend\/\d+$/)
+  await p.locator('#field-note').fill('Нужны два стула')
+  await hit(p, 'Другое')
+  await p.locator('#field-assistance').fill('Подготовить стойку')
+  const returns = [
+    () => p.goBack(),
+    () => p.keyboard.press('Escape'),
+    () => hit(p, 'Назад'),
+    () => hit(p, 'Далее'),
+  ]
+  if (phone) returns.push(() => p.evaluate(() => window.telegramBack()))
+  const end = p.getByLabel('Время · Конец')
+  for (const [i, goBack] of returns.entries()) {
+    await hit(p, 'Изменить время')
+    await p.locator('[data-screen="' + amendment + '/time"] .studio-track').waitFor()
+    assert.equal(await end.inputValue(), i ? '14:00' : '15:00')
+    if (!i) {
+      if (!phone) await checkStudioDrag(p)
+      await end.fill('14:00')
+    }
+    await p.getByRole('button', { name: 'Далее', exact: true, disabled: false }).waitFor()
+    await goBack()
+    await title(p, 'Бронь студии 626')
+    await seen(p, 'Москва · 5 ч')
+    assert.equal(await p.locator('#field-note').inputValue(), 'Нужны два стула')
+    assert.equal(await p.locator('#field-assistance').inputValue(), 'Подготовить стойку')
+    assert.equal(await locate(p, 'Белый фон').getAttribute('aria-pressed'), 'true')
+    assert.equal(await locate(p, 'Другое').getAttribute('aria-pressed'), 'true')
+  }
+  await hit(p, 'Назад')
+  await title(p, 'Студия 626 №1')
+  await seen(p, 'Москва · 6 ч')
+  p.off('request', count)
+  assert.equal(writes, 0, 'Переходы между шагами не меняют исходную бронь')
+}
+
 async function scenario(browser, engine, width, theme) {
   const phone = width < 600,
     height = width === 320 ? 640 : phone ? 844 : 840
@@ -99,6 +182,24 @@ async function scenario(browser, engine, width, theme) {
     p.on('response', (r) => {
       if (r.status() >= 500) errors.push('HTTP ' + r.status() + ' ' + new URL(r.url()).pathname)
     })
+    if (phone && actor === 'member')
+      await p.addInitScript(() => {
+        window.Telegram = {
+          WebApp: {
+            initData: '',
+            BackButton: {
+              show() {},
+              hide() {},
+              onClick(fn) {
+                window.telegramBack = fn
+              },
+              offClick(fn) {
+                if (window.telegramBack === fn) window.telegramBack = null
+              },
+            },
+          },
+        }
+      })
     await p.route('**/*', (r) => {
       const target = new URL(r.request().url())
       if (target.origin === url || target.protocol === 'data:') return r.continue()
@@ -390,6 +491,8 @@ async function scenario(browser, engine, width, theme) {
     await p.locator('dialog').waitFor({ state: 'hidden' })
     await seen(p, 'Ожидает согласования')
     await check(p, '16-separate')
+    await checkStudioAmendment(p, phone)
+    await check(p, '16-studio-back')
     const stranger = await page('manual#booking/2')
     await seen(stranger, 'Эта страница недоступна.')
     assert(!(await stranger.locator('body').innerText()).includes('Разговор с гостем'))

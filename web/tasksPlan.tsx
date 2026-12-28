@@ -442,12 +442,14 @@ function Week({
   data,
   reload,
   pick,
-  date: anchor,
+  openDays,
+  toggleDay,
 }: {
   data: Data
   reload: () => void
   pick: (d: string) => void
-  date: string
+  openDays: string[]
+  toggleDay: (d: string, open: boolean) => void
 }) {
   const [chosen, set] = useState('')
   const { rows, days, now } = data
@@ -504,7 +506,16 @@ function Week({
       </section>
       <div className="task-week-mobile">
         {days.map((d) => (
-          <details key={d.date} className="tp-week-detail" open={d.date === anchor}>
+          <details
+            key={d.date}
+            className="tp-week-detail"
+            open={openDays.includes(d.date)}
+            onToggle={(event) => {
+              const open = event.currentTarget.open
+              // Restoring an open <details> also fires toggle on mount.
+              if (open !== openDays.includes(d.date)) toggleDay(d.date, open)
+            }}
+          >
             <summary>
               <Count d={d} peak={peak} today={d.date === day(now)} />
               <ChevronDown size={16} aria-hidden="true" />
@@ -534,8 +545,9 @@ function Week({
 }
 
 function Day({ data, reload, live }: { data: Data; reload: () => void; live: boolean }) {
+  const { route } = useApp()
   const { rows, now } = data
-  const [picked, select] = useState('')
+  const [picked, select] = useFilter(route + '.picked', '')
   const [dialog, open] = useState('')
   const [summary] = data.days
   const selected = rows.find((r) => r.key === picked) ?? rows.find((r) => !r.done && !r.successor)
@@ -591,16 +603,19 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
     digest = mine && !!selected,
     week = page === 'week'
   const today = day(b.now)
-  const [when, setWhen] = useFilter('tasks.date', today)
-  const [quick, setQuick] = useFilter('tasks.quick', 'all')
-  const [resource, setResource] = useFilter(mine ? 'tasks.my.kind' : 'tasks.kind', 'all')
-  const [staff, setStaff] = useFilter('tasks.staff', '')
+  // Both calendar tabs share the day filters. Personal tasks have a separate resource filter.
+  const [when, setWhen] = useFilter('day.date', today)
+  const [quick, setQuick] = useFilter('day.quick', 'all')
+  const [resource, setResource] = useFilter(mine ? 'tasks.my.kind' : 'day.kind', 'all')
+  const [staff, setStaff] = useFilter('day.staff', '')
+  const [disclosed, showDays] = useFilter<string[] | null>('week.openDays', null)
   const [mode, setMode] = useFilter('tasks.my.mode', 'open')
   const [history, turn] = useFilter('tasks.history', 0)
   const [override, change] = useFilter(route + '.planOverride', !!selected)
   const [expanded, expand] = useFilter(route + '.showFilters', false)
   const filterId = useId()
   const which = override && selected ? selected : when
+  const openDays = disclosed ?? [which]
   const focus = uid === 'issue' || uid === 'receive' ? uid : ''
   const who = override ? (focus ? '' : uid || '') : staff
   const filter = mine ? 'mine' : override ? focus || 'all' : quick
@@ -623,6 +638,7 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
   const top = usePosition(route, !!d)
   const move = (date: string) => {
     if (!validDay(date)) return
+    if (date !== which) showDays(null)
     if (override) {
       setStaff(who)
       if (focus) setResource('all')
@@ -631,6 +647,12 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
     }
     setWhen(date)
   }
+  const toggleDay = (date: string, open: boolean) => {
+    const remaining = openDays.filter((d) => d !== date)
+    showDays(open ? [...remaining, date] : remaining)
+    const next = open ? date : date === which ? remaining.at(-1) : undefined
+    if (next && validDay(next)) setWhen(next)
+  }
   const switchPlan = (destination: string, date = which) => {
     if (!validDay(date) || page === destination) return
     // Both routes remount. Commit the calendar date and dashboard filter before replacing the tab.
@@ -638,6 +660,7 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
     go(destination, true)
   }
   const reset = () => {
+    showDays(null)
     setWhen(today)
     setResource('all')
     setStaff('')
@@ -853,7 +876,13 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
         {!d ? (
           <Loading error={query.error} retry={query.retry} />
         ) : week ? (
-          <Week data={d} date={which} reload={query.retry} pick={(v) => switchPlan('day', v)} />
+          <Week
+            data={d}
+            openDays={openDays}
+            toggleDay={toggleDay}
+            reload={query.retry}
+            pick={(v) => switchPlan('day', v)}
+          />
         ) : (
           <Day data={d} live={live} reload={query.retry} />
         )}

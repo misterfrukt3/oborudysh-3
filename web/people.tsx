@@ -3,6 +3,7 @@ import { useFilter } from './fields'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Search, SlidersHorizontal, RefreshCw, Users } from 'lucide-react'
 import { useClock, useQuery } from './tasksCommon'
+import { SectionNav } from './sectionNav'
 import './directory227.css'
 import type { Audit, Diff, Errors, Matches, Person, Restriction, Staff } from './types'
 import { attrs, Choices, Field, Radio } from './forms'
@@ -700,13 +701,15 @@ export default function People() {
                 <SlidersHorizontal size={19} />
               </button>
             </div>
-            <div className="chips">
-              {tags.map((t) => (
-                <button type="button" aria-pressed={tag === t} key={t} onClick={() => setTag(t)}>
-                  {t}
-                </button>
-              ))}
-            </div>
+            <SectionNav
+              label="Быстрые фильтры участников"
+              toggleLabel="фильтры"
+              active={tag}
+              onSelect={setTag}
+              options={tags.map((key) => ({ key, title: key }))}
+              className="people-tags"
+              innerClass="chips"
+            />
             {more && (
               <div className="stack tight">
                 {Object.entries({

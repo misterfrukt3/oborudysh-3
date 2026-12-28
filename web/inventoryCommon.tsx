@@ -166,7 +166,7 @@ export function Pick({
   value,
   onChange,
 }: {
-  label: string
+  label: ReactNode
   options: Record<string, string>
   value: string | number
   onChange: (s: string) => void

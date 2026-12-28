@@ -1,0 +1,57 @@
+@media (max-width: 830px) {
+  .section-nav-227:is(.config-menu, .inv-tabs) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    align-items: start;
+    gap: 4px;
+  }
+}
+.section-nav-227 .section-options {
+  display: flex;
+  min-width: 0;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.section-nav-227 .section-options[data-expanded='true'] {
+  flex-wrap: wrap;
+}
+.section-nav-227 .section-options[data-expanded='false'] {
+  --section-mask: linear-gradient(
+    to right,
+    transparent,
+    black var(--fade-left, 0px),
+    black calc(100% - var(--fade-right, 0px)),
+    transparent
+  );
+  -webkit-mask-image: var(--section-mask);
+  mask-image: var(--section-mask);
+}
+.section-nav-227 .section-options button {
+  flex: none;
+  min-height: 44px;
+  max-width: 100%;
+  text-align: center;
+}
+.section-nav-227 .section-options button:focus-visible {
+  outline-offset: -3px;
+}
+.section-nav-227:is(.config-menu, .inv-tabs, .people-tags) .section-toggle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--soft);
+}
+
+@media (min-width: 831px) {
+  .section-nav-227:is(.config-menu, .inv-tabs) .section-options {
+    display: contents;
+  }
+  .section-nav-227:is(.config-menu, .inv-tabs) .section-toggle {
+    display: none;
+  }
+}

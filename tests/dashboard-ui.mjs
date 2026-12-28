@@ -83,6 +83,15 @@ async function inspect(p, name, theme) {
           element.scrollWidth - element.clientWidth,
         ])
     }
+    for (const time of document.querySelectorAll('.bk-time time')) {
+      if (!time.offsetWidth || getComputedStyle(time).visibility !== 'visible') continue
+      const range = document.createRange()
+      range.selectNodeContents(time)
+      const lines = new Set(
+        [...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)),
+      )
+      if (lines.size !== 1) problems.push(['.bk-time time', time.textContent, 'lines', lines.size])
+    }
     const nav = document.querySelector('nav[aria-label="Основное меню"]')
     if (nav && nav.getBoundingClientRect().bottom > innerHeight + 1) problems.push(['navigation'])
     return problems
@@ -92,6 +101,59 @@ async function inspect(p, name, theme) {
     path: path + [engine.name(), name, width, theme].join('-') + '.png',
     animations: 'disabled',
   })
+}
+
+async function checkPlanNavigation(p, today, touch) {
+  // Start with an inherited dashboard filter and change both the day and the resource.
+  await hit(p, 'Завтра')
+  const date = p.getByLabel('Дата плана', { exact: true })
+  assert.equal(await date.inputValue(), '2027-01-19')
+  await hit(p, p.locator('.tp-more'))
+  await hit(p, p.getByRole('group', { name: 'Ресурсы' }).getByRole('button', { name: 'Техника' }))
+  await hit(p, 'Админка')
+  await p.waitForURL(/#admin$/)
+  const [fresh] = await Promise.all([response(p, 'tasks/query'), hit(p, 'Расписание')])
+  const body = fresh.request().postDataJSON()
+  assert.equal(body.view, 'day')
+  assert.equal(body.date, today)
+  assert.equal(body.quick, 'all')
+  assert.equal(body.resource, 'all')
+  assert.equal(body.staff, '')
+  assert.equal(await p.locator('.tp-more').getAttribute('aria-expanded'), 'false')
+
+  const title = 'Интервью с выпускником'
+  const visit = p.locator('.tp-visit').filter({ hasText: title }).filter({ hasText: 'Возврат' })
+  if (touch) {
+    // Tuesday is initially open. Expand Monday by hand, then visit its booking.
+    await hit(p, 'Завтра')
+    await hit(p, 'Неделя')
+    const days = p.locator('.task-week-mobile .tp-week-detail')
+    await days.nth(1).locator('summary').waitFor()
+    assert.equal(await days.nth(1).getAttribute('open'), '')
+    await hit(p, days.first().locator('summary'))
+    await p.locator('.tp-week-pick button[aria-pressed=true]').filter({ hasText: '18' }).waitFor()
+    await hit(p, visit)
+    await hit(p, p.locator('dialog[open] .task-open').filter({ hasText: title }))
+    await p.waitForURL(/#booking\/\d+$/)
+    await hit(p, 'Назад')
+    await p.waitForURL(/#week$/)
+    await visit.waitFor()
+    assert.equal(await days.first().getAttribute('open'), '')
+    assert.equal(await days.nth(1).getAttribute('open'), '')
+    await hit(p, 'День')
+    await p.waitForURL(/#day$/)
+    assert.equal(await date.inputValue(), today)
+  } else {
+    // The booking has two visits. The selection must include the action, not just its number.
+    await hit(p, visit)
+    await hit(p, p.locator('.tp-preview .task-open').filter({ hasText: title }))
+    await p.waitForURL(/#booking\/\d+$/)
+    await hit(p, 'Назад')
+    await p.waitForURL(/#day$/)
+    await visit.waitFor()
+    assert.equal(await visit.getAttribute('aria-pressed'), 'true')
+    await p.locator('.tp-preview .task-open').filter({ hasText: title }).waitFor()
+  }
 }
 
 async function exercise(width, height, theme, expected) {
@@ -176,6 +238,8 @@ async function exercise(width, height, theme, expected) {
         assert.equal(body.resource, 'all')
         assert.equal(results.rows.length, expected[slug])
         assert(results.rows.every((t) => t.kind === 'equipment'))
+        if (slug === 'issue' && theme === 'light' && width !== 320)
+          await checkPlanNavigation(p, expected.date, touch)
       } else {
         assert.equal(body.view, 'orders')
         assert.equal(body.group, 'active')
@@ -199,8 +263,8 @@ async function exercise(width, height, theme, expected) {
       '· главная, карточка, профиль, словарь, мои брони, админка и пять счётчиков · OK',
     )
   } catch (issue) {
-    console.error('Ошибка перехода в тесте',engine.name(),width,theme,new URL(p.url()).hash,errors)
-    await p.screenshot({path: path + 'error-dashboard.png',animations:'disabled'}).catch(()=>{})
+    console.error('Ошибка перехода в тесте', engine.name(), width, theme, new URL(p.url()).hash, errors)
+    await p.screenshot({ path: path + 'error-dashboard.png', animations: 'disabled' }).catch(() => {})
     throw issue
   } finally {
     await p.close()

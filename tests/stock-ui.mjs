@@ -214,6 +214,32 @@ async function run(browser, engine, width, theme) {
     await show('senior')
     await page.locator('.inv-card').first().waitFor()
     await check('index')
+    if (width < 600) {
+      const first = await page.locator('.inv-card .inv-lead').first().boundingBox()
+      const footer = await page.locator('.footnav').boundingBox()
+      assert(first && footer && first.y + first.height <= footer.y, 'Первая модель видна без прокрутки')
+      const tabs = page.locator('.inv-tabs')
+      for (const name of ['Архив', 'Модели']) {
+        await click(btn('Показать все разделы', tabs))
+        await click(btn(name, tabs))
+        const selected = btn(name, tabs)
+        assert.equal(await selected.getAttribute('aria-pressed'), 'true')
+        assert(
+          await selected.evaluate((button) => {
+            const row = button.parentElement
+            const bounds = row.getBoundingClientRect()
+            const item = button.getBoundingClientRect()
+            const fade = (edge) => parseFloat(getComputedStyle(row).getPropertyValue('--fade-' + edge))
+            return (
+              row.dataset.expanded === 'false' &&
+              item.left >= bounds.left + fade('left') - 1 &&
+              item.right <= bounds.right - fade('right') + 1
+            )
+          }),
+          'Выбранный раздел виден целиком после сворачивания · ' + name,
+        )
+      }
+    }
     await page.getByLabel('Поиск по реестру').fill('DEMO-01-01')
     assert.equal(await page.locator('.inv-card').count(), 1)
     await click(page.locator('.inv-card').first())

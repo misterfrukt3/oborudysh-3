@@ -1,0 +1,49 @@
+@media (min-width: 831px) {
+  .settings-227 .config-menu .section-options button {
+    text-align: left;
+    min-height: 46px;
+  }
+}
+@media (max-width: 830px) {
+  .work .settings-227,
+  .settings-227 .config {
+    gap: 12px;
+  }
+  .work .settings-227 h1 {
+    font-size: 26px;
+  }
+  .settings-227 .config-menu {
+    padding: 4px;
+    background: var(--soft);
+    border: 0;
+    box-shadow: none;
+  }
+  .settings-227 .config-menu .section-options button {
+    border-radius: 22px;
+    padding: 8px 10px;
+    color: var(--muted);
+  }
+  .settings-227 .config-menu .section-options button[aria-pressed='true'],
+  .settings-227 .config-menu .section-toggle {
+    color: var(--accent);
+    background: var(--paper);
+  }
+  .settings-227 .config > section {
+    gap: 12px;
+  }
+  .settings-227 .config .sticky-action {
+    bottom: 0;
+    margin-bottom: 0;
+    padding: 6px 0;
+  }
+  .settings-227 .config .sticky-action .button {
+    min-height: 46px;
+    padding-block: 9px;
+    font-size: 15px;
+  }
+}
+@media (max-height: 510px) and (max-width: 830px) {
+  .settings-227 .config .sticky-action {
+    position: static;
+  }
+}

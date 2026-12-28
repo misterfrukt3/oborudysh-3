@@ -9,6 +9,7 @@ import {
   ListFilter,
   LockKeyhole,
   Pencil,
+  Search,
   Wrench,
 } from 'lucide-react'
 import { Button, date, Loading, Notice, PageTitle, Tag, useApp, useLoad } from './ui'
@@ -18,6 +19,7 @@ import { art, flag, History, Impact, levels, matches, Pick, states } from './inv
 import { AddEquipment, AddUnits, Archive, CategoryForm, EditModel } from './inventoryModels'
 import { Blocks, CloseModels, Exchange } from './inventoryTools'
 import UnitPage from './inventoryUnit'
+import { SectionNav } from './sectionNav'
 import './inventory.css'
 
 function Counts({ m }: { m: Model }) {
@@ -244,7 +246,7 @@ function Index() {
     { key: 'archive', title: 'Архив', Icon: ListFilter },
   ]
   return (
-    <div className="wide stack inv">
+    <div className="wide stack inv inv-index">
       <PageTitle title="Реестр техники" back />
       <section className="panel inv-head">
         <div className="inv-stats">
@@ -263,9 +265,11 @@ function Index() {
         </div>
         {b.rights.senior && (
           <div className="inv-actions">
-            <Button onClick={() => setMode('add')}>
+            <Button aria-label="Добавить оборудование" onClick={() => setMode('add')}>
               <CirclePlus size={18} />
-              Добавить оборудование
+              <span>
+                Добавить<span className="inv-action-suffix"> оборудование</span>
+              </span>
             </Button>
             <Button kind="secondary" onClick={() => setMode('close')}>
               <LockKeyhole size={17} />
@@ -278,15 +282,23 @@ function Index() {
           </div>
         )}
       </section>
-      <div className="chips inv-tabs" aria-label="Разделы реестра">
-        {tabs.map(({ key, title, Icon }) => (
-          <button type="button" key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>
-            <Icon size={16} />
-            {title}
-            {key === 'closures' && !!blocks.length ? ' · ' + blocks.length : ''}
-          </button>
-        ))}
-      </div>
+      <SectionNav
+        className="inv-tabs"
+        innerClass="chips"
+        label="Разделы реестра"
+        active={tab}
+        onSelect={setTab}
+        options={tabs.map(({ key, title, Icon }) => ({
+          key,
+          title: (
+            <>
+              <Icon size={16} />
+              {title}
+              {key === 'closures' && !!blocks.length ? ' · ' + blocks.length : ''}
+            </>
+          ),
+        }))}
+      />
       {tab === 'closures' ? (
         <Blocks items={blocks} />
       ) : tab === 'groups' ? (
@@ -347,15 +359,18 @@ function Index() {
             </Notice>
           )}
           <section className="panel inv-search">
-            <TextField
-              search
-              label="Поиск по реестру"
-              placeholder="Модель, тег или номер"
-              value={query}
-              onChange={setQuery}
-            />
+            <div className="inv-query">
+              <Search size={18} aria-hidden="true" />
+              <TextField
+                search
+                label="Поиск по реестру"
+                placeholder="Модель, тег или номер"
+                value={query}
+                onChange={setQuery}
+              />
+            </div>
             <Pick
-              label="Категория"
+              label={<span className="inv-caption">Категория</span>}
               options={{
                 all: 'Все категории',
                 ...Object.fromEntries(categories.map((g) => [g.id, g.name])),

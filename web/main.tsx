@@ -33,6 +33,7 @@ import {
   ApiError,
 } from './api'
 import { Avatar, Brand, Button, Ctx, date, Loading, Mascot, Modal, ThemeSwitch } from './ui'
+import { day, local } from './bookingTypes'
 import { Admin, Home, OtherAccount } from './account'
 import { Entry } from './entry'
 import type { Boot, Command, Shell } from './types'
@@ -57,7 +58,7 @@ const taskPath =
   /^(day(\/\d{4}-\d\d-\d\d(\/(\d+|issue|receive))?)?|tasks(\/\d{4}-\d\d-\d\d)?|desk|week|state|orders(\/(first|repeat|check|priority|unclaimed|pending|correction|approved))?|search(\/person\/\d+)?|board)$/
 const reportPath = /^(reports|scores|digest|deliveries|reminders|inbox)$/
 const rentPath =
-  /^(catalog|gear-time|gear-cart|gear-details|kits|model\/\d+|studio\/(626|628)(\/details)?|mine|archive|booking\/\d+|amend\/\d+|schedule)$/
+  /^(catalog|gear-time|gear-cart|gear-details|kits|model\/\d+|studio\/(626|628)(\/details)?|mine|archive|booking\/\d+|amend\/\d+(?:\/time)?|schedule)$/
 const publicTalk = /^(ask|talk(\/(mine|\d+))?)$/
 const staffArea =
   /^(queue|review|people|settings|sync|schedule|training|admin|inventory|reports|scores|tasks|orders|desk|day|deliveries|reminders|digest|week|state|search|problems|work-settings|broadcasts)(\/|$)/
@@ -428,6 +429,7 @@ function safeRoute(b: Boot, want: string): string {
   return 'home'
 }
 function parent(r: string) {
+  if (/^amend\/\d+\/time$/.test(r)) return r.slice(0, -5)
   if (/^(chat|work|amend)\/\d+$/.test(r)) return 'booking/' + r.split('/')[1]
   if (/^studio\/\d+\/details$/.test(r)) return r.replace('/details', '')
   if (r.startsWith('booking/')) return 'mine'
@@ -708,13 +710,17 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
     }
     const area = document.querySelector<HTMLElement>('.work')
     if (area) anchor.current.set(from, area.scrollTop)
-    // Each dashboard number opens the exact set counted. A card's Back retains the current filters.
-    if (
-      from === 'admin' &&
-      /^(orders\/(pending|correction|approved)|day\/[^/]+\/(issue|receive))$/.test(dest)
-    ) {
-      forgetRouteFilters(dest)
-      anchor.current.delete(dest)
+    // A dashboard entry starts a new plan. Returning from a card preserves both tabs.
+    if (from === 'admin') {
+      const reset = /^(day|week|day\/[^/]+\/(issue|receive))$/.test(dest)
+        ? new Set(['day', 'week', dest])
+        : /^orders\/(pending|correction|approved)$/.test(dest)
+          ? [dest]
+          : []
+      for (const page of reset) {
+        forgetRouteFilters(page)
+        anchor.current.delete(page)
+      }
     }
     if (from !== dest && !replace && !['home', 'admin', 'mine'].includes(dest)) {
       if (trail.current.at(-1) === dest) trail.current.pop()
@@ -913,14 +919,21 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
           if (
             r.phoneRole !== b.phoneRole ||
             r.revision !== b.revision ||
+            day(r.now) !== day(b.now) ||
             r.stage !== b.stage ||
             r.mode !== b.config.service.mode ||
             offline ||
             (b.application?.status === 'pending' &&
               !b.application.late &&
               Date.parse(r.now) >= Date.parse(b.application.dueAt))
-          )
+          ) {
             await refresh()
+          } else if (bootRef.current === b && local(r.now) !== local(b.now)) {
+            // The server clock can change even when no one writes to the database.
+            const current = { ...b, now: r.now }
+            bootRef.current = current
+            setBoot(current)
+          }
         }
       } catch (e) {
         if (active && asError(e).status !== 401) setOffline(true)

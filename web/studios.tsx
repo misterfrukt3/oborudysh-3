@@ -66,6 +66,7 @@ const periodOn = (date: string, a: number, z: number) => ({
   end: iso(date, clock(z)),
 })
 type Selection = StudioDraft & { date: string }
+type Drag = { id: number; y: number; scale: number; origin: number }
 type WeekMove = 'prev' | 'next' | 'day'
 type Band = { start: number; end: number; kind: 'free' | 'busy' | 'off' | 'gap' | 'past' | 'short' }
 
@@ -278,7 +279,7 @@ function StudioTime({
     z = minute(draft.end)
   const selected = rows.find((v) => v.kind === 'free' && v.start <= a && z <= v.end && z - a >= minimum)
   const track = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ id: number; y: number; scale: number; origin: number } | undefined>(undefined)
+  const drag = useRef<Drag | undefined>(undefined)
   const [preview, setPreview] = useState<Period>()
   if (span <= 0)
     return (
@@ -302,6 +303,12 @@ function StudioTime({
     const update = (n: number) => {
       const m = Math.max(min, Math.min(max, n))
       return periodOn(draft.date, last ? a : m, last ? m : z)
+    }
+    const dragged = (p: Drag, y: number, fine: boolean) => {
+      const delta = y - p.y
+      if (Math.abs(delta) < 2) return
+      const step = fine ? 1 : 5
+      return update(Math.round((p.origin + delta * p.scale) / step) * step)
     }
     return (
       <span
@@ -343,17 +350,18 @@ function StudioTime({
         }}
         onPointerMove={(e) => {
           const p = drag.current
-          if (!p || e.pointerId !== p.id || Math.abs(e.clientY - p.y) < 2) return
-          const step = e.shiftKey ? 1 : 5
-          setPreview(update(Math.round((p.origin + (e.clientY - p.y) * p.scale) / step) * step))
+          if (p && e.pointerId === p.id) setPreview(dragged(p, e.clientY, e.shiftKey))
         }}
         onPointerUp={(e) => {
-          if (e.pointerId !== drag.current?.id) return
+          const p = drag.current
+          if (!p || e.pointerId !== p.id) return
           drag.current = undefined
-          if (preview) change(preview)
           setPreview(undefined)
+          const final = dragged(p, e.clientY, e.shiftKey)
+          if (final) change(final)
         }}
-        onLostPointerCapture={() => {
+        onLostPointerCapture={(e) => {
+          if (e.pointerId !== drag.current?.id) return
           drag.current = undefined
           setPreview(undefined)
         }}
@@ -603,7 +611,7 @@ function StudioArt({ room }: { room: Room }) {
   )
 }
 export default function Studios({ original, stale }: { original?: Booking; stale?: boolean }) {
-  const { route, go, b, send, busy, back } = useApp()
+  const { route, go, b, send, busy } = useApp()
   const room: Room = route.includes('628') ? '628' : '626'
   const id = 'studio-draft-' + b.me.id + '-' + (original?.number || 0) + '-' + (original?.version || 0)
   const prior = useRef(retrieve<StudioDraft & { date: string }>(id))
@@ -624,9 +632,8 @@ export default function Studios({ original, stale }: { original?: Booking; stale
       kind: p && original ? p.kind : target,
     }
   })
-  const [details, setDetails] = useState(!!original)
   const [requested, requestDetails] = useState<typeof d>()
-  const next = original ? details : route.endsWith('/details')
+  const next = original ? !route.endsWith('/time') : route.endsWith('/details')
   const [month, move] = useState(firstOfMonth(d.date))
   const savedHours = useRef(new Map<string, Period>())
   const savedWeek = useRef(new Map<string, string>())
@@ -702,8 +709,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   }
   const when = (details: boolean) => {
     if (original) {
-      setDetails(details)
-      document.querySelector('.work')?.scrollTo(0, 0)
+      go('amend/' + original.number + (details ? '' : '/time'), details)
     } else go('studio/' + d.kind + (details ? '/details' : ''), !details)
   }
   const canContinue =
@@ -953,15 +959,9 @@ export default function Studios({ original, stale }: { original?: Booking; stale
     <div className={'stack rent-page studios-227 ' + (next ? 'narrow' : 'wide')}>
       <PageTitle
         title={next ? 'Бронь студии ' + d.kind : 'Студия ' + d.kind}
-        back={!original}
+        back
         share={!original && !next ? 'studio/' + d.kind : undefined}
-      >
-        {original && (
-          <button className="textlink" onClick={() => (next ? back() : when(true))}>
-            Назад
-          </button>
-        )}
-      </PageTitle>
+      />
       {original?.reason && original.status === 'correction' && <Notice>{original.reason}</Notice>}
       {lost.length > 0 && (
         <Notice>В этой студии нет выбранных опций · {lost.join(', ')}. Уточни пожелания.</Notice>

@@ -58,7 +58,7 @@
 .inv-picture,
 .inv-lead,
 .inv-toggle,
-.inv-tabs > button {
+.inv-tabs .chips > button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -77,6 +77,29 @@
   padding-inline: 14px;
   min-height: 44px;
   font-size: 14px;
+}
+.inv-query {
+  position: relative;
+  min-width: 0;
+}
+.inv-query > svg {
+  display: none;
+}
+.inv-index .inv-tabs .section-options.chips {
+  display: flex;
+}
+.inv-tabs .section-options.chips[data-expanded='false'] {
+  flex-wrap: nowrap;
+}
+.inv-tabs .section-options button {
+  min-width: 0;
+}
+@media (min-width: 831px) {
+  .inv-index .inv-tabs .section-options.chips {
+    flex-wrap: wrap;
+    gap: 7px;
+    overflow: visible;
+  }
 }
 .inv-lead {
   gap: 14px;
@@ -309,40 +332,132 @@
   }
 }
 @media (max-width: 650px) {
-  .inv .inv-head .inv-actions {
-    display: grid;
-    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  }
-  .inv .inv-head .button {
-    padding-inline: 6px;
-    font-size: 13px;
-  }
-  .inv .inv-head .button:first-child {
-    grid-column: span 2;
-  }
-  .inv-tabs.chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    min-width: 0;
-    padding: 4px;
-    scrollbar-width: thin;
-  }
-  .inv-tabs.chips > button {
-    flex: none;
-  }
   .inv.inv {
     gap: 12px;
   }
-  .inv-head,
-  .inv-search {
-    gap: 12px;
+  .work .inv-index {
+    gap: 9px;
+  }
+  .work .inv-index h1 {
+    font-size: 26px;
+  }
+  .inv-index .inv-head,
+  .inv-index .inv-search {
+    gap: 8px;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    box-shadow: none;
   }
   .inv-head .inv-stats {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 0;
+    background: transparent;
   }
   .inv-head .inv-stats > span {
-    font-size: clamp(10px, 3vw, 12px);
+    gap: 1px;
+    font-size: 12px;
     letter-spacing: -0.02em;
+  }
+  .inv-head .inv-stats strong {
+    font-size: 17px;
+  }
+  .inv .inv-head .inv-actions {
+    display: grid;
+    gap: 6px;
+    grid-template-columns: auto auto auto;
+  }
+  .inv .inv-head .button {
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px 6px;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .inv-action-suffix {
+    display: none;
+  }
+  .inv-tabs .chips > button {
+    padding-inline: 13px;
+    border-color: var(--tile-edge);
+    background: var(--paper);
+  }
+  .inv-tabs .chips > button[aria-pressed='true'] {
+    color: var(--paper);
+    background: var(--accent);
+  }
+  .inv-index .inv-search {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0;
+  }
+  .inv-query {
+    grid-column: 1 / -1;
+  }
+  .inv-index .inv-query > svg {
+    display: block;
+    position: absolute;
+    left: 15px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .inv-query .field > .row,
+  .inv-search .inv-caption {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .inv-index .inv-query input[type='search'],
+  .inv-index .inv-search select {
+    background-color: var(--paper);
+    border-color: var(--tile-edge);
+    border-radius: 24px;
+    min-height: 44px;
+    padding-block: 9px;
+    padding-left: 15px;
+  }
+  .inv-index .inv-query input[type='search'] {
+    padding-left: 40px;
+  }
+  .inv-search .button.plain {
+    margin-left: 6px;
+    padding: 8px;
+    min-height: 44px;
+    font-size: 13px;
+  }
+  .inv-index .inv-grid {
+    gap: 10px;
+  }
+  .inv-index .inv-card {
+    gap: 10px;
+    padding: 12px;
+  }
+  .inv-index .inv-lead > img {
+    width: 60px;
+  }
+  .inv-index .inv-counts {
+    display: grid;
+    grid-template-columns: repeat(5, auto);
+    padding: 6px 2px;
+  }
+  .inv-index .inv-counts > span {
+    grid-column: auto;
+    padding-inline: 1px;
+    gap: 1px;
+  }
+  .inv-index .inv-counts > span + span {
+    border-inline-start: 1px solid var(--edge);
+  }
+}
+@media (max-width: 460px) {
+  .inv-tabs .chips > button svg,
+  .inv .inv-head .button.secondary svg {
+    display: none;
   }
 }
 @media (max-width: 365px) {

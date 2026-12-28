@@ -86,18 +86,31 @@ async def run(name):
             "catalog-ui",
             "live-stock-ui",
             "studio-refresh-ui",
+            "time-rollover-ui",
             "gear-refresh-ui",
         }:
             from app.schedule import parse_day
 
             for engine in ("chromium", "webkit"):
+                now = parse_day("2027-01-25" if name == "dates-ui" else "2027-01-18") + 9 * 3600
+                control = None
+                if name == "time-rollover-ui":
+                    # The time source is private to this process and browser test.
+                    # Neither the public API nor the host clock has a test override.
+                    control = directory / f"{engine}.clock"
+                    control.touch(exist_ok=False)
+                    env["TEST_CLOCK"] = str(control)
+                    now += 6 * 3600
+                    os.utime(control, (now, now))
+
+                def clock(marker=control, fixed=now):
+                    return int(marker.stat().st_mtime) if marker else fixed
+
                 local = create_app(
                     directory / f"{engine}.sqlite",
                     demo=True,
                     background=False,
-                    clock=lambda: (
-                        parse_day("2027-01-25" if name == "dates-ui" else "2027-01-18") + 9 * 3600
-                    ),
+                    clock=clock,
                 )
                 env.update(BASE_URL=await start(local), TEST_ENGINE=engine)
                 command = await asyncio.create_subprocess_exec("node", f"tests/{name}.mjs", env=env)
@@ -208,6 +221,7 @@ if __name__ == "__main__":
             "catalog-ui",
             "live-stock-ui",
             "studio-refresh-ui",
+            "time-rollover-ui",
             "gear-refresh-ui",
         ],
     )
