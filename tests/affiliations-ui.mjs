@@ -195,7 +195,7 @@ async function approve(s, change) {
   await modal.waitFor()
   if (!change) {
     assert.equal(await modal.locator('input:checked').count(), 0)
-    await modal.getByRole('radio', { name: 'СО/ССФ', exact: true }).check()
+    await modal.getByRole('radio', { name: 'ССФ', exact: true }).check()
   }
   await field(modal, 'reason').fill('Данные проверены на стенде')
   await act(modal, change ? 'Применить изменения' : 'Подтвердить уровень')

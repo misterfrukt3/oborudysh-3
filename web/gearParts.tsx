@@ -1,3 +1,4 @@
+import { modelPhoto } from './modelPhoto'
 import { useEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
@@ -219,7 +220,7 @@ export function CartList({
         return (
           <div key={k} className="gear-line" data-short={!m.allowed || (!stockHint && q > m.available)}>
             <button className="mini-model" type="button" disabled={!open} onClick={() => open?.(m)}>
-              <img alt="" src={m.photo} />
+              <img alt="" src={modelPhoto(m)} />
               <b>{m.name}</b>
             </button>
             {stockHint ? (
@@ -1054,7 +1055,7 @@ export function KitList({
               {Object.keys(k.items)
                 .slice(0, 4)
                 .map((id) => (
-                  <img key={id} alt="" src={byId.get(id)?.photo || '/art/equipment-other.svg'} />
+                  <img key={id} alt="" src={modelPhoto(byId.get(id))} />
                 ))}
             </div>
             <div className="tags">

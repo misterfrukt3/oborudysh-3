@@ -9,6 +9,7 @@ import {
   DiffRows,
   focusField,
   labels,
+  levelName,
   Loading,
   Notice,
   useApp,
@@ -162,12 +163,14 @@ export function Choices({
   onChange,
   disabled = [],
   short = false,
+  format,
 }: {
   items: string[]
   value: string[]
   onChange: (v: string[]) => void
   disabled?: string[]
   short?: boolean
+  format?: (v: string) => string
 }) {
   return (
     <div className="chips">
@@ -180,7 +183,11 @@ export function Choices({
           onClick={() => onChange(value.includes(s) ? value.filter((k) => k !== s) : [...value, s])}
         >
           {value.includes(s) && <Check size={16} />}
-          {short ? ({ Видеоотдел: 'Видео', Фотоотдел: 'Фото' } as Record<string, string>)[s] || s : s}
+          {short
+            ? ({ Видеоотдел: 'Видео', Фотоотдел: 'Фото' } as Record<string, string>)[s] || s
+            : format
+              ? format(s)
+              : s}
         </button>
       ))}
     </div>
@@ -202,7 +209,7 @@ export function Radio({
       {items.map((v) => (
         <label key={v}>
           <input type="radio" name={name} value={v} checked={value === v} onChange={() => onChange(v)} />
-          {v}
+          {name === 'level' || name === 'approved-level' ? levelName(v) : v}
         </label>
       ))}
     </div>

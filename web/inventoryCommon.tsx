@@ -109,7 +109,7 @@ export type ListData = Base & { models: Model[]; maintenance: string }
 export type ModelData = Base & { model: Model; units: Unit[]; bookings: Booking[]; history: EventItem[] }
 export type Close = { close: () => void }
 export const levels: Record<string, string> = {
-  'СО/ССФ': 'СО/ССФ',
+  'СО/ССФ': 'ССФ',
   Стажёр: 'Стажёр',
   Активист: 'Активист',
   special: 'Главы и администраторы Media Tech',

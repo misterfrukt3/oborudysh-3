@@ -12,6 +12,7 @@ import {
   focusField,
   fullName,
   labels,
+  levelName,
   Loading,
   Mascot,
   Modal,
@@ -401,7 +402,7 @@ export function Review({ number }: { number: number }) {
         <Notice>
           <strong>{a.review.actor || 'Решение сохранено'}</strong>
           {a.review.reason && <p>{a.review.reason}</p>}
-          {a.review.level && !a.head && <p>Подтверждён уровень · {a.review.level}</p>}
+          {a.review.level && !a.head && <p>Подтверждён уровень · {levelName(a.review.level)}</p>}
         </Notice>
       ) : null}
       {a.status !== 'pending' && (

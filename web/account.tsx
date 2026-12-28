@@ -42,6 +42,7 @@ import {
   PageTitle,
   scopes,
   staffName,
+  levelName,
   Tag,
   ThemeSwitch,
   titles,
@@ -85,9 +86,13 @@ export function Access() {
     <div className="panel stack">
       <h2>Мой доступ</h2>
       <div className="tags">
-        <Tag>{b.me.label}</Tag>
-        {b.me.staff !== 'none' && <Tag>{staffName[b.me.staff]}</Tag>}
-        {b.me.mediaTech && <Tag>Админ Media Tech</Tag>}
+        <Tag>{levelName(b.me.label)}</Tag>
+        {b.me.staff !== 'none' && (
+          <Tag>
+            {staffName[b.me.staff]}
+            {b.me.mediaTech ? ' Media Tech' : ''}
+          </Tag>
+        )}
       </div>
       <div className="access">
         <KeyRound size={20} />

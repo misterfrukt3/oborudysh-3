@@ -1,3 +1,4 @@
+import { modelPhoto } from './modelPhoto'
 import { useState } from 'react'
 import { AlertCircle, ArrowLeftRight, Check, ChevronDown } from 'lucide-react'
 import { Button, Notice, Tag, date, useApp } from './ui'
@@ -110,7 +111,8 @@ export function Receive({ card, save }: Props) {
           const v = results[p.unit]
           const problem = !!v && v.kind !== 'ok'
           const open = expanded[p.unit] ?? problem
-          const photo = card.models?.find((model) => model.id === p.model)?.photo
+          const match = card.models?.find((model) => model.id === p.model)
+          const photo = match && modelPhoto(match)
           const patch = (edit: Partial<Finding>) => {
             if (v) set({ ...results, [p.unit]: { ...v, ...edit } })
           }

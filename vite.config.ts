@@ -16,10 +16,26 @@ const hasDesign = [
 ].every((file) => existsSync(resolve('web/public/art', file)))
 const privateDesign = hasDesign && existsSync('web/local-fonts.css') && !process.env.PUBLIC_BUILD
 
+// Only the workstation with the matching design assets needs the optional
+// catalog thumbnails. A public build never reads a private mapping.
+const pictures: Record<string, string> = {}
+const localCatalog = 'web/catalog-art.local.json'
+if (privateDesign && existsSync(localCatalog)) {
+  const sources = JSON.parse(readFileSync(localCatalog, 'utf8'))
+  for (const [name, file] of Object.entries(sources)) {
+    if (
+      typeof file === 'string' &&
+      /^model-[a-z0-9-]+[.]webp$/.test(file) &&
+      existsSync(resolve('web/public/art', file))
+    )
+      pictures[name] = '/art/' + file
+  }
+}
+
 export default defineConfig({
   root: 'web',
   publicDir: privateDesign ? 'public' : false,
-  define: { __LOCAL_ART__: JSON.stringify(privateDesign) },
+  define: { __LOCAL_ART__: JSON.stringify(privateDesign), __CATALOG_ART__: JSON.stringify(pictures) },
   plugins: [
     {
       name: 'optional-local-art',

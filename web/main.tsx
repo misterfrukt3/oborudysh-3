@@ -32,7 +32,7 @@ import {
   tg,
   ApiError,
 } from './api'
-import { Avatar, Brand, Button, Ctx, date, Loading, Mascot, Modal, ThemeSwitch } from './ui'
+import { Avatar, Brand, Button, Ctx, date, levelName, Loading, Mascot, Modal, ThemeSwitch } from './ui'
 import { day, local } from './bookingTypes'
 import { Admin, Home, OtherAccount } from './account'
 import { Entry } from './entry'
@@ -269,7 +269,7 @@ function Landing({ toggle }: { toggle: () => void }) {
     ['missing', 'Яна', 'Нет имени пользователя', 'Я'],
     ['member', 'София', 'Активист · Видеоотдел', 'С'],
     ['head', 'Саша', 'Глава', 'С'],
-    ['admin', 'Ольга', 'Администратор', 'О'],
+    ['admin', 'Ольга', 'Админ', 'О'],
     ['tech', 'Марк', 'Админ Media Tech', 'М'],
     ['manual', 'Марта', 'Подтверждена вручную', 'М'],
     ['expired', 'Просроченный вход', 'Проверка срока подписи', '!'],
@@ -467,7 +467,7 @@ function put(r: string, replace = false) {
     )
 }
 
-function Member({ s }: { s: Shell }) {
+function Member({ s, connection }: { s: Shell; connection?: React.ReactNode }) {
   const { route, go, b } = s
   const me = b.me
   const staff =
@@ -540,6 +540,7 @@ function Member({ s }: { s: Shell }) {
           </div>
         </div>
       </header>
+      {connection}
       <main className={'work ' + (staff ? 'staff' : '')}>
         <Suspense fallback={<Loading />}>
           {route === 'home' ? (
@@ -638,7 +639,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
             {data.me.label && (
               <>
                 {' '}
-                · <b>{data.me.label}</b>
+                · <b>{levelName(data.me.label)}</b>
               </>
             )}
           </>,
@@ -1046,6 +1047,20 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
     )
   if (!b) return <Splash error={error} retry={() => void login()} />
   const hideRole = expired && !!b.phoneRole
+  // Telegram may bring a suspended WebView back on the previous test address.
+  // Leave the form mounted and let the user retry before deciding to close it.
+  const connection =
+    !localClient && b.stage === 'member' && offline && !expired ? (
+      <div className="offline offline-inline" role="status">
+        <div>
+          Нет связи. Последняя проверка · {date(lastChecked.current || b.now)}
+          <small>Если связь не вернётся, закрой окно крестиком и нажми «Оборудыш» в чате бота.</small>
+        </div>
+        <button type="button" onClick={() => void refresh()}>
+          Обновить
+        </button>
+      </div>
+    ) : null
   const shell: Shell = {
     b,
     route,
@@ -1067,7 +1082,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
       {!hideRole && (
         <PhoneFrame>
           {b.stage === 'member' ? (
-            <Member s={shell} />
+            <Member s={shell} connection={connection} />
           ) : extra(route) ? (
             <main className="work limited-work" data-screen={route}>
               <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
@@ -1102,7 +1117,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
         </Modal>
       )}
       {!hideRole && help && <HelpDialog close={() => showHelp(false)} />}
-      {(offline || unstable) && !expired && (
+      {(offline || unstable) && !expired && !connection && (
         <div className="offline" role="status">
           {offline ? (
             <>

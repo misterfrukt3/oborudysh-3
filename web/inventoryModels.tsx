@@ -1,3 +1,4 @@
+import { modelPhoto } from './modelPhoto'
 import { useState } from 'react'
 import { Eye, Search, Plus } from 'lucide-react'
 import { Button, Modal, Notice, Tag, useApp } from './ui'
@@ -310,7 +311,7 @@ export function EditModel({
         </Button>
         {preview && (
           <article className="subcard inv-stack">
-            <img className="inv-shot" alt={name} src={photo} />
+            <img className="inv-shot" alt={name} src={modelPhoto({ name, photo })} />
             <h3>{name || 'Без названия'}</h3>
             <p>{desc}</p>
             <small>{contents}</small>

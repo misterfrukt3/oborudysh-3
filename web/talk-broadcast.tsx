@@ -19,8 +19,8 @@ const labels = {
 }
 const names: Record<string, string> = {
   none: 'Без административных прав',
-  admin: 'Администратор',
-  senior: 'Старший администратор',
+  admin: 'Админ',
+  senior: 'Старший админ',
   equipment: 'Техника',
   '626': 'Студия 626',
   '628': 'Студия 628',

@@ -46,10 +46,12 @@ export const affiliations = [
   { parent: 'ССФ', field: 'faculty', choices: 'faculties', prompt: 'Выбери факультет' },
   { parent: 'ССО', field: 'squad', choices: 'squads', prompt: 'Выбери отряд' },
 ] as const
+// Existing test profiles and the API retain their original level value.
+export const levelName = (code: string) => (code === 'СО/ССФ' ? 'ССФ' : code)
 export const staffName: Record<Staff, string> = {
   none: 'Участник',
-  admin: 'Администратор',
-  senior: 'Старший администратор',
+  admin: 'Админ',
+  senior: 'Старший админ',
 }
 export const titles: Record<string, string> = {
   home: 'Главная',
@@ -395,7 +397,7 @@ export function Facts({
           return (
             <div key={k} data-fact={k}>
               <dt>{k === 'level' && label === 'Глава' ? 'Роль' : labels[k]}</dt>
-              <dd>{display(value)}</dd>
+              <dd>{k === 'level' ? levelName(display(value)) : display(value)}</dd>
             </div>
           )
         })}
@@ -421,11 +423,11 @@ export function DiffRows({
           <div>
             <span>
               <small>{before}</small>
-              {display(a)}
+              {k === 'level' ? levelName(display(a)) : display(a)}
             </span>
             <span>
               <small>{after}</small>
-              {display(b)}
+              {k === 'level' ? levelName(display(b)) : display(b)}
             </span>
           </div>
         </div>

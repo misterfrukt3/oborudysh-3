@@ -40,6 +40,7 @@ web/public/art/*.png
 web/public/art/*.glb
 web/public/art/*.woff*
 web/local-fonts.css
+web/catalog-art.local.json
 fixtures/welcome.png
 docs/guide/*.woff*
 docs/guide/*.png

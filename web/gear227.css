@@ -350,6 +350,18 @@
   position: absolute;
   inset: 0;
 }
+.gear227 .model-art,
+.gear-kits .kit-card .kit-art {
+  isolation: isolate;
+}
+.gear227 .model-art img[src^='/art/model-'],
+.gear-kits .kit-art img[src^='/art/model-'] {
+  mix-blend-mode: multiply;
+}
+.gear227 .model-art img[src^='/art/model-'] {
+  padding: 6%;
+  object-fit: contain;
+}
 .gear-shop .gear-picked {
   display: grid;
   place-items: center;
@@ -389,6 +401,10 @@
   gap: 3px;
   margin: 0 3px 4px;
   align-content: start;
+}
+.gear-shop .gear-caption .gear-stock small {
+  font-size: 12px;
+  text-wrap: balance;
 }
 .gear-shop .gear-caption b {
   font-size: 15px;
@@ -836,6 +852,10 @@
   }
   .gear-shop .gear-add.button {
     top: 5px;
+  }
+  .gear-shop .gear-caption .gear-stock small {
+    font-size: 12px;
+    text-wrap: balance;
   }
   .gear-shop .gear-caption b {
     font-size: 16px;

@@ -204,7 +204,7 @@ async function nickname(browser) {
   await act(nick, 'Другая')
   await act(nick, 'Media BMSTU')
   await act(nick, 'СО')
-  await nick.getByRole('radio', { name: 'СО/ССФ' }).check()
+  await nick.getByRole('radio', { name: 'ССФ' }).check()
   const submit = nick.waitForRequest(
     (r) => r.url().endsWith('/registration/actions') && r.postDataJSON().action === 'submit',
   )

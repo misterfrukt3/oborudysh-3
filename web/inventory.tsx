@@ -1,3 +1,4 @@
+import { modelPhoto } from './modelPhoto'
 import { useState } from 'react'
 import {
   Boxes,
@@ -67,7 +68,7 @@ function Details({ mid, uid }: { mid: number; uid?: number }) {
         <div className="inv-stack">
           <section className="panel inv-stack">
             <div className="inv-lead">
-              <img src={m.photo} alt={m.name} />
+              <img src={modelPhoto(m)} alt={m.name} />
               <div>
                 <small>{m.category}</small>
                 <h2>{m.full}</h2>
@@ -415,7 +416,7 @@ function Index() {
                 onClick={() => go('inventory/' + m.id)}
               >
                 <span className="inv-lead">
-                  <img src={m.photo} alt="" />
+                  <img src={modelPhoto(m)} alt="" />
                   <span>
                     <small>{m.category}</small>
                     <strong>{m.name}</strong>

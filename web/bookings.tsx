@@ -1,3 +1,4 @@
+import { modelPhoto } from './modelPhoto'
 import { objectLink } from './api'
 import { useEffect, useMemo, useState } from 'react'
 import {
@@ -813,7 +814,7 @@ function BookingContents({ r }: { r: Booking }) {
         {r.mine && (
           <span className="bk-thumb">
             {model && model.photo ? (
-              <img alt="" src={model.photo} />
+              <img alt="" src={modelPhoto({ name: r.models[key], photo: model.photo })} />
             ) : (
               <Camera size={22} aria-hidden="true" />
             )}

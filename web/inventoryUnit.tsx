@@ -1,3 +1,4 @@
+import { modelPhoto } from './modelPhoto'
 import { useState } from 'react'
 import {
   MapPin,
@@ -279,7 +280,7 @@ export default function UnitPage({ model, uid }: { model: Model; uid: number }) 
   const retired = u.state === 'retired'
   const ready = u.state === 'ready' && !u.missing
   const status = u.missing ? 'Не найден' : states[u.state]
-  const photo = u.photo || model.photo
+  const photo = u.photo || modelPhoto(model)
   const label = model.numbered ? '№' + u.number : 'Единица ' + u.number
   return (
     <div className="wide stack inv">

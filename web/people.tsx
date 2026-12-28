@@ -18,6 +18,7 @@ import {
   focusField,
   fullName,
   labels,
+  levelName,
   Loading,
   Modal,
   Notice,
@@ -266,7 +267,7 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
             {staff !== 'none' && (
               <label className="check">
                 <input type="checkbox" checked={tech} onChange={(e) => setTech(e.target.checked)} />
-                Администратор Media Tech
+                Media Tech
               </label>
             )}
             <div className="subcard">
@@ -580,7 +581,7 @@ function directoryLabel(u: Participant) {
     u.profile?.unit?.join(', ') || u.profile?.faculty || u.profile?.squad || u.profile?.org?.join(', ')
   const role =
     u.staff === 'none'
-      ? u.label || 'На проверке'
+      ? levelName(u.label || 'На проверке')
       : (u.staff === 'senior' ? 'Старший админ' : 'Админ') + (u.mediaTech ? ' Media Tech' : '')
   return [org, role, u.restricted ? 'Доступ ограничен' : '', u.overdue ? 'Возврат просрочен' : '']
     .filter(Boolean)
@@ -743,7 +744,9 @@ export default function People() {
                     >
                       <option value="">{title}</option>
                       {all.map((x) => (
-                        <option key={x}>{x}</option>
+                        <option key={x} value={x}>
+                          {k === 'level' ? levelName(x) : x}
+                        </option>
                       ))}
                     </select>
                   )

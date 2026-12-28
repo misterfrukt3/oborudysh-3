@@ -1,17 +1,17 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowLeftRight, CalendarClock, Check, ChevronRight, FlaskConical, UserRound } from 'lucide-react'
-import { Modal, useApp } from './ui'
+import { Modal, useApp, levelName, staffName } from './ui'
 import './phoneRoles.css'
 
 const profiles: Record<string, [string, string]> = {
   self: ['Мой профиль', 'Личная анкета в тестовом боте'],
   member: ['София', 'Активист'],
   trainee: ['Вера', 'Стажёр'],
-  manual: ['Марта', 'СО/ССФ'],
+  manual: ['Марта', 'ССФ'],
   head: ['Саша', 'Глава'],
-  admin: ['Ольга', 'Администратор'],
+  admin: ['Ольга', 'Админ'],
   tech: ['Марк', 'Админ Media Tech'],
-  senior: ['Ирина', 'Старший администратор'],
+  senior: ['Ирина', 'Старший админ'],
   second: ['Максим', 'Второй старший'],
   anna: ['Анна', 'Спорная анкета'],
   auto: ['Юрий', 'Надёжное совпадение'],
@@ -55,15 +55,11 @@ export function PhoneSwitch({ inline = false }: { inline?: boolean }) {
   const mine = myRole(alias)
   const [name, label] = profiles[alias] || profiles.self
   const personal = alias === 'self' || !!mine
-  const currentRole = b.rights.senior
-    ? 'Старший'
-    : b.rights.admin
-      ? b.me.mediaTech
-        ? 'Админ Media Tech'
-        : 'Администратор'
-      : b.me.verified
-        ? b.me.label
-        : label
+  const currentRole = b.rights.admin
+    ? staffName[b.me.staff] + (b.me.mediaTech ? ' Media Tech' : '')
+    : b.me.verified
+      ? levelName(b.me.label)
+      : label
   return (
     <button
       className={inline ? 'inline-roles' : 'role-bar'}
@@ -132,9 +128,7 @@ export function PhoneRoles({
     const techType = senior ? 'me-senior-tech' : 'me-tech'
     const current = b.rights.admin
       ? (senior ? 'Старший админ' : 'Админ') + (tech ? ' Media Tech' : '')
-      : b.me.label === 'СО/ССФ'
-        ? 'ССФ'
-        : b.me.label
+      : levelName(b.me.label)
     return (
       <Modal title="Тестовые роли" close={close}>
         <div className="role-options" aria-busy={busy}>

@@ -9,6 +9,7 @@ import {
   date,
   fullName,
   labels,
+  levelName,
   Loading,
   Modal,
   Notice,
@@ -386,6 +387,7 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
             <Field name="levels" errors={{}} title="Доступные уровни" group>
               <Choices
                 items={['СО/ССФ', 'Стажёр', 'Активист']}
+                format={levelName}
                 value={cfg.levels}
                 onChange={(levels) => update({ levels })}
               />

@@ -1,3 +1,4 @@
+import { modelPhoto } from './modelPhoto'
 import { useEffect, useState } from 'react'
 import { Check, ChevronRight, MapPin, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button, Notice, Tag, date, useApp } from './ui'
@@ -330,7 +331,7 @@ export function Issue({
               <div className={inline ? 'wk-unit-row wk-inline' : 'wk-unit-row'}>
                 <div className="wk-head">
                   {first ? (
-                    <PieceImage src={m?.photo} />
+                    <PieceImage src={m && modelPhoto(m)} />
                   ) : (
                     <div className="wk-counter">{u ? <Check size={18} /> : i + 1}</div>
                   )}
@@ -501,7 +502,7 @@ export function Issue({
                       disabled={left <= 0}
                       onClick={() => setLines((x) => [...x, { model: m.id }])}
                     >
-                      <img alt="" src={m.photo} />
+                      <img alt="" src={modelPhoto(m)} />
                       <span>
                         {m.name}
                         <small>Можно добавить · {Math.max(left, 0)}</small>

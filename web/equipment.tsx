@@ -1,3 +1,4 @@
+import { modelPhoto } from './modelPhoto'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
@@ -290,7 +291,7 @@ function GearForm({
         <div className="gear-picture">
           <button className="model-open" aria-label={'Открыть · ' + m.name} onClick={() => open(m)}>
             <span className="model-art">
-              <img alt="" loading="lazy" decoding="async" src={m.photo} />
+              <img alt="" loading="lazy" decoding="async" src={modelPhoto(m)} />
               {!!count && (
                 <span className="gear-picked">
                   <Check size={16} aria-hidden="true" />
@@ -876,7 +877,7 @@ function GearForm({
             <div className="cols gear-product">
               <div className="panel stack gear-product-main">
                 <div className="model-art big">
-                  <img alt="" src={active.photo} />
+                  <img alt="" src={modelPhoto(active)} />
                 </div>
                 <h2>{active.name}</h2>
                 <p className="gear-product-caption">

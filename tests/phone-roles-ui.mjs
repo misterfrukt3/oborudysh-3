@@ -60,9 +60,9 @@ async function exerciseRoles(owner) {
   await p.locator('[data-phone-role="self"]').waitFor()
   for (const [id, label] of [
     ['trainee', 'Стажёр'],
-    ['manual', 'СО/ССФ'],
+    ['manual', 'ССФ'],
     ['head', 'Глава'],
-    ['admin', 'Администратор'],
+    ['admin', 'Админ'],
     ['tech', 'Админ Media Tech'],
     ['second', 'Старший'],
   ]) {

@@ -1,3 +1,4 @@
+import { modelPhoto } from './modelPhoto'
 import { useState } from 'react'
 import { ChevronRight, MessageCircle } from 'lucide-react'
 import { type Brief, type Kind, kinds, period } from './bookingTypes'
@@ -98,7 +99,7 @@ function Passport({ m, u, close }: { m: Gear; u: Unit; close: () => void }) {
   return (
     <Modal title={m.name + ' · ' + amount(u, m.numbered)} close={close}>
       <div className="task-media">
-        <img src={details.data?.unit.photo || m.photo} alt={m.name} />
+        <img src={details.data?.unit.photo || modelPhoto(m)} alt={m.name} />
         <div className="stack compact">
           <span>Инв. · {u.inventory || 'не указан'}</span>
           <span>Серийный · {u.serial || 'не указан'}</span>
@@ -216,7 +217,7 @@ export function State() {
         {shown.map((m) => (
           <section className="panel stack tight" key={m.id}>
             <div className="task-media">
-              <img loading="lazy" src={m.photo} alt="" />
+              <img loading="lazy" src={modelPhoto(m)} alt="" />
               <div>
                 <small>{m.category}</small>
                 <h2>{m.name}</h2>

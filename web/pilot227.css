@@ -1,4 +1,10 @@
 /* Базовые размеры и цвета макета 2.27. Переключатель ролей есть только у тестировщика. */
+.work img[src^='/art/model-']:not(.model-art img, .kit-art img) {
+  padding: 5px;
+  background: white;
+  filter: brightness(0.94);
+  object-fit: contain;
+}
 :root {
   --tile-edge: #6f39c40c;
   --studio: #eee6ff;
@@ -56,6 +62,38 @@ h3 {
   border-color: var(--edge);
   position: relative;
   z-index: 2;
+}
+.app-shell .offline-inline {
+  position: static;
+  transform: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  width: 100%;
+  max-width: none;
+  max-height: 28%;
+  flex: none;
+  overflow-y: auto;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 13px;
+  text-align: left;
+}
+.offline-inline > div {
+  margin-block: auto;
+  min-width: 0;
+}
+.offline-inline small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 540;
+}
+.offline-inline button {
+  min-height: 44px;
+  flex: none;
+  margin: 0;
 }
 .apphead .brand {
   font-size: 21px;

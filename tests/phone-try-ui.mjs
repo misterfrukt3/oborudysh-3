@@ -43,6 +43,17 @@ async function confirmOwner(tab) {
   assert.equal(boot.me.id, tab.uid)
   assert.equal(boot.demo, false)
   assert.equal(boot.me.profile.level, 'Стажёр')
+  await p.evaluate(() => window.dispatchEvent(new Event('offline')))
+  const warning = p.locator('.offline').filter({ hasText: 'в чате бота' })
+  await warning.waitFor()
+  const bounds = await warning.boundingBox()
+  const header = await p.locator('.apphead').boundingBox()
+  assert(bounds.y >= header.y + header.height - 1, 'Подсказка не должна перекрывать переключение ролей')
+  await Promise.all([
+    p.waitForResponse((r) => r.url() === origin + '/api/v3/bootstrap' && r.ok()),
+    tap(p, warning.getByRole('button', { name: 'Обновить' })),
+  ])
+  await warning.waitFor({ state: 'hidden' })
   await noStaffTools(p)
   return boot
 }
@@ -136,7 +147,8 @@ async function verifyProfile(p, original, boot, role) {
   await title(p, 'Мой доступ')
   await seen(p, '@' + original.me.username)
   await seen(p, head || role.mediaTech ? 'Доступ открыт' : 'Доступ закрыт')
-  if (level || head) await seen(p, head ? 'Глава' : level)
+  if (level || head) await seen(p, role.name)
+  if (level === 'СО/ССФ') assert.equal(await p.getByText('СО/ССФ', { exact: true }).count(), 0)
   if (admin) {
     await tap(p, 'Админка')
     await title(p, 'Админка')

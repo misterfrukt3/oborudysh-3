@@ -1,3 +1,4 @@
+import { modelPhoto } from './modelPhoto'
 import { useState } from 'react'
 import { day, kinds, time } from './bookingTypes'
 import { ArrowRight, ChevronRight, MessageCircle, Settings2, ShieldCheck } from 'lucide-react'
@@ -82,7 +83,7 @@ function Proposal({ card, save }: Props) {
             <strong>{key === 'before' ? 'Согласовано' : 'Предложено'}</strong>
             {card.proposal![key].map((x, i) => (
               <div className="wk-preview" key={i}>
-                <Surface src={x.photo} />
+                <Surface src={modelPhoto(x)} />
                 <p>
                   {x.name} × {x.quantity}
                 </p>

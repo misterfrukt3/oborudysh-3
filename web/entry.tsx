@@ -22,6 +22,7 @@ import {
   HelpButton,
   Glossary,
   labels,
+  levelName,
   Notice,
   Progress,
   Scene,
@@ -147,7 +148,7 @@ export function Snap({ item, idx, head }: { item: Snapshot; idx: number; head?: 
             <small>{date(r.at)}</small>
             {!!r.fields?.length && <p>{r.fields.map((k) => labels[k]).join(', ')}</p>}
             {r.reason && <p>{r.reason}</p>}
-            {r.level && !head && <p>Итоговый уровень · {r.level}</p>}
+            {r.level && !head && <p>Итоговый уровень · {levelName(r.level)}</p>}
           </div>
         )}
       </div>
