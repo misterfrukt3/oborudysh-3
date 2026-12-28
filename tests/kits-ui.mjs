@@ -164,7 +164,7 @@ async function memberFlow() {
   await card(p, 'На выезде').click()
   assert(await button(dlg, 'Добавить в корзину').isDisabled())
   await button(dlg, 'Добавить к текущему').click()
-  await dlg.getByText('Нужно 3 · доступно 2', { exact: true }).first().waitFor()
+  await dlg.getByText('Нужно 3 · в рентале 2', { exact: true }).first().waitFor()
   await fit(p)
   await field(dlg, 'Замена · Sony α7 IV').selectOption('4')
   assert.equal(await field(dlg, 'Количество · Sony α7S III').inputValue(), '1')

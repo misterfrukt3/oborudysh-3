@@ -59,11 +59,15 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
           source?.responsible,
         ],
   ])
+  // Keep the date fields mounted while loading, but never quote a stock count
+  // from a previous interval, even if the request for the new dates fails.
+  const range = source?.kind === 'equipment' ? JSON.stringify([source.start, source.end]) : undefined
   const [result, set] = useState<{
     data?: T
     error?: string
     key: string
     scope: string
+    range?: string
     offline?: boolean
   }>({ key: '', scope: '' })
   const [turn, retry] = useState(0)
@@ -76,7 +80,7 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
       () =>
         void preview<T>(JSON.parse(request))
           .then((data) => {
-            if (active) set({ data, key, scope })
+            if (active) set({ data, key, scope, range })
           })
           .catch((e) => {
             if (!active) return
@@ -89,6 +93,7 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
                 data,
                 key,
                 scope,
+                range: old.range,
                 offline,
               }
             })
@@ -99,7 +104,7 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
       active = false
       clearTimeout(timeout)
     }
-  }, [key, scope])
+  }, [key, scope, range])
   useEffect(() => {
     if (!result.offline || !request) return
     const reload = () => retry((v) => v + 1)
@@ -125,6 +130,7 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
   const same = !!request && result.scope === scope
   return {
     data: same ? result.data : undefined,
+    changedRange: same && !!result.data && result.range !== range,
     error: same ? result.error : undefined,
     pending: !!request && (!same || key !== result.key || !!(result.offline && result.data)),
     // Distinguish a background revision check from validation of a new selection.

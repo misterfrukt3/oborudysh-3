@@ -17,7 +17,7 @@ import {
 import { TextField, useFilter } from './fields'
 import { Availability, CartList, Compatibility, KitList, Quantity, SaveKit } from './gearParts'
 import { command } from './api'
-import { GearPeriod, periodProblem, useGearCalendar } from './gearPeriod'
+import { GearPeriod, periodProblem, validGearPeriod, useGearCalendar } from './gearPeriod'
 import { useCart } from './cart'
 import {
   EventFields,
@@ -112,7 +112,8 @@ function GearForm({
   const state = useCart(server, original)
   const { value: d } = state
   const hasTime = !!(d.start && d.end)
-  const validTime = hasTime && !periodProblem(d)
+  const timeIssue = periodProblem(d)
+  const validTime = validGearPeriod(d)
   const [cartEditing, editCart] = useState(false)
   const dates = useGearCalendar(d, (v) => {
     if (page === 'gear-cart') editCart(true)
@@ -176,7 +177,7 @@ function GearForm({
     } else go(path, replace)
   }
   const shortageFor = (value: Period) =>
-    value.start && value.end && !periodProblem(value) && !query.pending
+    validGearPeriod(value) && !query.pending
       ? (m: Model, n: number) => {
           toast(
             'На весь срок свободно ' +
@@ -227,7 +228,7 @@ function GearForm({
         return
       }
       navigate(amount ? 'gear-cart' : 'catalog', true)
-    } else if (!hasTime) toTime()
+    } else if (!validTime) toTime()
     else navigate('gear-details')
   }
   const tile = (m: Model) => (
@@ -352,7 +353,14 @@ function GearForm({
         <Loading error={query.error} retry={query.retry} />
       </div>
     )
-  const inCart = <CartList d={d} models={models} change={add} open={open} shortage={shortage} />
+  const stockHint = query.changedRange
+    ? query.error
+      ? 'Количество не проверено.'
+      : 'Проверяем количество…'
+    : undefined
+  const inCart = (
+    <CartList d={d} models={models} change={add} open={open} shortage={shortage} stockHint={stockHint} />
+  )
   const status = (
     <small className="cart-status">
       {original
@@ -463,6 +471,7 @@ function GearForm({
                     label={hasTime ? 'Изменить' : 'Выбрать срок'}
                     choose={() => toTime()}
                   />
+                  {timeIssue && <Notice tone="error">{timeIssue}</Notice>}
                   <TextField
                     search
                     label="Поиск по технике"
@@ -721,12 +730,13 @@ function GearForm({
                 )}
               </div>
               <div className="panel stack">
-                <Availability model={active} timed={hasTime} asked={d.items[active.id]} />
+                <Availability model={active} timed={validTime} asked={d.items[active.id]} />
                 <ReviewPeriod
                   value={d}
                   choose={() => toTime(active.id)}
                   label={hasTime ? 'Изменить' : 'Выбрать срок'}
                 />
+                {timeIssue && <Notice tone="error">{timeIssue}</Notice>}
                 <h3>Доступность модели</h3>
                 <MonthGrid
                   month={month}

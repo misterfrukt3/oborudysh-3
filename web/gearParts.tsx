@@ -4,7 +4,7 @@ import { Button, Modal, Notice, Tag, useApp, Loading } from './ui'
 import { TextField, useFilter } from './fields'
 import { asError, read } from './api'
 import { firstCell, ReviewPeriod, usePlanning } from './planning'
-import { GearPeriod, periodProblem, useGearCalendar } from './gearPeriod'
+import { GearPeriod, validGearPeriod, useGearCalendar } from './gearPeriod'
 import {
   type Cart,
   type Items,
@@ -80,9 +80,14 @@ export function Quantity({
           } else toast('Для количества введи только цифры.')
         }}
         onBlur={() => {
-          if (edit && Number(edit) > available && Number(edit) !== amount) record?.(Number(edit))
-          if (edit !== undefined && (!+edit || +edit > available))
-            toast('Проверь количество. Свободно ' + available + '.')
+          if (edit !== undefined && Number(edit) !== amount) {
+            if (!+edit) toast('Укажи количество от 1 шт.')
+            else if (+edit > available) {
+              if (record) record(+edit)
+              else if (available) toast('Можно выбрать не больше ' + available + ' шт.')
+              else toast(model.reason || 'Сейчас добавить эту позицию нельзя.')
+            }
+          }
           set(undefined)
         }}
         onFocus={(e) => e.target.select()}
@@ -122,6 +127,11 @@ function PackageContents({ model, count }: { model: Model; count: number }) {
     </small>
   )
 }
+const currentStock = (model: Model) =>
+  model.allowed && model.availableNow !== undefined
+    ? 'Сейчас свободно ' + model.availableNow + ' из ' + model.total
+    : ''
+
 export function Availability({
   model: m,
   timed,
@@ -133,7 +143,7 @@ export function Availability({
 }) {
   const available = m.allowed ? m.available : 0
   const low = asked > available
-  const now = !timed && m.availableNow !== undefined
+  const now = !timed && currentStock(m)
   return (
     <div className="stack tight">
       <small
@@ -144,11 +154,7 @@ export function Availability({
         }
       >
         {m.reason ||
-          (timed
-            ? 'Свободно ' + m.available + ' из ' + m.total
-            : now
-              ? 'Сейчас свободно ' + m.availableNow + ' из ' + m.total
-              : 'В рентале · ' + m.total)}
+          (timed ? 'Свободно ' + m.available + ' из ' + m.total : now || 'В рентале · ' + m.total)}
       </small>
       {low && (
         <small className="qty-blocked">
@@ -165,6 +171,7 @@ export function CartList({
   change,
   open,
   shortage,
+  stockHint,
   small = false,
 }: {
   d: Cart
@@ -172,8 +179,10 @@ export function CartList({
   change: (k: string, n: number) => void
   open?: (m: Model) => void
   shortage?: (m: Model, n: number) => void
+  stockHint?: string
   small?: boolean
 }) {
+  const timed = validGearPeriod(d)
   return (
     <div className={'gear-list ' + (small ? 'compact' : '')}>
       {Object.entries(d.items).map(([k, q]) => {
@@ -191,13 +200,18 @@ export function CartList({
             </div>
           )
         return (
-          <div key={k} className="gear-line" data-short={!m.allowed || q > m.available}>
+          <div key={k} className="gear-line" data-short={!m.allowed || (!stockHint && q > m.available)}>
             <button className="mini-model" type="button" disabled={!open} onClick={() => open?.(m)}>
               <img alt="" src={m.photo} />
               <b>{m.name}</b>
             </button>
-            <Availability model={m} timed={!!(d.start && d.end)} asked={q} />
+            {stockHint ? (
+              <small role="status">{stockHint}</small>
+            ) : (
+              <Availability model={m} timed={timed} asked={q} />
+            )}
             <Quantity
+              disabled={!!stockHint}
               amount={q}
               model={m}
               onChange={(n) => change(k, n)}
@@ -546,7 +560,7 @@ function KitPreview({
   const current = chosen ?? { start: d.start, end: d.end }
   const value = editing ?? current
   const calendar = useGearCalendar(value, (v) => setEditing((old) => ({ ...(old || current), ...v })))
-  const timed = !!(value.start && value.end && !periodProblem(value))
+  const timed = validGearPeriod(value)
   const shortage = shortageFor(value)
   const nonempty = qty(d.items) > 0
   const needsChoice = nonempty && !mode
@@ -668,7 +682,11 @@ function KitPreview({
   return (
     <Modal key="kit" title={pick.name} close={close}>
       {pick.description && <p>{pick.description}</p>}
-      {!timed && <small>Наличие проверим, когда выберешь срок. Пока показан остаток в рентале.</small>}
+      {!timed && (
+        <small>
+          Наличие проверим после выбора дат. Пока можно добавить и те экземпляры, которые сейчас заняты.
+        </small>
+      )}
       <ReviewPeriod
         value={current}
         label={timed ? 'Изменить' : 'Проверить наличие на дату'}
@@ -726,8 +744,13 @@ function KitPreview({
                 </small>
               )}
               <small className={total > available ? 'qty-blocked' : 'qty-available'}>
-                Нужно {total} · доступно {available}
+                Нужно {total} · {timed || !m?.allowed ? 'доступно' : 'в рентале'} {available}
               </small>
+              {!timed && m && currentStock(m) && (
+                <small className={m.availableNow ? 'qty-available' : 'qty-blocked'}>
+                  {currentStock(m)}
+                </small>
+              )}
               {m?.reason && <small className="qty-blocked">{m.reason}</small>}
               {m && <PackageContents model={m} count={total} />}
               {part > 0 && (

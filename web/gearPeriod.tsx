@@ -12,6 +12,10 @@ export function periodProblem(value: Period) {
   return ''
 }
 
+export function validGearPeriod(value: Period) {
+  return !!(value.start && value.end && !periodProblem(value))
+}
+
 export function useGearCalendar(value: Period, change: (v: Partial<Period>) => void) {
   const { b } = useApp()
   const today = day(b.now)
