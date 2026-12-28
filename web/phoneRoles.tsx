@@ -41,13 +41,14 @@ export function PhoneFrame({ children }: { children: ReactNode }) {
       <button
         className="role-bar"
         aria-label="Сменить роль"
+        aria-describedby="active-phone-profile"
         aria-haspopup="dialog"
         type="button"
         disabled={busy}
         onClick={openRoles}
       >
         {personal ? <UserRound size={17} /> : <FlaskConical size={17} />}
-        <span>
+        <span id="active-phone-profile">
           {name}
           {!personal && ' · ' + currentRole}
         </span>
@@ -82,7 +83,7 @@ export function PhoneRoles({
         aria-pressed={current}
         onClick={() => (current ? close() : void switchRole(id))}
       >
-        <span className="role-initial">
+        <span aria-hidden="true" className="role-initial">
           {id === 'self' ? <UserRound size={18} /> : id === 'expired' ? '!' : name[0]}
         </span>
         <span>

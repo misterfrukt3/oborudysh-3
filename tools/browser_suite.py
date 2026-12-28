@@ -103,7 +103,7 @@ async def run(name):
                 if status:
                     return status
             return 0
-        if name == "phone-roles-ui":
+        if name in {"phone-roles-ui", "phone-roles-race", "phone-equipment-ui"}:
             from app.phone import PhoneRoles
             from app.schedule import parse_day
             from tools import backup
@@ -183,6 +183,8 @@ if __name__ == "__main__":
             "independent-ui",
             "telegram-ui",
             "phone-roles-ui",
+            "phone-roles-race",
+            "phone-equipment-ui",
             "guide",
             "kits-ui",
             "clock-ui",

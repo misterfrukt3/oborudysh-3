@@ -365,8 +365,10 @@ async function scenario(browser, engine, width, theme) {
     await title(p, 'Корзина')
     await hit(p, 'Перейти к оформлению')
     assert.equal(await p.locator('#field-title').inputValue(), 'Разговор с гостем')
-    await hit(p, 'Отправить заявку')
-    await title(p, 'Техника №2')
+    // On small phones the two screens place both actions under the same fingertip.
+    await repeatCommand(p, locate(p, 'Отправить заявку'), 'rental/bookings', () => title(p, 'Техника №2'), {
+      after: true,
+    })
     await seen(p, 'Та же съёмка')
     await check(p, '15-linked')
     await hit(p, 'Отменить заявку')

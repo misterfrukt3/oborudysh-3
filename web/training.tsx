@@ -36,6 +36,7 @@ export default function Training() {
   const [saving, set] = useState(false)
   const [message, warn] = useState('')
   const [pick, choose] = useState<Moment>()
+  const [visit, setVisit] = useState<string>()
   if (!d) return <Loading error={error} retry={retry} />
   const general = d.times.filter((t) => !/-\d+$/.test(t.key))
   const visits = d.times.filter((t) => /-\d+$/.test(t.key))
@@ -47,6 +48,9 @@ export default function Training() {
     )
     if (result) {
       choose(undefined)
+      // Stay in the same room and open the exact visit, even when two
+      // resources display the same number on their cards.
+      setVisit(/^(?:start|return|late)-([1-9]\d*)$/.exec(time.key)?.[1])
       retry()
     }
   }
@@ -92,6 +96,11 @@ export default function Training() {
       <PageTitle title="Учебные часы" back>
         <Tag>Тестовая версия</Tag>
       </PageTitle>
+      {b.phoneRole && visit && (
+        <Button arrow onClick={() => go('booking/' + visit)}>
+          Открыть бронь по этому визиту
+        </Button>
+      )}
       <div className="cols">
         <div className="stack">
           <div className="panel stack">

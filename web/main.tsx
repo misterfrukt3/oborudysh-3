@@ -712,14 +712,16 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
       await saveBeforeSwitch()
       const chosen = await choosePhoneRole(alias)
       const sameRoom = b.training && b.training.generation === chosen.boot.training?.generation
-      const previous =
+      const priorRole =
         sameRoom && b.phoneRole !== alias && b.phoneRole !== 'self'
           ? {
               alias: b.phoneRole,
               route: /^(booking|chat|review|work|talk)\/[1-9]\d*$/.test(route) ? route : undefined,
             }
-          : undefined
-      installRole(chosen, target, previous)
+          : sameRoom && b.phoneRole === alias
+            ? previous
+            : undefined
+      installRole(chosen, target, priorRole)
     } catch (e) {
       gate.current = false
       setBusy(false)
@@ -966,6 +968,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
       />
     )
   if (!b) return <Splash error={error} retry={() => void login()} />
+  const hideRole = expired && !!b.phoneRole
   const shell: Shell = {
     b,
     route,
@@ -984,17 +987,19 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
   }
   return (
     <Ctx.Provider value={shell}>
-      <PhoneFrame>
-        {b.stage === 'member' ? (
-          <Member s={shell} />
-        ) : extra(route) ? (
-          <main className="work limited-work" data-screen={route}>
-            <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
-          </main>
-        ) : (
-          <Entry />
-        )}
-      </PhoneFrame>
+      {!hideRole && (
+        <PhoneFrame>
+          {b.stage === 'member' ? (
+            <Member s={shell} />
+          ) : extra(route) ? (
+            <main className="work limited-work" data-screen={route}>
+              <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
+            </main>
+          ) : (
+            <Entry />
+          )}
+        </PhoneFrame>
+      )}
       {picker && b.phoneRole && !expired && (
         <PhoneRoles
           close={() => !gate.current && showPicker(false)}
@@ -1002,7 +1007,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
           previous={previous}
         />
       )}
-      {leaving && (
+      {!hideRole && leaving && (
         <Modal title="Выйти без сохранения?" close={() => leave('')}>
           <p>Изменения настроек останутся только на этом экране.</p>
           <Button kind="secondary" onClick={() => leave('')}>
@@ -1019,7 +1024,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
           </Button>
         </Modal>
       )}
-      {help && <HelpDialog close={() => showHelp(false)} />}
+      {!hideRole && help && <HelpDialog close={() => showHelp(false)} />}
       {(offline || unstable) && !expired && (
         <div className="offline" role="status">
           {offline ? (
@@ -1032,7 +1037,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
           )}
         </div>
       )}
-      {hint && (
+      {!hideRole && hint && (
         <div className="toast" role="status" onClick={() => setHint('')}>
           {hint}
         </div>
@@ -1042,9 +1047,9 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
           {b.phoneRole && b.phoneRole !== 'self' ? (
             <>
               <p>
-                У роли закончился сеанс. Если личный сеанс тоже завершён, открой приложение заново в
-                Telegram.
+                Учебный сеанс завершён. Вернись к личному профилю или заново открой приложение из меню бота.
               </p>
+              {hint && <p role="status">{hint}</p>}
               <Button
                 onClick={async () => {
                   try {
