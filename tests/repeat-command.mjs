@@ -29,7 +29,10 @@ export async function repeatCommand(
     await button.waitFor()
     await button.scrollIntoViewIfNeeded()
     await page.waitForTimeout(460)
-    const request = page.waitForRequest(isWrite, { timeout: 15000 })
+    // Wait for a usable control before starting the network deadline. The
+    // action itself still runs exactly once and has to start a real request.
+    if (touch) await button.tap({ trial: true })
+    else await button.click({ trial: true })
     // Playwright can scroll before the click. Replay the real press (including touch rounding).
     await button.evaluate((el) => {
       delete window.repeatPoint
@@ -45,7 +48,10 @@ export async function repeatCommand(
     const press = (delay = 0) =>
       touch ? page.touchscreen.tap(point.x, point.y) : page.mouse.click(point.x, point.y, { delay })
     try {
-      await Promise.all([request, touch ? button.tap() : button.click()])
+      await Promise.all([
+        page.waitForRequest(isWrite, { timeout: 15000 }),
+        touch ? button.tap() : button.click(),
+      ])
       point = await page.evaluate(() => window.repeatPoint)
       assert(point, endpoint)
       await press()
