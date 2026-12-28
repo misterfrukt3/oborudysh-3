@@ -101,6 +101,19 @@ try {
     await tap(p, p.locator('.wk-check').first())
     assert(await button(p, 'Принять комплект').isDisabled())
     await shot(p)
+    await tap(p, 'Убрать снимок 1')
+    await p.locator('.wk-frame').waitFor({ state: 'detached' })
+    assert(await button(p, 'Принять комплект').isDisabled())
+    await tap(p, 'Добавить учебный снимок')
+    const sample = p.locator('.wk-frame img')
+    await sample.waitFor()
+    assert.equal(
+      await sample.evaluate(async (img) => {
+        await img.decode()
+        return img.naturalWidth
+      }),
+      560,
+    )
     await tap(p, 'Принять комплект')
     await seen(p, 'Проверка завершена. Бронь закрыта.')
     await openPicker(p)

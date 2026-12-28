@@ -1,6 +1,6 @@
 import { tabStorage } from './tabStorage'
 import { useEffect, useRef, useState } from 'react'
-import { Camera, Images, RefreshCw, Trash2 } from 'lucide-react'
+import { Camera, FlaskConical, Images, RefreshCw, Trash2 } from 'lucide-react'
 import { command, asError } from './api'
 import { Button, Notice, useApp, useLoad } from './ui'
 import { Surface, type Card } from './work-common'
@@ -60,6 +60,28 @@ async function shrink(file: File) {
   }
 }
 
+// Цветовая шкала для учебной сдачи без доступа к камере или галерее.
+function samplePhoto(number: number, frame: number) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 560
+  canvas.height = 320
+  const ctx = canvas.getContext('2d', { alpha: false })
+  if (!ctx) throw Error('Не удалось подготовить учебный снимок.')
+  ctx.fillStyle = '#211e35'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  const colors = ['#edeafa', '#ffd467', '#73e6f9', '#77dc96', '#c19aff', '#ff737b', '#6767ec']
+  colors.forEach((color, i) => {
+    ctx.fillStyle = color
+    ctx.fillRect(i * 80, 0, 80, 190)
+  })
+  ctx.fillStyle = '#ffffff'
+  ctx.font = 'bold 34px sans-serif'
+  ctx.fillText('Учебный снимок', 24, 246)
+  ctx.font = '24px sans-serif'
+  ctx.fillText('Бронь №' + number + '   ·   Кадр ' + frame, 24, 289)
+  return canvas.toDataURL('image/png')
+}
+
 // Храним только не подтверждённые сервером кадры этой вкладки, если браузер позволяет.
 function cache(key: string, images?: string[]) {
   try {
@@ -93,7 +115,8 @@ export function usePictures(card: Card, purpose: string) {
     setWaiting(next)
     cache(key, next)
   }
-  const process = async (files: File[] = [], remove?: number) => {
+  const training = b.demo && b.training && b.phoneRole && b.phoneRole !== 'self'
+  const process = async (files: (File | 'sample')[] = [], remove?: number) => {
     if (gate.current || busy) return
     gate.current = true
     setError('')
@@ -110,7 +133,12 @@ export function usePictures(card: Card, purpose: string) {
         throw Error('Доступно снимков — ' + card.limit + '. Убери лишние кадры.')
       for (const file of files) {
         setProgress('Готовим снимки…')
-        queue = [...queue, await shrink(file)]
+        if (file === 'sample' && !training) return
+        const image =
+          file === 'sample'
+            ? samplePhoto(card.number, Math.max(0, ...ready) + queue.length + 1)
+            : await shrink(file)
+        queue = [...queue, image]
         if (!active.current) return
         remember(queue)
       }
@@ -184,6 +212,11 @@ export function usePictures(card: Card, purpose: string) {
             </Button>
           </div>
         </>
+      )}
+      {training && ids.length + waiting.length < card.limit && (
+        <Button kind="secondary" disabled={disabled} onClick={() => void process(['sample'])}>
+          <FlaskConical size={18} /> Добавить учебный снимок
+        </Button>
       )}
       {ids.length + waiting.length < card.limit && (
         <div className="wk-choices">

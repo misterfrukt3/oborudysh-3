@@ -138,6 +138,7 @@ const run = async (engine, browser, width, theme) => {
     await page.screenshot({ path: resolve(root, prefix + '-' + label + '.png') })
   }
   const upload = async (interrupt = false) => {
+    assert.equal(await page.getByText('Добавить учебный снимок', { exact: true }).count(), 0)
     const picture = await page.evaluate(() => {
       const c = document.createElement('canvas')
       c.width = 128
