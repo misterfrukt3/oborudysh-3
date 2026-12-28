@@ -2,6 +2,7 @@ import { objectLink } from './api'
 import { useEffect, useMemo, useState } from 'react'
 import {
   CalendarPlus,
+  CalendarRange,
   Camera,
   ChevronRight,
   ClipboardCheck,
@@ -9,6 +10,7 @@ import {
   Layers3,
   MessageCircle,
   Repeat2,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { Button, Loading, Modal, Notice, PageTitle, Tag, useApp, useLoad, date, fullName } from './ui'
 import { ReadMore, TextField, useFilter } from './fields'
@@ -17,6 +19,7 @@ import {
   type Brief,
   type CartSnapshot,
   cartDraft,
+  caption,
   type Counters,
   type Kind,
   type Period,
@@ -27,7 +30,7 @@ import {
   periodLength,
   titleSlot,
 } from './bookingTypes'
-import { SummaryCard, visitText } from './bookingHome'
+import { CompactBooking, SummaryCard, visitText } from './bookingHome'
 import { When, initialCart, usePlanning } from './planning'
 import { SaveKit } from './gearParts'
 import { type Assignment, AssignmentPreview, assignmentSlot, useQuery } from './tasksCommon'
@@ -44,6 +47,15 @@ export function Mine() {
     [after, start] = useFilter('mine.after', ''),
     [before, end] = useFilter('mine.before', '')
   const [filtering, filter] = useFilter('mine.filters', false)
+  const filters = [q, type, status, after, before].filter(Boolean).length
+  function resetFilters() {
+    start('')
+    end('')
+    kind('')
+    mark('')
+    setQ('')
+  }
+  const today = caption(b.now, { weekday: 'short', day: 'numeric', month: 'long' })
   const query = { history, q, kind: type, state: status, after, before }
   const context = JSON.stringify([b.me.id, query])
   const request = context + ':' + b.revision
@@ -88,101 +100,115 @@ export function Mine() {
     if (other && !item.linked) ordered.set(other.number, other)
   }
   return (
-    <div className="wide stack">
-      <PageTitle title="Мои брони" />
-      <div className="tab-strip">
+    <div className="wide stack bk-mine">
+      <PageTitle title="Мои брони">
+        <time className="bk-today" dateTime={b.now}>
+          <CalendarRange aria-hidden="true" size={15} />
+          {today[0].toLocaleUpperCase('ru') + today.slice(1)}
+        </time>
+      </PageTitle>
+      <div className="bk-tools">
+        <div className="tab-strip">
+          <button
+            aria-pressed={!history}
+            onClick={() => {
+              mark('')
+              go('mine', true)
+            }}
+          >
+            Активные
+          </button>
+          <button
+            aria-pressed={history}
+            onClick={() => {
+              mark('')
+              go('archive', true)
+            }}
+          >
+            История
+          </button>
+        </div>
         <button
-          aria-pressed={!history}
-          onClick={() => {
-            mark('')
-            go('mine', true)
-          }}
+          type="button"
+          className="bk-filters"
+          aria-label="Фильтры"
+          title="Поиск и фильтры"
+          aria-expanded={filtering}
+          aria-controls="bk-search"
+          onClick={() => filter(!filtering)}
         >
-          Активные
-        </button>
-        <button
-          aria-pressed={history}
-          onClick={() => {
-            mark('')
-            go('archive', true)
-          }}
-        >
-          История
+          <SlidersHorizontal aria-hidden="true" size={17} />
+          <span>Фильтры</span>
+          {!!filters && <strong>{filters}</strong>}
         </button>
       </div>
-      <div className="panel stack">
-        <div className="rent-search">
-          <TextField
-            label="Поиск по броням"
-            search
-            value={q}
-            onChange={setQ}
-            placeholder="Номер, оборудование или мероприятие"
-          />
-          <Button kind="secondary" aria-expanded={filtering} onClick={() => filter(!filtering)}>
-            Фильтры
-          </Button>
-        </div>
+      <div id="bk-search" className="panel stack" hidden={!filtering}>
         {filtering && (
-          <div className="rent-filter">
-            <label className="field">
-              Раздел
-              <select value={type} onChange={(e) => kind(e.target.value)}>
-                <option value="">Все</option>
-                {Object.entries(kinds).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              Состояние
-              <select value={status} onChange={(e) => mark(e.target.value)}>
-                <option value="">Все</option>
-                {Object.entries(labels).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              С<input type="date" value={after} onChange={(e) => start(e.target.value)} />
-            </label>
-            <label className="field">
-              По
-              <input type="date" value={before} onChange={(e) => end(e.target.value)} />
-            </label>
-            <button
-              className="textlink"
-              onClick={() => {
-                start('')
-                end('')
-                kind('')
-                mark('')
-                setQ('')
-              }}
-            >
-              Сбросить
-            </button>
-          </div>
+          <>
+            <TextField
+              label="Поиск по броням"
+              search
+              value={q}
+              onChange={setQ}
+              placeholder="Номер, оборудование или мероприятие"
+            />
+            <div className="rent-filter">
+              <label className="field">
+                Раздел
+                <select value={type} onChange={(e) => kind(e.target.value)}>
+                  <option value="">Все</option>
+                  {Object.entries(kinds).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                Состояние
+                <select value={status} onChange={(e) => mark(e.target.value)}>
+                  <option value="">Все</option>
+                  {Object.entries(labels).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                С<input type="date" value={after} onChange={(e) => start(e.target.value)} />
+              </label>
+              <label className="field">
+                По
+                <input type="date" value={before} onChange={(e) => end(e.target.value)} />
+              </label>
+              <button type="button" className="textlink" onClick={resetFilters}>
+                Сбросить
+              </button>
+            </div>
+          </>
         )}
       </div>
       {!error && ordered.size > 0 && (
-        <div className="my-grid">
+        <div className="my-grid bk-list">
           {Array.from(ordered.values(), (r) => (
-            <SummaryCard key={r.number} row={r} unread={counts?.bookings[r.number]} />
+            <CompactBooking key={r.number} row={r} unread={counts?.bookings[r.number]} />
           ))}
         </div>
       )}
       {pending || error ? (
         <Loading error={pending ? undefined : error} retry={retry} />
       ) : !ordered.size ? (
-        <div className="panel stack">
-          <h2>{history ? 'Здесь пока нет завершённых броней' : 'Нет подходящих заявок'}</h2>
-          <p>Проверь фильтры или подбери технику для съёмки.</p>
-          <Button onClick={() => go('catalog')}>Подобрать технику</Button>
+        <div className="bk-blank bk-empty">
+          <CalendarRange aria-hidden="true" size={26} />
+          <h2>{history && !filters ? 'Здесь пока нет завершённых броней' : 'Нет подходящих заявок'}</h2>
+          {filters ? (
+            <Button kind="secondary" onClick={resetFilters}>
+              Сбросить фильтры
+            </Button>
+          ) : (
+            <Button onClick={() => go('catalog')}>Подобрать технику</Button>
+          )}
         </div>
       ) : current?.next && count >= desired ? (
         <Button kind="secondary" onClick={() => saveDepth({ key: context, count: count + 1 })}>
@@ -777,6 +803,63 @@ function TeamActions({
   )
 }
 
+function BookingContents({ r }: { r: Booking }) {
+  const gear = r.kind === 'equipment'
+  const items = Object.entries(r.items)
+  function item([key, count]: [string, number]) {
+    const model = r.mine && r.modelInfo?.[key]
+    return (
+      <div key={key} className={r.mine ? 'bk-model' : 'row'}>
+        {r.mine && (
+          <span className="bk-thumb">
+            {model && model.photo ? (
+              <img alt="" src={model.photo} />
+            ) : (
+              <Camera size={22} aria-hidden="true" />
+            )}
+          </span>
+        )}
+        <div>
+          <b>{r.models[key] || 'Модель №' + key}</b>
+          {model && model.category && <small>{model.category}</small>}
+        </div>
+        <Tag>{count} шт.</Tag>
+      </div>
+    )
+  }
+  const fold = r.mine && items.length > 4
+  return (
+    <section className={r.mine ? 'bk-contents' : 'stack'}>
+      <h2>{gear ? (r.mine ? 'Состав заявки' : 'Состав') : 'Подготовка студии'}</h2>
+      {gear ? (
+        <>
+          {(fold ? items.slice(0, 3) : items).map(item)}
+          {fold && (
+            <details>
+              <summary>
+                Остальной состав · {items.length - 3}
+                <ChevronRight size={16} aria-hidden="true" />
+              </summary>
+              {items.slice(3).map(item)}
+            </details>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="tags">
+            {r.needs.length ? (
+              r.needs.map((x) => <Tag key={x}>{x}</Tag>)
+            ) : (
+              <p>Без дополнительных пожеланий</p>
+            )}
+          </div>
+          {r.assistance && <ReadMore text={r.assistance} />}
+        </>
+      )}
+    </section>
+  )
+}
+
 export default function BookingCard({ id }: { id: number }) {
   const { b, busy, go, send, toast } = useApp()
   const info = useLoad<Booking>('/rental/booking/' + id, b.revision)
@@ -818,147 +901,220 @@ export default function BookingCard({ id }: { id: number }) {
     }
     return false
   }
+  const reference = kinds[r.kind] + ' №' + r.displayNo
+  const waiting = r.label === 'Ожидает согласования'
+  const caution = r.action || r.status === 'correction' || r.reconfirm.length > 0
+  const problem = r.urgent || r.status === 'problem'
+  const label = (
+    <Tag tone={r.status === 'approved' || r.status === 'closed' ? 'good' : 'accent'}>{r.label}</Tag>
+  )
+  const actions = (
+    <>
+      {r.mine ? (
+        <div
+          className={
+            'bk-guidance' +
+            (problem
+              ? ' bk-alert'
+              : caution
+                ? ' bk-attention'
+                : r.approved && !r.closed
+                  ? ' bk-approved'
+                  : '')
+          }
+          role="status"
+        >
+          <h3>
+            {waiting
+              ? r.label
+              : problem && r.status === 'issued'
+                ? gear
+                  ? 'Возврат просрочен'
+                  : 'Сдача просрочена'
+                : r.closed
+                  ? 'Итог'
+                  : 'Что дальше'}
+          </h3>
+          <p>{r.next}</p>
+        </div>
+      ) : (
+        <Notice tone={r.approved ? 'success' : 'info'}>{r.next}</Notice>
+      )}
+      {r.reason && !r.closed && <ReadMore text={r.reason} />}
+      {r.approved && <small>Согласована {date(r.approved)}</small>}
+      {!r.closed &&
+        (['opener', 'receiver'] as const).map((slot) => {
+          const contact = slot === 'opener' ? r.opening : r.receiving
+          return (
+            <div key={slot} className="visit-contact">
+              <span>{titleSlot(r.kind, slot)}</span>
+              <div>
+                <b>{visitText(r, slot, contact?.name || null)}</b>
+                {!!contact?.username && <small>@{contact.username}</small>}
+              </div>
+            </div>
+          )
+        })}
+      {!r.mine && r.note && (
+        <>
+          <b>Комментарий</b>
+          <ReadMore text={r.note} />
+        </>
+      )}
+      {r.responsible && <Tag>Ответственный за медиа</Tag>}
+      {r.offer && (
+        <div className="subcard stack">
+          <h3>Предложен перенос</h3>
+          <ReadMore text={r.offer.reason} />
+          {r.offer.options.map((o, i) => {
+            const same = o.kind === r.kind,
+              rule = o.kind === 'equipment' ? null : policy?.data[o.kind]
+            const needs = rule ? r.needs.filter((x) => rule.needs.includes(x)) : r.needs
+            return (
+              <div key={i} className="stack tight">
+                <b>
+                  {kinds[o.kind]} · {period(o)}
+                </b>
+                {!same && rule && (
+                  <>
+                    <p>{rule.equipment}</p>
+                    {needs.length !== r.needs.length && (
+                      <p>Без опций · {r.needs.filter((x) => !needs.includes(x)).join(', ')}</p>
+                    )}
+                  </>
+                )}
+                {r.mine && (
+                  <Button
+                    disabled={busy}
+                    onClick={() => void act('accept_offer', { index: i, ...(gear ? {} : { needs }) })}
+                  >
+                    Принять время
+                  </Button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      {r.canEdit && (
+        <Button kind="secondary" arrow onClick={() => go('amend/' + id)}>
+          {r.status === 'correction' ? 'Исправить заявку' : 'Изменить заявку'}
+        </Button>
+      )}
+      {!r.closed && ['issued', 'approved', 'returned', 'problem'].includes(r.status) && (
+        <Button arrow onClick={() => go('work/' + id)}>
+          <ClipboardCheck size={18} />
+          {r.staff
+            ? gear && r.status === 'approved'
+              ? 'Собрать комплект и выдать'
+              : 'Выдача и приём'
+            : r.canReturn
+              ? gear
+                ? 'Вернуть оборудование'
+                : 'Сдать студию'
+              : 'Передача и возврат'}
+        </Button>
+      )}
+      <Button kind="secondary" onClick={() => go('chat/' + id)}>
+        <MessageCircle size={18} />
+        Чат заявки {counts?.bookings?.[r.number] ? '· ' + counts.bookings[r.number] : ''}
+      </Button>
+      {r.approved && !r.closed && <CalendarLinks r={r} />}
+      {r.status === 'cancelled' && (
+        <Notice>Если добавлял бронь в календарь, удали сохранённую запись вручную.</Notice>
+      )}
+      {r.status === 'cancelled' &&
+        r.links
+          .filter((linked) => linked.canCancel)
+          .map((linked) => (
+            <div key={linked.number} className="subcard stack">
+              <b>
+                {kinds[linked.kind]} №{linked.displayNo} остаётся в силе
+              </b>
+              <small>{period(linked)}</small>
+              <p>Отменить и эту бронь? Открой её и подтверди отмену отдельно.</p>
+              <Button kind="secondary" arrow onClick={() => go('booking/' + linked.number)}>
+                Открыть для отмены №{linked.displayNo}
+              </Button>
+            </div>
+          ))}
+      {r.canCancel && (
+        <Button kind="danger" onClick={() => open('cancel')}>
+          Отменить заявку
+        </Button>
+      )}
+    </>
+  )
   return (
-    <div className="wide stack rent-page">
-      <PageTitle title={kinds[r.kind] + ' №' + r.displayNo} back share={'booking/' + id}>
-        <Tag tone={r.status === 'approved' || r.status === 'closed' ? 'good' : 'accent'}>{r.label}</Tag>
+    <div className={'wide stack rent-page' + (r.mine ? ' bk-detail' : '')}>
+      <PageTitle title={r.mine ? 'Моя бронь' : reference} back share={'booking/' + id}>
+        {!r.mine && label}
       </PageTitle>
       <div className="cols">
         <div className="stack">
-          <div className="panel stack">
-            <div>
+          <div className="panel stack bk-overview-panel">
+            {r.mine && (
+              <div className="row bk-detail-head">
+                <h2>{reference}</h2>
+                <Tag
+                  tone={
+                    problem
+                      ? 'negative'
+                      : caution
+                        ? 'attention'
+                        : waiting
+                          ? 'plain'
+                          : r.status === 'approved' || r.status === 'closed'
+                            ? 'good'
+                            : 'accent'
+                  }
+                >
+                  {waiting ? 'На проверке' : r.label}
+                </Tag>
+              </div>
+            )}
+            <div className="bk-detail-title">
               <h2>{r.title}</h2>
               <small>
                 {r.org}
-                {r.purpose ? ' · ' + r.purpose : ''}
+                {!r.mine && r.purpose ? ' · ' + r.purpose : ''}
               </small>
             </div>
             <div className="time-box">
-              <Clock3 size={22} />
+              {r.mine ? <CalendarRange size={20} aria-hidden="true" /> : <Clock3 size={22} />}
               <div>
-                <b>{period(r)}</b>
+                <b>
+                  {period(r)}
+                  {r.mine && ' мск'}
+                </b>
                 <small>Москва · {periodLength(r)}</small>
               </div>
             </div>
-            <Notice tone={r.approved ? 'success' : 'info'}>{r.next}</Notice>
-            {r.reason && !r.closed && <ReadMore text={r.reason} />}
-            {r.approved && <small>Согласована {date(r.approved)}</small>}
-            {!r.closed &&
-              (['opener', 'receiver'] as const).map((slot) => {
-                const contact = slot === 'opener' ? r.opening : r.receiving
-                return (
-                  <div key={slot} className="visit-contact">
-                    <span>{titleSlot(r.kind, slot)}</span>
-                    <div>
-                      <b>{visitText(r, slot, contact?.name || null)}</b>
-                      {!!contact?.username && <small>@{contact.username}</small>}
-                    </div>
-                  </div>
-                )
-              })}
-            {r.note && (
+            {r.mine ? (
               <>
-                <b>Комментарий</b>
-                <ReadMore text={r.note} />
-              </>
-            )}
-            {r.responsible && <Tag>Ответственный за медиа</Tag>}
-            {r.offer && (
-              <div className="subcard stack">
-                <h3>Предложен перенос</h3>
-                <ReadMore text={r.offer.reason} />
-                {r.offer.options.map((o, i) => {
-                  const same = o.kind === r.kind,
-                    rule = o.kind === 'equipment' ? null : policy?.data[o.kind]
-                  const needs = rule ? r.needs.filter((x) => rule.needs.includes(x)) : r.needs
-                  return (
-                    <div key={i} className="stack tight">
-                      <b>
-                        {kinds[o.kind]} · {period(o)}
-                      </b>
-                      {!same && rule && (
-                        <>
-                          <p>{rule.equipment}</p>
-                          {needs.length !== r.needs.length && (
-                            <p>Без опций · {r.needs.filter((x) => !needs.includes(x)).join(', ')}</p>
-                          )}
-                        </>
-                      )}
-                      {r.mine && (
-                        <Button
-                          disabled={busy}
-                          onClick={() => void act('accept_offer', { index: i, ...(gear ? {} : { needs }) })}
-                        >
-                          Принять время
-                        </Button>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-            {error && <Notice tone="error">{error}</Notice>}
-            {r.canEdit && (
-              <Button kind="secondary" arrow onClick={() => go('amend/' + id)}>
-                {r.status === 'correction' ? 'Исправить заявку' : 'Изменить заявку'}
-              </Button>
-            )}
-            {!r.closed && ['issued', 'approved', 'returned', 'problem'].includes(r.status) && (
-              <Button arrow onClick={() => go('work/' + id)}>
-                <ClipboardCheck size={18} />
-                {r.staff
-                  ? gear && r.status === 'approved'
-                    ? 'Собрать комплект и выдать'
-                    : 'Выдача и приём'
-                  : r.canReturn
-                    ? gear
-                      ? 'Вернуть оборудование'
-                      : 'Сдать студию'
-                    : 'Передача и возврат'}
-              </Button>
-            )}
-            <Button kind="secondary" onClick={() => go('chat/' + id)}>
-              <MessageCircle size={18} />
-              Чат заявки {counts?.bookings?.[r.number] ? '· ' + counts.bookings[r.number] : ''}
-            </Button>
-            {r.approved && !r.closed && <CalendarLinks r={r} />}
-            {r.status === 'cancelled' && (
-              <Notice>Если добавлял бронь в календарь, удали сохранённую запись вручную.</Notice>
-            )}
-            {r.status === 'cancelled' &&
-              r.links
-                .filter((linked) => linked.canCancel)
-                .map((linked) => (
-                  <div key={linked.number} className="subcard stack">
-                    <b>
-                      {kinds[linked.kind]} №{linked.displayNo} остаётся в силе
-                    </b>
-                    <small>{period(linked)}</small>
-                    <p>Отменить и эту бронь? Открой её и подтверди отмену отдельно.</p>
-                    <Button kind="secondary" arrow onClick={() => go('booking/' + linked.number)}>
-                      Открыть для отмены №{linked.displayNo}
-                    </Button>
+                {r.purpose && <small className="bk-purpose">Цель съёмки · {r.purpose}</small>}
+                <BookingContents r={r} />
+                {r.note && (
+                  <div className="bk-comment">
+                    <small>Комментарий</small>
+                    <ReadMore text={r.note} />
                   </div>
-                ))}
-            {r.canCancel && (
-              <Button kind="danger" onClick={() => open('cancel')}>
-                Отменить заявку
-              </Button>
+                )}
+              </>
+            ) : (
+              actions
             )}
           </div>
-          {r.staff && <TeamActions r={r} open={open} act={act} />}
+          {!r.mine && r.staff && <TeamActions r={r} open={open} act={act} />}
         </div>
         <div className="stack">
-          <div className="panel stack">
-            <h2>{gear ? 'Состав' : 'Подготовка студии'}</h2>
+          {r.mine && <div className="panel stack bk-actions">{actions}</div>}
+          {r.mine && r.staff && <TeamActions r={r} open={open} act={act} />}
+          <div className="panel stack bk-followup">
+            {!r.mine && <BookingContents r={r} />}
             {gear ? (
               <>
-                {Object.entries(r.items).map(([k, v]) => (
-                  <div key={k} className="row">
-                    <b>{r.models[k] || 'Модель №' + k}</b>
-                    <Tag>{v} шт.</Tag>
-                  </div>
-                ))}
                 {r.mine && (
                   <>
                     <Button kind="secondary" onClick={() => setKit(true)}>
@@ -976,14 +1132,6 @@ export default function BookingCard({ id }: { id: number }) {
               </>
             ) : (
               <>
-                <div className="tags">
-                  {r.needs.length ? (
-                    r.needs.map((x) => <Tag key={x}>{x}</Tag>)
-                  ) : (
-                    <p>Без дополнительных пожеланий</p>
-                  )}
-                </div>
-                {r.assistance && <ReadMore text={r.assistance} />}
                 {r.mine && !r.closed && (
                   <>
                     <Button onClick={() => setCopy('catalog')}>

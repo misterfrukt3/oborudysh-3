@@ -217,7 +217,7 @@ async function scenario(browser, engine, width, theme, kind) {
       const member = await page('member#profile')
       await text(member, 'Доступ закрыт').waitFor()
       await act(s, 'Назад')
-      await h1(s, 'Пользователи')
+      await h1(s, 'Участники')
       await act(s, s.locator('button.list-item').filter({ hasText: 'Ясная София' }))
       await act(s, 'Изменить административные права')
       await s.getByRole('checkbox', { name: 'Глава' }).check()

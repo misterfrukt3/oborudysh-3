@@ -233,7 +233,9 @@ def preview(c, b):
             before=(sc.parse_day(b["before"]) + sc.DAY if b.get("before") else None),
         )
     kind = b.get("kind")
-    filters = ("view", "q", "category", "page") if kind == "equipment" else ()
+    filters = ("view", "q", "category", "page", "onlyFree") if kind == "equipment" else ("week",)
+    if "week" in b and type(b["week"]) is not bool:
+        bad()
     only(
         b,
         "kind",
@@ -284,10 +286,13 @@ def preview(c, b):
         model_id = key(b["model"]) if b.get("model") is not None else None
         view = b.get("view", "catalog")
         page = b.get("page", 0)
+        only_free = b.get("onlyFree", False)
+        if type(only_free) is not bool or (only_free and start is None):
+            bad("Для фильтра свободной техники укажи выдачу и возврат.")
         if view not in ("catalog", "cart", "kits") or type(page) is not int or not 0 <= page <= 1000000:
             bad()
         if (view != "catalog" or model_id is not None) and any(
-            k in b for k in ("q", "category", "page")
+            k in b for k in ("q", "category", "page", "onlyFree")
         ):
             bad()
         data.update(
@@ -300,6 +305,7 @@ def preview(c, b):
                 items=items,
                 model_id=model_id,
                 page=page,
+                only_free=only_free,
                 query=limited(b.get("q", ""), 100, "search"),
                 category=limited(b.get("category", ""), 100, "category"),
             )
@@ -309,6 +315,30 @@ def preview(c, b):
     else:
         d = sc.parse_day(b["day"]) if b.get("day") else sc.midnight(start or c.now)
         data["rooms"] = {k: sc.studio_day(c, k, d, exclude=exclude, user=user) for k in sc.ROOMS}
+        if b.get("week"):
+            # A single snapshot for the strip. Only the selected day may include
+            # entitled details. Never expose a title or a staff reason on the strip.
+            monday = d - sc.moscow(d).weekday() * sc.DAY
+            week = {}
+            for offset in range(7):
+                day = monday + offset * sc.DAY
+                rooms = {}
+                for room in sc.ROOMS:
+                    daily = (
+                        data["rooms"][room]
+                        if d == day
+                        else sc.studio_day(c, room, day, exclude=exclude, user=user)
+                    )
+                    rooms[room] = {
+                        "hours": daily["hours"],
+                        "free": daily["free"],
+                        "busy": [
+                            {key: block[key] for key in ("start", "end", "gap", "blocked", "mine")}
+                            for block in daily["busy"]
+                        ],
+                    }
+                week[sc.moscow(day).date().isoformat()] = rooms
+            data["week"] = week
         if start and data["error"]:
             data["suggestions"] = studio_suggestions(
                 c, kind, start, end - start, access.rights(c, user), exclude

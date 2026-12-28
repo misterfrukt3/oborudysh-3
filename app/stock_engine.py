@@ -381,8 +381,8 @@ def catalog(
     return result
 
 
-def _page(c, start, end, page, query, category):
-    """Select IDs before loading stock, images or the reservation timeline."""
+def _page(c, start, end, page, query, category, only_free, items, options):
+    """Public search and category first. Only the free filter needs stock before paging."""
     terms = [t for word in unicodedata.normalize("NFKC", query).split() if (t := fold(word))]
     needle = "".join(terms)
     # The unfiltered view needs only the public category and model identifiers.
@@ -395,6 +395,7 @@ def _page(c, start, end, page, query, category):
     categories = {}
     offset = page * PAGE_SIZE
     ids = []
+    candidates = set()
     total = 0
     for row in c.sql(f"""SELECT m.id, m.category_id, a.name AS category, m.published, m.archived, a.visible {fields}
           FROM models m JOIN stock_categories a ON a.id=m.category_id
@@ -410,9 +411,29 @@ def _page(c, start, end, page, query, category):
             haystack = fold(unicodedata.normalize("NFKC", text))
             if needle not in haystack and not all(len(t) > 1 and t in haystack for t in terms):
                 continue
+        if only_free:
+            candidates.add(row["id"])
+            continue
         if offset <= total < offset + PAGE_SIZE:
             ids.append(row["id"])
         total += 1
+    rows = None
+    if only_free:
+        # Exactly one interval snapshot, including the cart outside this search. Keep a
+        # short or denied line in the basket, never count it as a free search result.
+        basket = {int(k) for k in items}
+        rows = catalog(c, start, end, **options, selected=candidates | basket, summary=True)
+        available = [
+            row["id"]
+            for row in rows
+            if row["id"] in candidates
+            and row["allowed"]
+            and row["available"] >= items.get(str(row["id"]), 1)
+        ]
+        total = len(available)
+        ids = available[offset : offset + PAGE_SIZE]
+        selected = basket | set(ids)
+        rows = [row for row in rows if row["id"] in selected]
     return {
         "categories": list(categories),
         "page": page,
@@ -421,7 +442,8 @@ def _page(c, start, end, page, query, category):
         "ids": ids,
         "category": category,
         "query": query,
-    }
+        **({"onlyFree": True} if only_free else {}),
+    }, rows
 
 
 def _accessories(c, entries):
@@ -442,23 +464,53 @@ def _accessories(c, entries):
     }
 
 
-def public_catalog(c, start, end, options, *, view, items, model_id, page, query, category):
+def _page_compatibility(entries, items, ids):
+    """Hints contain counts only. Avoid conclusions about a partly hidden selection."""
+    if not items.keys() <= {str(item["id"]) for item in entries}:
+        return {}
+    cameras = [item for item in entries if item["kind"] == "camera" and str(item["id"]) in items]
+    if not cameras or any(not item["allowed"] for item in cameras):
+        return {}
+    hints = {}
+    for model in entries:
+        if model["id"] not in ids or not model["allowed"]:
+            continue
+        field = {"lens": "mount", "battery": "battery"}.get(model["kind"])
+        if field and model[field] and all(cam[field] for cam in cameras):
+            hints[str(model["id"])] = {
+                "matched": sum(cam[field] == model[field] for cam in cameras),
+                "cameras": len(cameras),
+            }
+    return hints
+
+
+def public_catalog(
+    c, start, end, options, *, view, items, model_id, page, query, category, only_free=False
+):
     selected = {int(k) for k in items}
     result = {}
+    models = None
     if model_id is not None:
         selected.add(model_id)
     elif view == "catalog":
-        result["catalog"] = _page(c, start, end, page, query, category)
+        result["catalog"], models = _page(
+            c, start, end, page, query, category, only_free, items, options
+        )
         selected.update(result["catalog"]["ids"])
-    models = catalog(
-        c,
-        start,
-        end,
-        **options,
-        selected=None if view == "kits" else selected,
-        summary=True,
-        current=True,
-    )
+    if models is None:
+        models = catalog(
+            c,
+            start,
+            end,
+            **options,
+            selected=None if view == "kits" else selected,
+            summary=True,
+            current=True,
+        )
+    if "catalog" in result and items:
+        hints = _page_compatibility(models, items, result["catalog"]["ids"])
+        if hints:
+            result["catalog"]["compatibility"] = hints
     if view == "cart":
         extra = _accessories(c, models) - selected
         if extra:

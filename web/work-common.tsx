@@ -1,5 +1,6 @@
 import { tabStorage } from './tabStorage'
 import { useEffect, useState } from 'react'
+import { Package } from 'lucide-react'
 import type { Kind } from './bookingTypes'
 import { useApp } from './ui'
 
@@ -157,6 +158,18 @@ export type Card = {
 export type Send = (action: string, data?: Record<string, unknown>, message?: string) => Promise<boolean>
 export type Props = { card: Card; save: Send }
 export const label = (p: Piece) => p.name + (p.number ? ' №' + p.number : '')
+export function PieceImage({ src }: { src?: string }) {
+  const [unavailable, setUnavailable] = useState('')
+  return (
+    <span className="wk-piece-image" aria-hidden="true">
+      {src && src !== unavailable ? (
+        <img src={src} alt="" onError={() => setUnavailable(src)} />
+      ) : (
+        <Package size={20} />
+      )}
+    </span>
+  )
+}
 export const moment = (time: string) => new Date(Date.parse(time) + 10800000).toISOString().slice(0, 16)
 export const serverTime = (time: string) => time + ':00+03:00'
 

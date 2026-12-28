@@ -1,13 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { PhoneFrame, PhoneRoles, type PreviousRole } from './phoneRoles'
+import { PhoneFrame, PhoneRoles, PhoneSwitch, type PreviousRole } from './phoneRoles'
 import { saveBeforeSwitch } from './tabStorage'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowRight,
   ChevronRight,
   Home as HomeIcon,
-  LayoutGrid,
+  BriefcaseBusiness,
   CalendarDays,
   Moon,
   Sun,
@@ -39,7 +39,10 @@ import type { Boot, Command, Shell } from './types'
 import { HelpDialog } from './ui'
 import './style.css'
 import './rental.css'
-import { clearFilters, useInputLimits } from './fields'
+import './pilot227.css'
+import './home227.css'
+import './account227.css'
+import { clearFilters, forgetRouteFilters, useInputLimits } from './fields'
 const SimCommands = lazy(() => import('./simCommands'))
 const Training = lazy(() => import('./training'))
 const Rental = lazy(() => import('./rental'))
@@ -51,7 +54,7 @@ const Reports = lazy(() => import('./reports'))
 const talkPath = /^(ask(\/\d+)?|talk(\/(\d+|mine|inbox))?|chat\/\d+|broadcasts)$/
 const workPath = /^(work\/\d+|problems(\/\d+)?|work-settings)$/
 const taskPath =
-  /^(day(\/\d{4}-\d\d-\d\d(\/\d+)?)?|tasks(\/\d{4}-\d\d-\d\d)?|desk|week|state|orders(\/(first|repeat|check|priority|unclaimed))?|search(\/person\/\d+)?|board)$/
+  /^(day(\/\d{4}-\d\d-\d\d(\/(\d+|issue|receive))?)?|tasks(\/\d{4}-\d\d-\d\d)?|desk|week|state|orders(\/(first|repeat|check|priority|unclaimed|pending|correction|approved))?|search(\/person\/\d+)?|board)$/
 const reportPath = /^(reports|scores|digest|deliveries|reminders|inbox)$/
 const rentPath =
   /^(catalog|gear-time|gear-cart|gear-details|kits|model\/\d+|studio\/(626|628)(\/details)?|mine|archive|booking\/\d+|amend\/\d+|schedule)$/
@@ -107,6 +110,25 @@ function guard(e: MouseEvent) {
   if (e.type === 'click')
     Object.assign(previous, { at: time, x: e.clientX, y: e.clientY, element: target, action })
 }
+// Virtual keyboards and paste can edit a field without a keydown. A press
+// after an actual edit is a new intent, even at the previous button's position.
+document.addEventListener(
+  'input',
+  (event) => {
+    const field = event.target
+    if (
+      event.isTrusted &&
+      blockedPointer === null &&
+      (field instanceof HTMLTextAreaElement ||
+        (field instanceof HTMLInputElement &&
+          ['text', 'search', 'tel', 'number', 'time', 'date'].includes(field.type)))
+    ) {
+      previous.element = null
+      previous.at = -1000
+    }
+  },
+  true,
+)
 document.addEventListener('pointerdown', guard, true)
 document.addEventListener(
   'pointercancel',
@@ -450,6 +472,17 @@ function Member({ s }: { s: Shell }) {
     staffArea.test(route) ||
     route === 'talk/inbox' ||
     (b.rights.admin && (route === 'talk' || /^talk\/\d+$/.test(route)))
+  const tab = staff
+    ? 'admin'
+    : /^(mine|archive|booking|amend|chat|work)(\/|$)/.test(route)
+      ? 'mine'
+      : 'home'
+  const today = new Date(b.now).toLocaleDateString('ru-RU', {
+    timeZone: 'Europe/Moscow',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'long',
+  })
   const nav = (
     <nav aria-label="Основное меню">
       {[
@@ -457,12 +490,12 @@ function Member({ s }: { s: Shell }) {
           ['home', 'Главная', HomeIcon],
           ['mine', 'Мои брони', CalendarDays],
         ] as const),
-        ...(b.rights.admin ? [['admin', 'Админка', LayoutGrid] as const] : []),
+        ...(b.rights.admin ? [['admin', 'Админка', BriefcaseBusiness] as const] : []),
       ].map(([key, title, Icon]) => (
         <button
           key={key}
           type="button"
-          aria-current={(staff ? key === 'admin' : key === route) ? 'page' : undefined}
+          aria-current={tab === key ? 'page' : undefined}
           onClick={() => go(key)}
         >
           <Icon size={20} />
@@ -472,7 +505,7 @@ function Member({ s }: { s: Shell }) {
     </nav>
   )
   return (
-    <div className="app-shell" data-screen={route}>
+    <div className="app-shell" data-screen={route} data-phone-role={b.phoneRole || undefined}>
       <header className="apphead">
         <div className="wrap-head">
           <button type="button" className="brand-link" onClick={() => go('home')}>
@@ -480,15 +513,27 @@ function Member({ s }: { s: Shell }) {
           </button>
           {nav}
           <div className="user-tools">
-            <ThemeSwitch mini />
+            <span className="head-day">
+              <CalendarDays size={16} />
+              {today}
+            </span>
+            {b.phoneRole ? (
+              <PhoneSwitch inline />
+            ) : (
+              !['home', 'admin', 'mine', 'profile'].includes(route) && <ThemeSwitch mini />
+            )}
             <button
               type="button"
               className="identity-link"
               aria-label={'Профиль · ' + me.profile?.first}
               onClick={() => go('profile')}
             >
-              <span>{me.profile?.first}</span>
               <Avatar data={me.profile} photo={me.photo} />
+              <span className="identity-name">
+                {me.profile?.first}
+                {me.profile?.last ? ' ' + me.profile.last[0] + '.' : ''}
+              </span>
+              <ChevronRight className="identity-next" size={16} />
             </button>
           </div>
         </div>
@@ -529,7 +574,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
   const [error, setError] = useState<ApiError>(),
     [offline, setOffline] = useState(false),
     [unstable, setUnstable] = useState(false),
-    [hint, setHint] = useState('')
+    [hint, setHint] = useState<React.ReactNode>('')
   const offlineBefore = useRef(false)
   const lastChecked = useRef('')
   useEffect(() => {
@@ -549,7 +594,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
     ticket = useRef(0),
     bootRef = useRef<Boot | null>(initial || null)
   const anchor = useRef(new Map<string, number>())
-  const toast = useCallback((text: string) => {
+  const toast = useCallback((text: React.ReactNode) => {
     setHint(text)
     clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setHint(''), 4100)
@@ -585,7 +630,17 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
       if (old?.stage === 'waiting' && data.stage === 'member') {
         setRoute('home')
         put('home', true)
-        toast('Профиль подтверждён')
+        toast(
+          <>
+            Профиль подтверждён
+            {data.me.label && (
+              <>
+                {' '}
+                · <b>{data.me.label}</b>
+              </>
+            )}
+          </>,
+        )
       }
       bootRef.current = data
       setBoot(data)
@@ -653,6 +708,14 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
     }
     const area = document.querySelector<HTMLElement>('.work')
     if (area) anchor.current.set(from, area.scrollTop)
+    // Each dashboard number opens the exact set counted. A card's Back retains the current filters.
+    if (
+      from === 'admin' &&
+      /^(orders\/(pending|correction|approved)|day\/[^/]+\/(issue|receive))$/.test(dest)
+    ) {
+      forgetRouteFilters(dest)
+      anchor.current.delete(dest)
+    }
     if (from !== dest && !replace && !['home', 'admin', 'mine'].includes(dest)) {
       if (trail.current.at(-1) === dest) trail.current.pop()
       else trail.current = [...trail.current.slice(-15), from]

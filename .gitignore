@@ -37,6 +37,7 @@ test-results/
 # Частные ресурсы оформления подключаются при локальной сборке.
 web/public/art/*.webp
 web/public/art/*.png
+web/public/art/*.glb
 web/public/art/*.woff*
 web/local-fonts.css
 fixtures/welcome.png

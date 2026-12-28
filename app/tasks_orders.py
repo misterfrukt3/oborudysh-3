@@ -63,6 +63,29 @@ def person_view(u):
     }
 
 
+def applicants(c, body):
+    """Match the displayed number, which is unique within each resource."""
+    only(body, "view", "number", "resource")
+    number = body.get("number")
+    kind = body.get("resource", "")
+    if (
+        type(number) is not int
+        or not 1 <= number < 2**63
+        or kind not in ("", "equipment", "626", "628")
+    ):
+        bad()
+    # Restrict the projection to the active directory. No titles or contacts.
+    rows = c.all(
+        """SELECT DISTINCT b.user_id FROM bookings b JOIN users u ON u.id=b.user_id
+           WHERE u.verified IS NOT NULL AND u.archived IS NULL AND b.ref_no=?
+             AND (?='' OR b.kind=?) ORDER BY b.user_id""",
+        number,
+        kind,
+        kind,
+    )
+    return {"ids": [row["user_id"] for row in rows]}
+
+
 def search_users(c, needle):
     return [
         p

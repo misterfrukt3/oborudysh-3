@@ -1,16 +1,16 @@
 :root {
   --bg: #f6f4fc;
   --paper: #fff;
-  --ink: #25183b;
+  --ink: #241733;
   --text: #574e68;
-  --muted: #6b627b;
-  --edge: #e8e2f0;
-  --accent: #601dbd;
-  --solid: #6821cf;
-  --soft: #f0e9ff;
+  --muted: #64596f;
+  --edge: #e0dfe2;
+  --accent: #6122b4;
+  --solid: #6921ca;
+  --soft: #eae0f8;
   --field: #f7f4fd;
   --border: #b7aec8;
-  --shadow: 0 6px 26px #4320840a, 0 1px 5px #36195d05;
+  --shadow: 0 3px 6px #41168007, 0 7px 22px #4116800d;
   --deep: #bc94ff;
   --light: #f1e7ff;
   --star: #7026cb;
@@ -29,36 +29,36 @@
   --r: 24px;
   --gap: 16px;
   --height: var(--vh, 100dvh);
-  --content: min(1160px, 100%);
+  --content: min(1440px, 100%);
   --pad-sheet: clamp(20px, 6.15vw, 36px);
   font-family:
-    M,
+    system-ui,
     -apple-system,
     BlinkMacSystemFont,
     Arial,
     sans-serif;
   font-size: 15px;
   line-height: 1.45;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.022em;
   color: var(--ink);
-  font-weight: 510;
+  font-weight: 520;
   background: var(--bg);
   text-size-adjust: 100%;
   -webkit-text-size-adjust: 100%;
 }
 :root[data-theme='dark'] {
-  --bg: #100e18;
-  --paper: #1a1722;
-  --ink: #fcf9ff;
+  --bg: #08070c;
+  --paper: #191720;
+  --ink: #fff;
   --text: #d5cde4;
-  --muted: #b8aecb;
-  --edge: #383040;
-  --accent: #d2aaff;
-  --solid: #8032db;
-  --soft: #34224e;
+  --muted: #a8a7aa;
+  --edge: #39373f;
+  --accent: #c198ff;
+  --solid: #7c35de;
+  --soft: #271b3b;
   --field: #24202f;
   --border: #665978;
-  --shadow: 0 6px 28px #08011033;
+  --shadow: 0 4px 12px #0005, 0 9px 22px #0003;
   --deep: #321464;
   --light: #8249df;
   --wave: #d8bfff29;
@@ -814,6 +814,24 @@ summary > span:not(.glyph) {
 }
 .intro h1 {
   font-size: clamp(30px, 8.5vw, 41px);
+}
+.rental-glossary {
+  font-size: 15px;
+}
+.rental-glossary summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  font-weight: 700;
+  gap: 7px;
+  list-style: none;
+}
+.rental-glossary[open] svg {
+  transform: rotate(180deg);
+}
+.rental-glossary p + p {
+  margin-top: 10px;
 }
 .intro .intro-button {
   display: none;

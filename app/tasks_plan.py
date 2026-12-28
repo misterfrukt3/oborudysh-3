@@ -12,7 +12,7 @@ from .reports_config import date_id, options
 from .schedule import DAY, midnight, moscow, parse_day
 from .tasks_orders import PAGE
 
-FILTERS = ("all", "mine", "unclaimed", "review", "issues")
+FILTERS = ("all", "mine", "unclaimed", "review", "issues", "issue", "receive")
 RESOURCES = ("all", "equipment", "626", "628")
 
 
@@ -120,6 +120,31 @@ def render(c, a, times, desk):
     return v
 
 
+def equipment_visit(a):
+    if a.get("done") or a.get("to") or a["row"]["kind"] != "equipment":
+        return None
+    if a["action"] == "issue":
+        return "issue"
+    if a["action"] in ("return", "check"):
+        return "receive"
+    return None
+
+
+def overview(c):
+    # Derive the two visit counters and the linked lists from the same
+    # appointments. A booking can have both its visits on this day.
+    start = midnight(c.now)
+    snapshot = digest.snapshot(c)
+    visits = Counter(equipment_visit(a) for a in snapshot["actions"] if start <= a["at"] < start + DAY)
+    active = Counter(r["status"] for r in snapshot["rows"] if r["kind"] == "equipment")
+    return {
+        "date": date_id(start),
+        "issue": visits["issue"],
+        "receive": visits["receive"],
+        **{state: active[state] for state in ("pending", "correction", "approved")},
+    }
+
+
 def plan(c, b):
     only(b, "view", "date", "resource", "quick", "staff", "mode", "page")
     page = b.get("page", 0)
@@ -169,6 +194,8 @@ def plan(c, b):
         if resource != "all" and r["kind"] != resource or staff and a["uid"] != staff:
             continue
         match = {"all"}
+        if visit := equipment_visit(a):
+            match.add(visit)
         if a["uid"] == c.uid and (r["user_id"] != c.uid or a.get("done") or a.get("to")):
             match.add("mine")
         if not a["uid"]:

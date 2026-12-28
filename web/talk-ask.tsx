@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Bot, MessageCircle, Shield, ArrowRight } from 'lucide-react'
 import { Button, date, Loading, Notice, PageTitle, Submit, useApp, useLoad } from './ui'
-import { bookLabel, Picker, SampleTile, TextBox, usePen } from './talk-shared'
+import { bookLabel, local, Picker, SampleTile, TextBox, usePen } from './talk-shared'
 import type { BotView, Topic } from './talk-shared'
 type Options = {
   topics: Topic[]
@@ -111,6 +111,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
     })
     if (r?.number) {
       clear()
+      local(b.me.id + '.scope', 'mine')
       go('talk/' + r.number, true)
     }
   }
@@ -161,7 +162,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
     </div>
   )
   return (
-    <div className="tk narrow stack">
+    <div className="tk tk-ask narrow stack">
       <PageTitle title="Задать вопрос" back />
       <div className="panel stack">
         <div className="chips" aria-label="Способ отправки">
@@ -240,14 +241,23 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
                   </Notice>
                 </>
               )}
-              <label className="check">
+              <TextBox
+                title="Что случилось?"
+                value={draft.text}
+                set={(text) => patch({ text })}
+                limit={1600}
+                rows={5}
+                placeholder="Расскажи, чем помочь"
+              />
+              <label className="check tk-anon">
+                Отправить анонимно
                 <input
                   type="checkbox"
                   checked={draft.anonymous}
                   onChange={(e) => patch({ anonymous: e.target.checked, related: 0, photos: [] })}
                 />
-                Отправить анонимно
               </label>
+              <small>Ответ появится в «Моих обращениях».</small>
               {draft.anonymous ? (
                 <div className="tk-privacy stack tight">
                   <div className="toolbar">
@@ -279,14 +289,6 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
                   </label>
                 )
               )}
-              <TextBox
-                title="Что случилось?"
-                value={draft.text}
-                set={(text) => patch({ text })}
-                limit={1600}
-                rows={5}
-                placeholder="Опиши ситуацию. Укажи, какая помощь нужна."
-              />
               {!draft.anonymous && <Picker value={draft.photos} set={(photos) => patch({ photos })} />}
             </fieldset>
             {error && <Notice tone="error">{error}</Notice>}

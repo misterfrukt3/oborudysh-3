@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, Minus, Plus, Trash2, PackageOpen } from 'lucide-react'
+import {
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Layers3,
+  LockKeyhole,
+  Minus,
+  Pencil,
+  Plus,
+  Trash2,
+  PackageOpen,
+  X,
+} from 'lucide-react'
 import { Button, Modal, Notice, Tag, useApp, Loading } from './ui'
 import { TextField, useFilter } from './fields'
 import { asError, read } from './api'
@@ -12,6 +25,7 @@ import {
   type Kit,
   type GearPlan,
   type Period,
+  period,
   qty,
 } from './bookingTypes'
 
@@ -21,6 +35,7 @@ export function Quantity({
   onChange,
   onShortage,
   detail = false,
+  quick = false,
   disabled = false,
 }: {
   amount: number
@@ -28,6 +43,7 @@ export function Quantity({
   onChange: (n: number) => void
   onShortage?: (q: number) => void
   detail?: boolean
+  quick?: boolean
   disabled?: boolean
 }) {
   const [edit, set] = useState<string>()
@@ -43,13 +59,14 @@ export function Quantity({
   if (!amount)
     return (
       <Button
-        kind="secondary"
+        kind={detail ? 'primary' : 'secondary'}
+        className={quick ? 'gear-add' : ''}
         disabled={!available || disabled}
         aria-label={(detail ? 'Добавить в корзину · ' : 'Добавить · ') + model.name}
         onClick={() => onChange(1)}
       >
-        <Plus size={18} />
-        {detail ? 'Добавить в корзину' : 'Добавить'}
+        {quick && !available ? <LockKeyhole size={18} /> : <Plus size={quick ? 23 : 18} />}
+        {!quick && (detail ? 'Добавить в корзину' : 'Добавить')}
       </Button>
     )
   return (
@@ -145,7 +162,7 @@ export function Availability({
   const low = asked > available
   const now = !timed && currentStock(m)
   return (
-    <div className="stack tight">
+    <div className="stack tight gear-stock" data-timed={timed}>
       <small
         className={
           low || !m.allowed || m.available === 0 || (now && m.availableNow === 0)
@@ -234,17 +251,18 @@ export function Compatibility({
   d,
   change,
   patch,
+  collapsible = false,
 }: {
   models: Model[]
   d: Cart
   change: (k: string, n: number) => void
   patch: (v: Partial<Cart>) => void
+  collapsible?: boolean
 }) {
   const cameras = models.filter((m) => m.kind === 'camera' && d.items[m.id])
   if (!cameras.length) return null
-  return (
-    <div className="subcard stack">
-      <h3>Совместимость</h3>
+  const contents = (
+    <>
       {cameras.map((cam) => (
         <div className="stack tight" key={cam.id}>
           <b>{cam.name}</b>
@@ -305,6 +323,39 @@ export function Compatibility({
         </div>
       ))}
       <small>Подсказки не препятствуют отправке.</small>
+    </>
+  )
+  if (collapsible) {
+    const complete = cameras.every((cam) =>
+      (['lens', 'battery'] as const).every((type) => {
+        const key = type === 'lens' ? 'mount' : 'battery'
+        return (
+          (type === 'lens' ? cam.lensIncluded : cam.batteryIncluded) ||
+          d.own?.includes(type) ||
+          (cam[key] && models.some((m) => m.kind === type && d.items[m.id] && m[key] === cam[key]))
+        )
+      }),
+    )
+    return (
+      <details className="gear-fold gear-fit" open={!complete}>
+        <summary>
+          <h3>Совместимость</h3>
+          {complete && (
+            <span className="gear-match">
+              <Check size={16} />
+              Всё есть
+            </span>
+          )}
+          <ChevronDown size={18} />
+        </summary>
+        <div className="stack">{contents}</div>
+      </details>
+    )
+  }
+  return (
+    <div className="subcard stack">
+      <h3>Совместимость</h3>
+      {contents}
     </div>
   )
 }
@@ -356,12 +407,14 @@ export function SaveKit({
   existing,
   onDone,
   sharedByDefault = false,
+  personalOnly = false,
 }: {
   items: Items
   close: () => void
   existing?: Kit
   onDone?: () => void
   sharedByDefault?: boolean
+  personalOnly?: boolean
 }) {
   const { send, busy, b } = useApp()
   const catalog = usePlanning({ kind: 'equipment', view: 'kits' })
@@ -416,7 +469,9 @@ export function SaveKit({
             ? 'Изменить набор'
             : sharedByDefault
               ? 'Создать общий набор'
-              : 'Сохранить как набор'
+              : personalOnly
+                ? 'Создать набор'
+                : 'Сохранить как набор'
       }
       close={() => !busy && (removing ? del(false) : close())}
     >
@@ -438,7 +493,7 @@ export function SaveKit({
       ) : (
         <>
           <TextField label="Название набора" limit={80} value={name} onChange={set} />
-          {b.rights.senior && !existing && !sharedByDefault && (
+          {b.rights.senior && !existing && !sharedByDefault && !personalOnly && (
             <label className="check">
               <input
                 type="checkbox"
@@ -855,35 +910,140 @@ type KitProps = {
   shortageFor: (value: Period) => Shortage | undefined
 }
 
-export function KitList({ kits, ...props }: KitProps) {
+function KitDates({
+  d,
+  exclude,
+  choose,
+  close,
+}: {
+  d: Cart
+  exclude?: number
+  choose: (value: Period) => void
+  close: () => void
+}) {
+  const [value, set] = useState<Period>({ start: d.start, end: d.end })
+  const calendar = useGearCalendar(value, (change) => set((current) => ({ ...current, ...change })))
+  const valid = validGearPeriod(value)
+  const info = usePlanning({
+    kind: 'equipment',
+    view: 'cart',
+    responsible: d.responsible,
+    exclude,
+    month: firstCell(calendar.grid.month),
+    ...(valid ? value : {}),
+  })
+  return (
+    <Modal title="Срок для проверки наборов" close={close}>
+      <GearPeriod
+        calendar={calendar}
+        plan={info.data}
+        pending={info.pending}
+        error={info.error}
+        empty
+        bad={false}
+      >
+        {info.error && (
+          <Notice tone="error">
+            {info.error}
+            <Button kind="secondary" onClick={info.retry}>
+              Повторить
+            </Button>
+          </Notice>
+        )}
+        <Button
+          disabled={!valid || info.pending || !!info.error || !!info.data?.error}
+          onClick={() => choose(value)}
+        >
+          Проверить наборы
+        </Button>
+        <Button kind="plain" onClick={close}>
+          Отмена
+        </Button>
+      </GearPeriod>
+    </Modal>
+  )
+}
+
+export function KitList({
+  kits,
+  choosePeriod,
+  previewPeriod,
+  ...props
+}: KitProps & {
+  choosePeriod: (value: Period | undefined) => void
+  previewPeriod?: Period
+}) {
   const { b } = useApp()
   const [pick, show] = useState<Kit>()
-  const [edit, setEdit] = useState<Kit | 'new'>()
+  const [edit, setEdit] = useState<Kit | 'new' | 'personal'>()
+  const [dates, openDates] = useState(false)
   const [own, toggle] = useFilter('catalog.kits.' + b.me.id, false)
-  const shared = kits.filter((k) => k.shared !== own)
+  const visible = kits.filter((k) => k.shared !== own)
+  const timed = validGearPeriod(props.d)
+  const byId = new Map(props.models.map((m) => [String(m.id), m]))
+  const createPersonal = (
+    <Button onClick={() => setEdit('personal')}>
+      <Plus size={19} /> Создать набор
+    </Button>
+  )
   return (
-    <div className="stack">
-      <div className="tab-strip">
-        <button aria-pressed={!own} onClick={() => toggle(false)}>
-          Общие
-        </button>
+    <div className="stack gear-templates">
+      <div className="tab-strip gear-kit-tabs" role="group" aria-label="Наборы техники">
         <button aria-pressed={own} onClick={() => toggle(true)}>
           Мои наборы
         </button>
+        <button aria-pressed={!own} onClick={() => toggle(false)}>
+          Общие<span aria-hidden="true"> · Media BMSTU</span>
+        </button>
       </div>
-      {!own && b.rights.senior && (
-        <Button kind="secondary" onClick={() => setEdit('new')}>
-          <Plus size={18} />
-          Создать общий набор
-        </Button>
+      <div className="gear-kit-tools">
+        <div className="gear-kit-period">
+          <button type="button" className="textlink" onClick={() => openDates(true)}>
+            <CalendarDays size={19} />
+            {timed ? period(props.d) : 'Указать срок'}
+            {timed && <Pencil size={16} />}
+          </button>
+          {previewPeriod && (
+            <button
+              className="round"
+              type="button"
+              aria-label="Сбросить выбранный срок"
+              onClick={() => choosePeriod(undefined)}
+            >
+              <X size={18} />
+            </button>
+          )}
+        </div>
+        {own && visible.length > 0 && createPersonal}
+        {!own && b.rights.senior && (
+          <Button kind="secondary" onClick={() => setEdit('new')}>
+            <Plus size={18} />
+            Создать общий набор
+          </Button>
+        )}
+      </div>
+      {previewPeriod && <small>Даты в корзине изменятся только после добавления набора.</small>}
+      {!visible.length && (
+        <section className="panel stack gear-kit-empty">
+          <span className="glyph">
+            <Layers3 size={24} />
+          </span>
+          <h2>{own ? 'Сохрани свой первый набор' : 'Общих наборов пока нет.'}</h2>
+          {own && (
+            <>
+              <p>В наборе сохраняются модели и количество. Даты выберешь при бронировании.</p>
+              {createPersonal}
+            </>
+          )}
+        </section>
       )}
-      {!shared.length && (
-        <Notice>
-          {own ? 'Выбери технику и нажми «Сохранить как набор» в корзине.' : 'Общих наборов пока нет.'}
-        </Notice>
+      {own && !visible.length && (
+        <p className="gear-kit-hint">
+          Личные наборы видны только тебе. Готовый комплект можно сохранить и из корзины.
+        </p>
       )}
-      <div className="kit-grid">
-        {shared.map((k) => (
+      <div className="kit-grid" aria-busy={props.pending}>
+        {visible.map((k) => (
           <button key={k.id} className="panel stack kit-card" onClick={() => show(k)}>
             <div className="row">
               <h2>{k.name}</h2>
@@ -894,20 +1054,36 @@ export function KitList({ kits, ...props }: KitProps) {
               {Object.keys(k.items)
                 .slice(0, 4)
                 .map((id) => (
-                  <img
-                    key={id}
-                    alt=""
-                    src={props.models.find((m) => String(m.id) === id)?.photo || '/art/equipment-other.svg'}
-                  />
+                  <img key={id} alt="" src={byId.get(id)?.photo || '/art/equipment-other.svg'} />
                 ))}
             </div>
             <div className="tags">
               <Tag>{qty(k.items)} шт.</Tag>
               {k.shared && !k.published && <Tag>Черновик</Tag>}
+              {timed && (
+                <small>
+                  {props.pending
+                    ? 'Проверяем наличие…'
+                    : Object.entries(k.items).every(([id, q]) => capacity(byId.get(id)) >= q)
+                      ? 'Весь набор доступен'
+                      : 'Проверь доступность позиций'}
+                </small>
+              )}
             </div>
           </button>
         ))}
       </div>
+      {dates && (
+        <KitDates
+          d={props.d}
+          exclude={props.exclude}
+          choose={(v) => {
+            choosePeriod(v)
+            openDates(false)
+          }}
+          close={() => openDates(false)}
+        />
+      )}
       {pick && (
         <KitPreview
           {...props}
@@ -921,9 +1097,10 @@ export function KitList({ kits, ...props }: KitProps) {
       )}
       {edit && (
         <SaveKit
-          items={edit === 'new' ? {} : edit.items}
-          existing={edit === 'new' ? undefined : edit}
+          items={typeof edit === 'string' ? {} : edit.items}
+          existing={typeof edit === 'string' ? undefined : edit}
           sharedByDefault={edit === 'new'}
+          personalOnly={edit === 'personal'}
           close={() => setEdit(undefined)}
         />
       )}

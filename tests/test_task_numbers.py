@@ -249,3 +249,34 @@ def test_search_loads_names_and_linked_numbers_once_for_the_whole_page():
             single_count = count_sql(p, "admin", "tasks/query", one)
             page_count = count_sql(p, "admin", "tasks/query", full)
             assert page_count <= single_count + 1 and page_count <= 16
+
+
+def test_directory_applicants_filter_display_number_and_kind(run):
+    def scenario(c):
+        sign(c, "member")
+        body = {"view": "applicants", "number": 1}
+        with pytest.raises(Problem) as denied:
+            tasks.query(c, body)
+        assert denied.value.status == 404
+        sign(c, "admin")
+        book(c, owner="member", kind="626")
+        book(c, owner="head", kind="628")
+        book(c, owner="head")
+        book(c, owner="admin", title="Техника №1")
+        assert tasks.query(c, body) == {"ids": sorted([who(c, "member"), who(c, "head")])}
+        assert tasks.query(c, dict(body, resource="626")) == {"ids": [who(c, "member")]}
+        assert tasks.query(c, dict(body, number=2)) == {"ids": [who(c, "admin")]}
+        assert tasks.query(c, dict(body, number=3)) == {"ids": []}
+        c.sql("UPDATE users SET archived=? WHERE id=?", c.now, who(c, "head"))
+        assert tasks.query(c, body) == {"ids": [who(c, "member")]}
+        for k, v in (
+            ("resource", "all"),
+            ("number", False),
+            ("number", 0),
+            ("number", 2**64),
+            ("name", "*"),
+        ):
+            with pytest.raises(Problem):
+                tasks.query(c, {**body, k: v})
+
+    run(scenario)

@@ -243,8 +243,13 @@ function PresenceForm({
             {t}
           </button>
         ))}
-        <button type="button" disabled={!d.closing} onClick={() => patch({ until: d.closing })}>
-          До закрытия
+        <button
+          type="button"
+          aria-label="До закрытия"
+          disabled={!d.closing}
+          onClick={() => patch({ until: d.closing })}
+        >
+          До закрытия{d.closing && ' · ' + d.closing}
         </button>
       </div>
       <ClockInput

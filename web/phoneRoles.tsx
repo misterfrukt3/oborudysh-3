@@ -38,9 +38,20 @@ function myRole(alias: string) {
 }
 
 export function PhoneFrame({ children }: { children: ReactNode }) {
+  const { b } = useApp()
+  if (!b.phoneRole || b.stage === 'member') return <>{children}</>
+  return (
+    <div className="phone-frame" data-phone-role={b.phoneRole}>
+      <PhoneSwitch />
+      <div className="phone-page">{children}</div>
+    </div>
+  )
+}
+
+export function PhoneSwitch({ inline = false }: { inline?: boolean }) {
   const { b, busy, openRoles } = useApp()
   const alias = b.phoneRole
-  if (!alias) return <>{children}</>
+  if (!alias) return null
   const mine = myRole(alias)
   const [name, label] = profiles[alias] || profiles.self
   const personal = alias === 'self' || !!mine
@@ -54,26 +65,23 @@ export function PhoneFrame({ children }: { children: ReactNode }) {
         ? b.me.label
         : label
   return (
-    <div className="phone-frame" data-phone-role={alias}>
-      <button
-        className="role-bar"
-        aria-label="Сменить роль"
-        aria-describedby="active-phone-profile"
-        aria-haspopup="dialog"
-        type="button"
-        disabled={busy}
-        onClick={openRoles}
-      >
-        {personal ? <UserRound size={17} /> : <FlaskConical size={17} />}
-        <span id="active-phone-profile">
-          {mine || name}
-          {!personal && ' · ' + currentRole}
-        </span>
-        <strong>Сменить роль</strong>
-        <ArrowLeftRight size={16} />
-      </button>
-      <div className="phone-page">{children}</div>
-    </div>
+    <button
+      className={inline ? 'inline-roles' : 'role-bar'}
+      aria-label="Сменить роль"
+      aria-describedby="active-phone-profile"
+      aria-haspopup="dialog"
+      type="button"
+      disabled={busy}
+      onClick={openRoles}
+    >
+      {!inline && (personal ? <UserRound size={17} /> : <FlaskConical size={17} />)}
+      <span id="active-phone-profile" className={inline && alias === 'self' ? 'sr-only-227' : undefined}>
+        {mine || name}
+        {!personal && ' · ' + currentRole}
+      </span>
+      {(!inline || alias === 'self') && <strong>Сменить роль</strong>}
+      <ArrowLeftRight size={16} />
+    </button>
   )
 }
 

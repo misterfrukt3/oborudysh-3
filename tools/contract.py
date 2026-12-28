@@ -274,7 +274,7 @@ schemas = {
             "description": "При manual обязателен sync.manualToken. При bind нужен token строки.",
         },
     ),
-    "People": object_("items", items=array("Person")),
+    "People": object_("items", items=array("PeopleRow")),
     "Queue": object_(
         "items",
         items={
@@ -542,6 +542,8 @@ schemas.update(
             total=INT,
             query=T,
             category=T,
+            onlyFree=B,
+            compatibility=OBJ,
         ),
         "CatalogItem": object_(
             "id name",
@@ -571,9 +573,17 @@ schemas.update(
                     end=INSTANT,
                     month=DATE,
                     day=DATE,
+                    week={
+                        **B,
+                        "description": "Для студий — доступность обеих комнат с понедельника по воскресенье по Москве.",
+                    },
                     items=COUNTS,
                     model=INT,
                     view={**enum("catalog", "cart", "kits"), "default": "catalog"},
+                    onlyFree={
+                        **B,
+                        "description": "Для каталога с выбранным сроком отфильтровать доступные модели до разбивки на страницы.",
+                    },
                     page={**INT, "minimum": 0, "maximum": 1000000, "default": 0},
                     q={**T, "maxLength": 100},
                     category={**T, "maxLength": 100},
@@ -605,6 +615,10 @@ schemas.update(
                     models=array("CatalogItem"),
                     catalog=ref("CatalogPage"),
                     rooms=OBJ,
+                    week={
+                        **OBJ,
+                        "description": "Даты YYYY-MM-DD. Для каждой студии возвращаются hours, free и обезличенные busy.",
+                    },
                     suggestions=ROWS,
                 ),
                 ref("BookingList"),
@@ -693,9 +707,20 @@ schemas.update(
             remove=INT,
         ),
         "WorkPhoto": object_("id image at", id=INT, image=T, at=INSTANT),
+        "TaskOverview": object_(
+            "date issue receive pending correction approved",
+            date=DATE,
+            issue=INT,
+            receive=INT,
+            pending=INT,
+            correction=INT,
+            approved=INT,
+        ),
         "TaskQuery": object_(
             "view",
-            view=enum("orders", "search", "day", "week", "tasks", "digest", "assignment", "desk"),
+            view=enum(
+                "orders", "search", "applicants", "day", "week", "tasks", "digest", "assignment", "desk"
+            ),
             date=DATE,
             resource=T,
             quick=T,
@@ -843,6 +868,17 @@ schemas.update(
         "ResetResult": object_("ok fresh", ok={"const": True}, fresh={"const": True}),
     }
 )
+schemas["PeopleRow"] = {
+    **schemas["Person"],
+    "required": [*schemas["Person"]["required"], "hasEquipment", "overdue", "hasActive", "hasIssues"],
+    "properties": {
+        **schemas["Person"]["properties"],
+        "hasEquipment": B,
+        "overdue": B,
+        "hasActive": B,
+        "hasIssues": B,
+    },
+}
 schemas["LinkedBooking"] = {
     **schemas["BookingBrief"],
     "required": [*schemas["BookingBrief"]["required"], "canCancel"],
@@ -854,6 +890,7 @@ schemas["Booking"] = {
         **schemas["BookingBrief"]["properties"],
         "items": COUNTS,
         "models": {**OBJ, "additionalProperties": T},
+        "modelInfo": {**OBJ, "additionalProperties": object_("photo category", photo=T, category=T)},
         "staff": OBJ,
         "canEdit": B,
         "canCancel": B,
@@ -1281,6 +1318,7 @@ post(
     MEMBER,
     "Watch",
 )
+get("tasks/overview", "Счётчики выдачи, приёма и активных заявок на технику", ADMIN, "TaskOverview")
 get("tasks/desk", "Текущая доступность сотрудников и свободные визиты", ADMIN, "Desk")
 get("tasks/state", "Состояние техники и занятость", ADMIN)
 get("tasks/person/{person}", "Рабочая карточка участника", ADMIN)
@@ -1290,7 +1328,7 @@ post(
     "Построить рабочий список или проверить назначение",
     ADMIN,
     "TaskQuery",
-    "Поле view выбирает план, поиск, очередь, предварительную проверку дежурства или назначения.",
+    "Поле view выбирает план, поиск, список авторов по номеру, очередь, проверку дежурства или назначения.",
     "Projection",
 )
 post(

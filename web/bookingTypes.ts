@@ -103,6 +103,7 @@ export type Contact = { name: string; username: string }
 export type Booking = Brief &
   Cart & {
     models: Record<string, string>
+    modelInfo?: Record<string, { photo: string; category: string }>
     needs: string[]
     assistance: string
     reason: string
@@ -209,6 +210,7 @@ export type Plan = {
   warnings: string[]
   models?: Model[]
   rooms?: Record<Room, Day>
+  week?: Record<string, Record<Room, Day>>
   suggestions?: Period[]
   days?: Record<string, GearDay>
   timeline?: (Period & { available: number })[]
@@ -218,6 +220,8 @@ export type GearPlan = Omit<Plan, 'models'> & {
   catalog?: {
     ids: number[]
     categories: string[]
+    onlyFree?: boolean
+    compatibility?: Record<string, { matched: number; cameras: number }>
     query: string
     category: string
     page: number

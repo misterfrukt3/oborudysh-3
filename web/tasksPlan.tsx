@@ -1,9 +1,26 @@
-import { useState } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, Clock3, ListChecks, Search } from 'lucide-react'
+import { useId, useState } from 'react'
+import { flushSync } from 'react-dom'
+import {
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  CircleAlert,
+  Clock3,
+  ListChecks,
+  Search,
+  SlidersHorizontal,
+  UserRound,
+  UserRoundPlus,
+  UsersRound,
+} from 'lucide-react'
 import { addDay, caption, day, kinds, time } from './bookingTypes'
 import { useFilter } from './fields'
 import { openTeamDigest } from './reports-common'
-import { Button, Loading, Modal, Notice, Tag, useApp, date } from './ui'
+import { Back, Button, Loading, Modal, Notice, Tag, useApp, date } from './ui'
 import {
   Chips,
   Screen,
@@ -17,6 +34,7 @@ import {
   type Visit,
   type FilterOption,
 } from './tasksCommon'
+import './tasks227.css'
 
 type Task = Visit & {
   status: string
@@ -47,6 +65,8 @@ const quicks = {
   unclaimed: 'Без ответственного',
   review: 'На согласовании',
   issues: 'Проблемы',
+  issue: 'К выдаче',
+  receive: 'К приёму',
 }
 const resources = { all: 'Всё', equipment: 'Техника', '626': '626', '628': '628' }
 const taskDate = (d: string) => caption(d, { weekday: 'short', day: 'numeric', month: 'short' })
@@ -178,41 +198,274 @@ function Timeline({
   )
 }
 
-function Count({ d, peak }: { d: Summary; peak: number }) {
+const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+const shortMonths = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
+const civilDay = (d: string) => Number(d.slice(8))
+const monday = (d: string) => addDay(d, -((new Date(d).getUTCDay() + 6) % 7))
+const minDay = '2000-01-01'
+const maxDay = '2099-12-31'
+const validDay = (d: string) =>
+  d >= minDay && d <= maxDay && Number.isFinite(Date.parse(d)) && addDay(d, 0) === d
+
+function WeekStrip({ date, today, move }: { date: string; today: string; move: (value: string) => void }) {
+  const first = monday(date)
   return (
-    <span className={'task-week-summary' + (peak > 0 && d.load === peak ? ' peak' : '')}>
-      <b>{taskDate(d.date)}</b>
-      <small>
-        Задач {d.load}
-        {peak > 0 && d.load === peak ? ' · Пик' : ''}
-      </small>
-      <small>
-        Выдач {d.issue} · Приёмов {d.receive}
-      </small>
-      <small>
-        Студий {d.studio} · Без куратора {d.free}
-      </small>
+    <div className="tp-strip" role="group" aria-label="Дни недели">
+      {weekdays.map((label, i) => {
+        const d = addDay(first, i)
+        return (
+          <button
+            key={d}
+            type="button"
+            aria-label={caption(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+            aria-current={d === today ? 'date' : undefined}
+            aria-pressed={d === date}
+            disabled={!validDay(d)}
+            onClick={() => move(d)}
+          >
+            <span>{label}</span>
+            <b>{civilDay(d)}</b>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+// Keep native date-picking, with the displayed civil date independent of the WebView locale.
+function PlanDate({ date, move }: { date: string; move: (value: string) => void }) {
+  return (
+    <label className="tp-picker">
+      <CalendarDays size={17} aria-hidden="true" />
+      <span aria-hidden="true">
+        {civilDay(date)} {shortMonths[Number(date.slice(5, 7)) - 1]} {date.slice(0, 4)}
+      </span>
+      <input
+        type="date"
+        aria-label="Дата плана"
+        min={minDay}
+        max={maxDay}
+        value={date}
+        onClick={(event) => {
+          try {
+            event.currentTarget.showPicker?.()
+          } catch {
+            /* The native control remains available in restricted WebViews. */
+          }
+        }}
+        onChange={(event) => move(event.target.value)}
+      />
+    </label>
+  )
+}
+
+function DayStep({
+  date,
+  week = false,
+  back = false,
+  move,
+}: {
+  date: string
+  week?: boolean
+  back?: boolean
+  move: (value: string) => void
+}) {
+  const to = addDay(date, (week ? 7 : 1) * (back ? -1 : 1))
+  const Icon = week ? (back ? ChevronsLeft : ChevronsRight) : back ? ChevronLeft : ChevronRight
+  return (
+    <button
+      type="button"
+      className={'tp-step ' + (week ? 'tp-week-step ' : '') + (back ? 'tp-before' : 'tp-after')}
+      aria-label={
+        week
+          ? back
+            ? 'Предыдущая неделя'
+            : 'Следующая неделя'
+          : back
+            ? 'Предыдущий день'
+            : 'Следующий день'
+      }
+      disabled={!validDay(to)}
+      onClick={() => move(to)}
+    >
+      <Icon aria-hidden="true" size={20} />
+    </button>
+  )
+}
+
+function weekCaption(date: string) {
+  const start = monday(date)
+  const end = addDay(start, 6)
+  return (start.slice(0, 7) === end.slice(0, 7) ? civilDay(start) : caption(start)) + '–' + caption(end)
+}
+
+function briefAction(r: Task) {
+  if (r.kind === 'equipment') return r.action === 'issue' ? 'Выдача' : 'Возврат'
+  return (r.slot === 'opener' ? 'Открыть ' : 'Принять ') + r.kind
+}
+
+function TaskFlags({ r }: { r: Task }) {
+  const { b } = useApp()
+  const mine = r.owner === b.me.id
+  const status = r.action === 'check' && !r.done && !r.successor ? 'Проверить сдачу' : tag(r)
+  const Icon = r.done ? Check : r.late ? Clock3 : r.action === 'check' ? Search : CircleAlert
+  return (
+    <span className="tp-flags">
+      {status && (
+        <span className={'tp-status ' + (r.done ? 'complete' : r.late ? 'late' : '')}>
+          <Icon aria-hidden="true" size={14} />
+          {status}
+        </span>
+      )}
+      {!r.done && !r.successor && r.status === 'pending' && (
+        <span className="tp-status">{r.statusLabel}</span>
+      )}
+      {!r.done && !r.successor && !r.owner ? (
+        <span className="tp-available">
+          <UserRoundPlus aria-hidden="true" size={14} />
+          Без куратора
+        </span>
+      ) : mine && !r.successor ? (
+        <span className="tp-assigned">
+          <UserRound aria-hidden="true" size={14} />
+          Моя
+        </span>
+      ) : (
+        (r.staff || r.successor) && (
+          <span>
+            <UsersRound aria-hidden="true" size={14} />
+            {r.successor || r.staff}
+          </span>
+        )
+      )}
     </span>
   )
 }
 
-function Week({ data, reload, pick }: { data: Data; reload: () => void; pick: (d: string) => void }) {
+function VisitList({
+  rows,
+  now,
+  live,
+  selected,
+  choose,
+}: {
+  rows: Task[]
+  now: string
+  live: boolean
+  selected?: string
+  choose: (key: string) => void
+}) {
+  const { b } = useApp()
+  const done = rows.filter((r) => r.done || r.successor)
+  const todo = rows.filter((r) => !r.done && !r.successor)
+  const next = todo.findIndex((r) => r.at >= now)
+  const line = (
+    <span className="tp-now" data-current-time="">
+      Сейчас · {time(now)}
+    </span>
+  )
+  function card(r: Task) {
+    return (
+      <button
+        key={r.key}
+        type="button"
+        className={'tp-visit' + (r.late ? ' tp-late' : '') + (r.owner === b.me.id ? ' tp-mine' : '')}
+        aria-pressed={selected ? r.key === selected : undefined}
+        onClick={() => choose(r.key)}
+      >
+        <span className="tp-time">
+          <time dateTime={r.at}>{time(r.at)}</time>
+          <span>{briefAction(r)}</span>
+        </span>
+        <span className="tp-event">
+          <b>{r.title}</b>
+          <span>
+            {r.user} · №{r.displayNo}
+          </span>
+        </span>
+        <TaskFlags r={r} />
+        <ChevronRight className="tp-next" size={16} aria-hidden="true" />
+      </button>
+    )
+  }
+  return (
+    <div className="tp-visits">
+      {!rows.length ? (
+        <p className="task-empty">На это время задач нет.</p>
+      ) : (
+        <>
+          {todo.map((r, i) => (
+            <div className="tp-line" key={r.key}>
+              {live && i === next && line}
+              {card(r)}
+            </div>
+          ))}
+          {live && next < 0 && line}
+          {!!done.length && (
+            <details className="tp-completed">
+              <summary>
+                Выполнено · {done.length}
+                <ChevronDown size={16} aria-hidden="true" />
+              </summary>
+              {done.map(card)}
+            </details>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function Count({ d, peak, today }: { d: Summary; peak: number; today: boolean }) {
+  const title = 'Выдач ' + d.issue + ' · Приёмов ' + d.receive + ' · Студий ' + d.studio
+  const label = caption(d.date, { weekday: 'short', day: 'numeric' })
+  return (
+    <span className={'tp-count' + (today ? ' is-today' : '')} title={title}>
+      <strong>
+        {label[0].toLocaleUpperCase('ru') + label.slice(1)}
+        {today && <span>Сегодня</span>}
+      </strong>
+      <span>Задач {d.load}</span>
+      <span>Без куратора {d.free}</span>
+      <span className="tp-meter" aria-hidden="true">
+        <span style={{ width: (peak ? (100 * d.load) / peak : 0) + '%' }} />
+      </span>
+      <span className="sr-only-227">
+        {title}
+        {peak > 0 && d.load === peak ? ' · Пик' : ''}
+      </span>
+    </span>
+  )
+}
+
+function Week({
+  data,
+  reload,
+  pick,
+  date: anchor,
+}: {
+  data: Data
+  reload: () => void
+  pick: (d: string) => void
+  date: string
+}) {
   const [chosen, set] = useState('')
   const { rows, days, now } = data
   const peak = Math.max(0, ...days.map((d) => d.load))
   const hours = [...new Set(rows.map((r) => time(r.at).slice(0, 2)))].sort()
   const selected = rows.find((r) => r.key === chosen)
+  const { b } = useApp()
   return (
     <>
       <section className="task-week-grid panel" aria-label="Расписание недели">
         <span className="task-week-zone">МСК</span>
         {days.map((d) => (
-          <button type="button" key={d.date} onClick={() => pick(d.date)}>
-            <Count d={d} peak={peak} />
+          <button type="button" key={d.date} disabled={!validDay(d.date)} onClick={() => pick(d.date)}>
+            <Count d={d} peak={peak} today={d.date === day(now)} />
           </button>
         ))}
         {hours.map((h) => (
-          <div key={h} className="task-week-line">
+          <div className="task-week-line" key={h}>
             <small>{h}:00</small>
             {days.map((d) => (
               <div className="task-week-cell" key={d.date}>
@@ -220,17 +473,27 @@ function Week({ data, reload, pick }: { data: Data; reload: () => void; pick: (d
                   .filter((r) => r.day === d.date && time(r.at).startsWith(h))
                   .map((r) => (
                     <button
-                      key={r.key}
                       type="button"
-                      className={'task-week-event' + (r.late ? ' late' : r.done ? ' done' : '')}
+                      key={r.key}
                       onClick={() => set(r.key)}
+                      className={
+                        'task-week-event' +
+                        (r.late
+                          ? ' late'
+                          : r.done
+                            ? ' done'
+                            : r.owner === b.me.id
+                              ? ' tp-mine'
+                              : !r.owner
+                                ? ' tp-unclaimed'
+                                : '')
+                      }
                     >
                       <b>
-                        {time(r.at)} · {kinds[r.kind]} №{r.displayNo}
+                        {time(r.at)} · №{r.displayNo}
                       </b>
-                      <span>{r.label}</span>
-                      <small>{r.staff || 'Без куратора'}</small>
-                      {tag(r) && <small>{tag(r)}</small>}
+                      <span>{briefAction(r)}</span>
+                      <TaskFlags r={r} />
                     </button>
                   ))}
               </div>
@@ -239,19 +502,23 @@ function Week({ data, reload, pick }: { data: Data; reload: () => void; pick: (d
         ))}
         {!rows.length && <p className="task-empty">На неделе нет задач по выбранным условиям.</p>}
       </section>
-      <div className="task-week-mobile stack tight">
+      <div className="task-week-mobile">
         {days.map((d) => (
-          <details key={d.date} className="panel task-details" open={day(now) === d.date || undefined}>
+          <details key={d.date} className="tp-week-detail" open={d.date === anchor}>
             <summary>
-              <Count d={d} peak={peak} />
+              <Count d={d} peak={peak} today={d.date === day(now)} />
+              <ChevronDown size={16} aria-hidden="true" />
             </summary>
-            <Timeline
+            <small className="tp-summary">
+              Выдач {d.issue} · Приёмов {d.receive} · Студий {d.studio}
+            </small>
+            <VisitList
               rows={rows.filter((r) => r.day === d.date)}
               now={now}
-              live={day(now) === d.date}
-              reload={reload}
+              live={d.date === day(now)}
+              choose={set}
             />
-            <Button kind="secondary" onClick={() => pick(d.date)}>
+            <Button kind="secondary" disabled={!validDay(d.date)} onClick={() => pick(d.date)}>
               Открыть день
             </Button>
           </details>
@@ -259,13 +526,65 @@ function Week({ data, reload, pick }: { data: Data; reload: () => void; pick: (d
       </div>
       {selected && (
         <Modal title={date(selected.at)} close={() => set('')}>
-          <TaskCard r={selected} reload={reload} />
+          <TaskCard key={selected.key} r={selected} reload={reload} />
         </Modal>
       )}
     </>
   )
 }
 
+function Day({ data, reload, live }: { data: Data; reload: () => void; live: boolean }) {
+  const { rows, now } = data
+  const [picked, select] = useState('')
+  const [dialog, open] = useState('')
+  const [summary] = data.days
+  const selected = rows.find((r) => r.key === picked) ?? rows.find((r) => !r.done && !r.successor)
+  const mobile = rows.find((r) => r.key === dialog)
+  return (
+    <div className="task-day tp-day">
+      <div className="tp-agenda">
+        <VisitList
+          rows={rows}
+          now={now}
+          live={live}
+          selected={selected?.key}
+          choose={(key) => {
+            if (window.matchMedia('(min-width: 1000px)').matches) select(key)
+            else open(key)
+          }}
+        />
+        <div className="tp-total">
+          <h2>План на день · {data.total}</h2>
+          <small>Время по Москве</small>
+          {summary && (
+            <small>
+              Выдач {summary.issue} · Приёмов {summary.receive} · Студий {summary.studio} · Без куратора{' '}
+              {summary.free}
+            </small>
+          )}
+          {rows.some((r) => r.late) && (
+            <Tag tone="negative">Просрочено · {rows.filter((r) => r.late).length}</Tag>
+          )}
+          {rows.some((r) => r.action === 'check' && !r.done) && (
+            <Tag tone="attention">
+              Ожидают приёма · {rows.filter((r) => r.action === 'check' && !r.done).length}
+            </Tag>
+          )}
+        </div>
+      </div>
+      {selected && (
+        <aside className="tp-preview">
+          <TaskCard key={selected.key} r={selected} reload={reload} />
+        </aside>
+      )}
+      {mobile && (
+        <Modal title={date(mobile.at)} close={() => open('')}>
+          <TaskCard key={mobile.key} r={mobile} reload={reload} />
+        </Modal>
+      )}
+    </div>
+  )
+}
 export function Plan({ page, selected, uid }: { page: string; selected?: string; uid?: string }) {
   const { go, b, route } = useApp()
   const mine = page === 'tasks',
@@ -278,10 +597,14 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
   const [staff, setStaff] = useFilter('tasks.staff', '')
   const [mode, setMode] = useFilter('tasks.my.mode', 'open')
   const [history, turn] = useFilter('tasks.history', 0)
-  const [override, change] = useState(!!selected)
+  const [override, change] = useFilter(route + '.planOverride', !!selected)
+  const [expanded, expand] = useFilter(route + '.showFilters', false)
+  const filterId = useId()
   const which = override && selected ? selected : when
-  const who = override ? uid || '' : staff
-  const filter = mine ? 'mine' : override ? 'all' : quick
+  const focus = uid === 'issue' || uid === 'receive' ? uid : ''
+  const who = override ? (focus ? '' : uid || '') : staff
+  const filter = mine ? 'mine' : override ? focus || 'all' : quick
+  const activeResource = digest || (override && focus) ? 'all' : resource
   const view = digest ? 'digest' : page
   const tick = useClock()
   const query = useQuery<Data>(
@@ -289,7 +612,7 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
       view,
       date: which,
       quick: filter,
-      resource: digest ? 'all' : resource,
+      resource: activeResource,
       staff: mine ? '' : who,
       mode: mine && !digest ? mode : 'open',
       page: mine && !digest && mode !== 'open' ? history : 0,
@@ -299,17 +622,20 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
   const d = query.data
   const top = usePosition(route, !!d)
   const move = (date: string) => {
-    if (!date || date < '2000-01-01' || date > '2099-12-31') return
+    if (!validDay(date)) return
     if (override) {
       setStaff(who)
+      if (focus) setResource('all')
       setQuick(filter)
       change(false)
     }
     setWhen(date)
   }
-  const showDay = (date: string) => {
-    move(date)
-    if (page !== 'day') go('day')
+  const switchPlan = (destination: string, date = which) => {
+    if (!validDay(date) || page === destination) return
+    // Both routes remount. Commit the calendar date and dashboard filter before replacing the tab.
+    flushSync(() => move(date))
+    go(destination, true)
   }
   const reset = () => {
     setWhen(today)
@@ -320,20 +646,235 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
     turn(0)
     change(false)
   }
-  if (!Number.isFinite(Date.parse(which)) || addDay(which, 0) !== which)
+  if (!validDay(which))
     return (
       <Screen title="Задачи админов">
         <Notice tone="error">Проверь дату в ссылке.</Notice>
         <Button onClick={reset}>Сегодня</Button>
       </Screen>
     )
-  const delta = week ? 7 : 1
   const count =
-    Number(resource !== 'all') +
+    Number(activeResource !== 'all') +
     (mine ? Number(mode !== 'open') : Number(!!who) + Number(filter !== 'all') + Number(which !== today))
-  const heading = digest ? 'Мои задачи · ' + taskDate(which) : mine ? 'Мои задачи' : 'Задачи админов'
-  const weekTitle =
-    week && d?.days.length ? taskDate(d.days[0].date) + ' — ' + taskDate(d.days[6].date) : ''
+  const heading = digest ? 'Мои задачи · ' + taskDate(which) : 'Мои задачи'
+  const pickQuick = (k: string) => {
+    move(which)
+    setQuick(k)
+    if (k === 'mine' || k === 'unclaimed') setStaff('')
+  }
+  const filters = (
+    <div className="task-plan-filter">
+      <Chips
+        label="Ресурсы"
+        value={activeResource}
+        options={resources}
+        change={(v) => {
+          if (override && focus) move(which)
+          turn(0)
+          setResource(v)
+        }}
+      />
+      {!mine && (
+        <Select
+          label="Сотрудник"
+          options={d?.staff || []}
+          value={who}
+          change={(v) => {
+            move(which)
+            setStaff(v)
+            setQuick('all')
+          }}
+        />
+      )}
+      {!!count && (
+        <button type="button" className="textlink" onClick={reset}>
+          Сбросить всё · {count}
+        </button>
+      )}
+    </div>
+  )
+  const teamLinks = (
+    <>
+      <button type="button" className="textlink" onClick={() => go('orders')}>
+        <ListChecks size={17} /> Все заявки
+      </button>
+      <button type="button" className="textlink" onClick={() => go('search')}>
+        <Search size={17} /> Поиск
+      </button>
+      <button
+        type="button"
+        className="textlink"
+        onClick={() => {
+          openTeamDigest(b.me.id)
+          go('digest')
+        }}
+      >
+        Сводка
+      </button>
+    </>
+  )
+  if (!mine) {
+    const live = !week && which === today
+    const extra = ['review', 'issues', 'issue', 'receive'].includes(filter)
+    const active = quicks[filter as keyof typeof quicks]
+    const strip = <WeekStrip date={which} today={today} move={move} />
+    const split = addDay(today, 1)
+    return (
+      <div className={'task-screen wide stack tp-plan' + (week ? ' tp-week' : '')}>
+        <div className="tp-top">
+          <Back />
+          <button type="button" className="tp-desk" onClick={() => go('desk')}>
+            <UsersRound size={17} aria-hidden="true" /> Я в рубке
+          </button>
+          {live && d?.rows.length ? (
+            <button
+              type="button"
+              className="tp-jump"
+              onClick={() =>
+                document.querySelector('.tp-agenda .tp-now')?.scrollIntoView({ block: 'center' })
+              }
+            >
+              <Clock3 size={16} aria-hidden="true" />К {time(d.now)}
+            </button>
+          ) : null}
+        </div>
+        <h1 tabIndex={-1}>Расписание</h1>
+        <div className="task-plan-head">
+          <div className="tp-tabs" role="group" aria-label="Расписание">
+            <button type="button" aria-pressed={!week} onClick={() => switchPlan('day')}>
+              День
+            </button>
+            <button type="button" aria-pressed={week} onClick={() => switchPlan('week')}>
+              Неделя
+            </button>
+          </div>
+          <div className="tp-relative">
+            {week && <PlanDate date={which} move={move} />}
+            <button
+              type="button"
+              aria-label={week ? 'Текущая неделя' : 'Сегодня'}
+              aria-pressed={today === which}
+              onClick={() => move(today)}
+            >
+              Сегодня
+            </button>
+            {!week && (
+              <button type="button" aria-pressed={which === split} onClick={() => move(split)}>
+                Завтра
+              </button>
+            )}
+          </div>
+          <div className="tp-date">
+            {week ? (
+              <>
+                <DayStep date={which} week back move={move} />
+                <strong>{weekCaption(which)} · мск</strong>
+                <DayStep date={which} week move={move} />
+              </>
+            ) : (
+              <>
+                <DayStep date={which} week back move={move} />
+                <DayStep date={which} back move={move} />
+                <PlanDate date={which} move={move} />
+                <DayStep date={which} move={move} />
+                <DayStep date={which} week move={move} />
+              </>
+            )}
+          </div>
+          {!week && (
+            <div className="tp-weekbar">
+              <DayStep date={which} week back move={move} />
+              {strip}
+              <DayStep date={which} week move={move} />
+            </div>
+          )}
+          <div className="tp-quick" role="group" aria-label="Назначения">
+            {(['all', 'mine', 'unclaimed'] as const).map((key, i) => {
+              const n = d?.counts[key]
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  aria-pressed={filter === key}
+                  aria-label={quicks[key] + (n === undefined ? '' : ' ' + n)}
+                  onClick={() => pickQuick(key)}
+                >
+                  {['Все', 'Мои', 'Свободные'][i]}
+                  {n !== undefined && <b>{n}</b>}
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              className="tp-more"
+              aria-label={'Фильтры · ' + active + (d ? ' · ' + d.rows.length : '')}
+              title="Фильтры"
+              aria-expanded={expanded}
+              aria-controls={filterId}
+              onClick={() => expand(!expanded)}
+            >
+              <SlidersHorizontal size={17} aria-hidden="true" />
+            </button>
+          </div>
+          {week && <div className="tp-week-pick">{strip}</div>}
+          {(extra || who || activeResource !== 'all') && (
+            <div className="tp-chosen">
+              <b>
+                {[
+                  extra && active,
+                  activeResource !== 'all' && kinds[activeResource as keyof typeof kinds],
+                  who && d?.staff.find((s) => String(s.id) === who)?.name,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </b>
+              {d && <span>Задач {d.total}</span>}
+              <button type="button" className="textlink" onClick={reset}>
+                Сбросить всё
+              </button>
+            </div>
+          )}
+          <div id={filterId} hidden={!expanded} className="tp-extra">
+            <Chips
+              label="Тип задачи"
+              value={filter}
+              options={{
+                issue: quicks.issue,
+                receive: quicks.receive,
+                review: quicks.review,
+                issues: quicks.issues,
+              }}
+              counts={d?.counts}
+              change={pickQuick}
+            />
+            {filters}
+          </div>
+        </div>
+        {!d ? (
+          <Loading error={query.error} retry={query.retry} />
+        ) : week ? (
+          <Week data={d} date={which} reload={query.retry} pick={(v) => switchPlan('day', v)} />
+        ) : (
+          <Day data={d} live={live} reload={query.retry} />
+        )}
+        <nav className="tp-links" aria-label="Разделы работы">
+          {teamLinks}
+          <button type="button" className="textlink" onClick={() => go('tasks')}>
+            Мои задачи
+          </button>
+          <button type="button" className="textlink" onClick={() => go('state')}>
+            Состояние техники
+          </button>
+          <button type="button" className="textlink" onClick={() => go('orders/unclaimed')}>
+            Без куратора
+          </button>
+          <button type="button" className="textlink" onClick={() => go('problems')}>
+            Проблемы
+          </button>
+        </nav>
+      </div>
+    )
+  }
   return (
     <Screen
       title={heading}
@@ -349,130 +890,25 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
             label="Расписание"
             value={page}
             options={{ day: 'День', week: 'Неделя', tasks: 'Мои задачи' }}
-            change={(v) => {
-              if (override && !mine) move(which)
-              go(v)
-            }}
+            change={(v) => go(v)}
           />
-          <button type="button" className="textlink" onClick={() => go('orders')}>
-            <ListChecks size={17} /> Все заявки
-          </button>
-          <button type="button" className="textlink" onClick={() => go('search')}>
-            <Search size={17} /> Поиск
-          </button>
-          <button
-            type="button"
-            className="textlink"
-            onClick={() => {
-              openTeamDigest(b.me.id)
-              go('digest')
-            }}
-          >
-            Сводка
-          </button>
+          {teamLinks}
         </div>
-        {!mine && (
-          <>
-            <div className="task-datebar">
-              <button
-                type="button"
-                className="round"
-                aria-label={week ? 'Предыдущая неделя' : 'Предыдущий день'}
-                onClick={() => move(addDay(which, -delta))}
-              >
-                <ChevronLeft size={18} />
-              </button>
-              <b>{weekTitle || taskDate(which)}</b>
-              <button
-                type="button"
-                className="round"
-                aria-label={week ? 'Следующая неделя' : 'Следующий день'}
-                onClick={() => move(addDay(which, delta))}
-              >
-                <ChevronRight size={18} />
-              </button>
-              <div className="toolbar">
-                <input
-                  type="date"
-                  aria-label="Дата плана"
-                  value={which}
-                  min="2000-01-01"
-                  max="2099-12-31"
-                  onChange={(e) => move(e.target.value)}
-                />
-                <button type="button" className="textlink" onClick={() => move(today)}>
-                  {week ? 'Текущая неделя' : 'Сегодня'}
-                </button>
-                {!week && (
-                  <button type="button" className="textlink" onClick={() => move(addDay(today, 1))}>
-                    Завтра
-                  </button>
-                )}
-              </div>
-            </div>
-          </>
-        )}
-        {mine && !digest && (
-          <Chips
-            label="Моя работа"
-            value={mode}
-            options={{ open: 'Предстоит', done: 'Выполнено', given: 'Передано коллегам' }}
-            change={(v) => {
-              turn(0)
-              setMode(v)
-            }}
-          />
-        )}
         {!digest && (
-          <MobileFilters
-            title={
-              'Фильтры · ' +
-              (mine ? 'Мои' : quicks[filter as keyof typeof quicks]) +
-              (d ? ' · ' + d.rows.length : '')
-            }
-          >
-            {!mine && (
-              <Chips
-                label="Назначения"
-                value={filter}
-                options={quicks}
-                counts={d?.counts}
-                change={(k) => {
-                  move(which)
-                  setQuick(k)
-                  if (k === 'mine' || k === 'unclaimed') setStaff('')
-                }}
-              />
-            )}
-            <div className="task-plan-filter">
-              <Chips
-                label="Ресурсы"
-                value={resource}
-                change={(v) => {
-                  turn(0)
-                  setResource(v)
-                }}
-                options={resources}
-              />
-              {!mine && (
-                <Select
-                  label="Сотрудник"
-                  options={d?.staff || []}
-                  value={who}
-                  change={(v) => {
-                    move(which)
-                    setStaff(v)
-                    setQuick('all')
-                  }}
-                />
-              )}
-              {!!count && (
-                <button type="button" className="textlink" onClick={reset}>
-                  Сбросить всё · {count}
-                </button>
-              )}
-            </div>
-          </MobileFilters>
+          <>
+            <Chips
+              label="Моя работа"
+              value={mode}
+              options={{ open: 'Предстоит', done: 'Выполнено', given: 'Передано коллегам' }}
+              change={(v) => {
+                turn(0)
+                setMode(v)
+              }}
+            />
+            <MobileFilters title={'Фильтры · Мои' + (d ? ' · ' + d.rows.length : '')}>
+              {filters}
+            </MobileFilters>
+          </>
         )}
       </div>
       {digest && (
@@ -485,8 +921,6 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
       )}
       {!d ? (
         <Loading error={query.error} retry={query.retry} />
-      ) : week ? (
-        <Week data={d} reload={query.retry} pick={showDay} />
       ) : (
         <div className="task-day">
           <div className="stack">
@@ -498,14 +932,8 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
                     {x.text}
                   </Button>
                 ))}
-            <Timeline
-              rows={d.rows}
-              now={d.now}
-              reload={query.retry}
-              live={!mine && which === day(d.now)}
-              dates={mine}
-            />
-            {mine && !digest && mode !== 'open' && (d.more || history > 0) && (
+            <Timeline rows={d.rows} now={d.now} reload={query.retry} live={false} dates />
+            {!digest && mode !== 'open' && (d.more || history > 0) && (
               <div className="row wrap">
                 <Button
                   kind="secondary"
@@ -533,9 +961,7 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
           </div>
           <aside className="stack">
             <div className="panel stack tight">
-              <h2>
-                {mine ? 'Рабочие задачи' : 'План на день'} · {d.total}
-              </h2>
+              <h2>Рабочие задачи · {d.total}</h2>
               <small>Время по Москве</small>
               {d.rows.some((r) => r.late) && (
                 <Tag tone="negative">Просрочено · {d.rows.filter((r) => r.late).length}</Tag>

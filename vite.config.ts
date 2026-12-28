@@ -4,6 +4,11 @@ import { defineConfig } from 'vite'
 
 const hasDesign = [
   'brand.png',
+  'mascot-camera.webp',
+  'studio-626.png',
+  'studio-628.png',
+  'studio-626.glb',
+  'studio-628.glb',
   'hand-00.webp',
   'ALS-Sector-Preview.woff2',
   'montserrat-latin.woff2',
@@ -20,6 +25,11 @@ export default defineConfig({
       name: 'optional-local-art',
       generateBundle() {
         if (privateDesign) {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'art/telegram-headings.css',
+            source: readFileSync('web/telegram-headings.css'),
+          })
           this.emitFile({
             type: 'asset',
             fileName: 'art/local-fonts.css',
@@ -46,7 +56,7 @@ export default defineConfig({
             .replace('type="image/svg+xml" href="/art/iris.svg"', 'type="image/png" href="/art/brand.png"')
             .replace(
               '</head>',
-              '<link rel="stylesheet" href="/art/local-fonts.css" />\n<link rel="preload" href="/art/ALS-Sector-Preview.woff2" as="font" type="font/woff2" crossorigin />\n</head>',
+              '<link rel="stylesheet" href="/art/telegram-headings.css" />\n<link rel="stylesheet" href="/art/local-fonts.css" />\n<link rel="preload" href="/art/ALS-Sector-Preview.woff2" as="font" type="font/woff2" crossorigin />\n</head>',
             )
         },
       },

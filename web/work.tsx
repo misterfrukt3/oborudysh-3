@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { kinds } from './bookingTypes'
+import { day, kinds, time } from './bookingTypes'
 import { ArrowRight, ChevronRight, MessageCircle, Settings2, ShieldCheck } from 'lucide-react'
 import { Button, Loading, Notice, PageTitle, Tag, date, useApp, useLoad } from './ui'
 import {
@@ -209,12 +209,65 @@ function Session({
   const studioWaiting =
     room && ['approved', 'issued'].includes(card.status) && Date.parse(card.now) >= Date.parse(card.start)
   const opens = mode && has(mode)
+  const issuing = opens && mode === 'issue'
+  const receiving = !opens && has('receive')
+  const handling = issuing || receiving
+  const heading = issuing
+    ? 'Выдача техники'
+    : receiving
+      ? 'Приём техники'
+      : kinds[card.kind] + ' №' + card.displayNo
+  const status = (
+    <Tag>{room && card.status === 'issued' ? 'Студия передана' : states[card.status] || 'Проверка'}</Tag>
+  )
+  const overview = (
+    <section className="panel stack tight">
+      {handling ? (
+        <div className="row wrap">
+          <h2>
+            {kinds[card.kind]} №{card.displayNo}
+          </h2>
+          {status}
+        </div>
+      ) : (
+        <h2>{card.title}</h2>
+      )}
+      {handling && <p>{card.title}</p>}
+      <p>{card.holder}</p>
+      <div className="wk-time">
+        <div>
+          <small>Начало</small>
+          <strong>{date(card.start)}</strong>
+        </div>
+        <div>
+          <small>{room ? 'Окончание' : 'Вернуть до'}</small>
+          <strong>{date(card.end)}</strong>
+        </div>
+      </div>
+      {room && card.needs.length > 0 && (
+        <div className="tags">
+          {card.needs.map((s) => (
+            <Tag key={s}>{s}</Tag>
+          ))}
+        </div>
+      )}
+      {room && <small>Открытие · {card.openerName || 'Нет назначения'}</small>}
+      <small>Приём · {card.responsible || 'Нет назначения'}</small>
+      <div className="toolbar">
+        <Button kind="secondary" onClick={() => go('booking/' + number)}>
+          К брони
+        </Button>
+        <Button kind="plain" onClick={() => go('chat/' + number)}>
+          <MessageCircle size={17} />
+          {card.owner && !room && card.held.length ? 'Сообщить о расхождении' : 'Чат брони'}
+        </Button>
+      </div>
+    </section>
+  )
   return (
-    <div className="stack" data-step={opens ? mode : card.status}>
-      <PageTitle title={kinds[card.kind] + ' №' + card.displayNo} back share={'work/' + number}>
-        <Tag>
-          {room && card.status === 'issued' ? 'Студия передана' : states[card.status] || 'Проверка'}
-        </Tag>
+    <div className={handling ? 'stack wk-handling' : 'stack'} data-step={opens ? mode : card.status}>
+      <PageTitle title={heading} back share={'work/' + number}>
+        {!handling && status}
       </PageTitle>
       {notice && <Notice tone="success">{notice}</Notice>}
       {card.mismatches.map((m, i) => (
@@ -233,38 +286,23 @@ function Session({
           <p>{request.reason}</p>
         </Notice>
       ))}
-      <section className="panel stack tight">
-        <h2>{card.title}</h2>
-        <p>{card.holder}</p>
-        <div className="wk-time">
+      {!handling && overview}
+      {issuing && (
+        <section className="panel wk-borrower">
           <div>
-            <small>Начало</small>
-            <strong>{date(card.start)}</strong>
+            <strong>{card.holder}</strong>
+            <small>
+              №{card.displayNo} · {card.title}
+            </small>
           </div>
           <div>
-            <small>{room ? 'Окончание' : 'Вернуть до'}</small>
-            <strong>{date(card.end)}</strong>
+            <small>Вернуть до</small>
+            <strong title={date(card.end)}>
+              {day(card.now) === day(card.end) ? time(card.end) : date(card.end)}
+            </strong>
           </div>
-        </div>
-        {room && card.needs.length > 0 && (
-          <div className="tags">
-            {card.needs.map((s) => (
-              <Tag key={s}>{s}</Tag>
-            ))}
-          </div>
-        )}
-        {room && <small>Открытие · {card.openerName || 'Нет назначения'}</small>}
-        <small>Приём · {card.responsible || 'Нет назначения'}</small>
-        <div className="toolbar">
-          <Button kind="secondary" onClick={() => go('booking/' + number)}>
-            К брони
-          </Button>
-          <Button kind="plain" onClick={() => go('chat/' + number)}>
-            <MessageCircle size={17} />
-            {card.owner && !room && card.held.length ? 'Сообщить о расхождении' : 'Чат брони'}
-          </Button>
-        </div>
-      </section>
+        </section>
+      )}
       {error && (
         <div className="wk-alert">
           <Notice tone="error">{error}</Notice>
@@ -277,7 +315,12 @@ function Session({
       {has('review') && card.reviews.map((x) => <Review key={x.id} entry={x} save={save} />)}
       {!opens && <Assembly card={card} />}
       {has('issue') && !opens && (
-        <Button onClick={() => setMode('issue')}>
+        <Button
+          onClick={() => {
+            setMode('issue')
+            document.querySelector<HTMLElement>('.work')?.scrollTo({ top: 0 })
+          }}
+        >
           Сверить и выдать <ArrowRight size={19} />
         </Button>
       )}
@@ -306,6 +349,19 @@ function Session({
         <Issue {...props} mode={mode} old={old} close={() => setMode(null)} />
       ) : (
         <>
+          {card.submitted && card.status === 'returned' && (
+            <section className="panel stack tight">
+              <h2>Фото от автора</h2>
+              <small>{date(card.submitted)}</small>
+              <Photos booking={number} ids={card.submittedPhotos} />
+              {card.submissionNote && <p>{card.submissionNote}</p>}
+              <Notice>
+                Материалы получены. Сотрудник должен проверить {room ? 'помещение' : 'комплект'} и
+                подтвердить приём.
+              </Notice>
+            </section>
+          )}
+          {receiving && <Receive {...props} />}
           {card.held.length > 0 && (
             <section className="panel stack tight">
               <div className="row wrap">
@@ -370,19 +426,6 @@ function Session({
           )}
           {has('eta') && <ETA {...props} />}
           {has('permit') && <Permit {...props} />}
-          {card.submitted && card.status === 'returned' && (
-            <section className="panel stack tight">
-              <h2>Фото от автора</h2>
-              <small>{date(card.submitted)}</small>
-              <Photos booking={number} ids={card.submittedPhotos} />
-              {card.submissionNote && <p>{card.submissionNote}</p>}
-              <Notice>
-                Материалы получены. Сотрудник должен проверить {room ? 'помещение' : 'комплект'} и
-                подтвердить приём.
-              </Notice>
-            </section>
-          )}
-          {has('receive') && <Receive {...props} />}
           {has('studio') && <Studio {...props} />}
           {!room && card.admin && ['issued', 'returned'].includes(card.status) && !has('receive') && (
             <Notice>
@@ -398,6 +441,7 @@ function Session({
           {card.log.length > 0 && <Events card={card} />}
         </>
       )}
+      {handling && overview}
     </div>
   )
 }

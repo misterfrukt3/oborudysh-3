@@ -7,6 +7,7 @@ from . import rental_actions as actions
 from . import schedule as sc
 from .booking_core import assigned, booking, can_return, key, name, profile_name, team
 from .common import bad, iso, limited
+from .stock_units import ICONS
 
 LABELS = {
     "pending": "Ожидает согласования",
@@ -277,12 +278,30 @@ def details(c, n):
     data = json.loads(row["data"])
     items = json.loads(row["items"])
     current = data.get("initialItems", {}) if not items and gear else items
-    displayed = {
-        k: r["name"]
-        if (r := c.one("SELECT name FROM models WHERE id=?", int(k)))
-        else "Модель из архива"
-        for k in current
-    }
+    # Keep the original display names in the history. Like catalog summaries,
+    # use only small public category pictures, never private unit photographs.
+    displayed = dict.fromkeys(current, "Модель из архива")
+    model_info = {}
+    if current:
+        for model in c.all(
+            """SELECT m.id,m.name,m.archived,m.removed,m.published,a.visible,a.icon,a.name AS category
+               FROM models m LEFT JOIN stock_categories a ON a.id=m.category_id
+               WHERE m.id IN (SELECT CAST(key AS INTEGER) FROM json_each(?))""",
+            json.dumps(current),
+        ):
+            key_id = str(model["id"])
+            displayed[key_id] = model["name"]
+            if (
+                model["published"]
+                and not model["archived"]
+                and not model["removed"]
+                and model["visible"]
+            ):
+                icon = model["icon"] if model["icon"] in ICONS else "other"
+                model_info[key_id] = {
+                    "photo": f"/art/equipment-{icon}.svg",
+                    "category": model["category"],
+                }
     offer = actions.offer(c, row)
     editable = actions.editable(c, row)
     author = c.uid == row["user_id"]
@@ -300,6 +319,7 @@ def details(c, n):
         **main,
         "items": current,
         "models": displayed,
+        "modelInfo": model_info,
         "note": row["note"],
         "purpose": row["purpose"],
         "responsible": bool(row["responsible"]),

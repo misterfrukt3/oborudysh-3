@@ -103,7 +103,11 @@ export function Brand({ clock }: { clock?: string } = {}) {
       </span>
       <span>
         Оборудыш
-        <small className="build-label" title={clock ? date(clock, true) : undefined}>
+        <small
+          className="build-label"
+          data-offset={clock ? 'true' : undefined}
+          title={clock ? date(clock, true) : undefined}
+        >
           {clock ? 'Тест · ' + date(clock).replace(' мск', '').replace(' в ', ' ') : 'Тестовая версия'}
         </small>
       </span>
@@ -359,12 +363,14 @@ export function Facts({
   username,
   label,
   hideName = false,
+  personal = false,
   photo,
 }: {
   data: PersonData
   username?: string
   label?: string
   hideName?: boolean
+  personal?: boolean
   photo?: string | null
 }) {
   return (
@@ -373,7 +379,9 @@ export function Facts({
         <div className="identity">
           <Avatar data={data} photo={photo} />
           <div>
-            <b>{fullName(data)}</b>
+            <b>
+              {personal ? [data.first, data.middle, data.last].filter(Boolean).join(' ') : fullName(data)}
+            </b>
             {username && <small>@{username}</small>}
           </div>
         </div>
@@ -385,7 +393,7 @@ export function Facts({
           const value = k === 'level' && label ? label : data[k] || (detail && 'Не указан')
           if (!value || !value.length) return null
           return (
-            <div key={k}>
+            <div key={k} data-fact={k}>
               <dt>{k === 'level' && label === 'Глава' ? 'Роль' : labels[k]}</dt>
               <dd>{display(value)}</dd>
             </div>
@@ -551,6 +559,25 @@ export function Modal({
   )
 }
 
+export function Glossary() {
+  return (
+    <details className="rental-glossary">
+      <summary>
+        Рубка, рентал и куратор <ChevronDown size={16} />
+      </summary>
+      <p>
+        <b>Рубка.</b> Комната, где ты получаешь и возвращаешь технику.
+      </p>
+      <p>
+        <b>Рентал.</b> Сервис Media BMSTU, где можно взять технику для съёмки.
+      </p>
+      <p>
+        <b>Куратор.</b> Администратор, который ведёт твою заявку. Ему можно написать в чате по брони.
+      </p>
+    </details>
+  )
+}
+
 export function HelpDialog({ close }: { close: () => void }) {
   const { b, go } = useApp()
   const [q, setQ] = useState(''),
@@ -593,6 +620,7 @@ export function HelpDialog({ close }: { close: () => void }) {
         </details>
       ))}
       {!filtered.length && <p>По этому запросу ничего нет.</p>}
+      {!query && !category && <Glossary />}
       <h3>Правила</h3>
       <Docs rules={b.rules} />
       <h3>Задать вопрос</h3>

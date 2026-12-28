@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import {
-  ArrowUpRight,
   CalendarRange,
+  Check,
   ChevronRight,
+  CircleAlert,
   Clock3,
-  Layers3,
+  Pencil,
+  ShoppingBag,
   Trash2,
   MessageCircle,
 } from 'lucide-react'
@@ -15,11 +17,15 @@ import {
   cartDraft,
   type Counters,
   type Visit,
+  addDay,
+  day,
   kinds,
   period,
   qty,
+  time,
   titleSlot,
 } from './bookingTypes'
+import './bookings227.css'
 
 export function visitText(row: Brief, slot: Visit, name: string | null) {
   if (name) return name + (row.reconfirm.includes(slot) ? ' · ждём подтверждения нового времени' : '')
@@ -73,14 +79,130 @@ export function SummaryCard({ row: r, unread = 0 }: { row: Brief; unread?: numbe
   )
 }
 
-export function BookingSummary() {
-  const { go, b, busy, send, toast } = useApp()
-  const [confirm, show] = useState<number | null>(null)
-  const { data, error } = useLoad<{ items: Brief[]; total: number; draft: CartSnapshot; board?: number }>(
-    '/rental',
-    b.revision,
+function visitDay(at: string, now: string) {
+  const date = day(at)
+  const today = day(now)
+  if (date === today) return 'Сегодня'
+  if (date === addDay(today, 1)) return 'Завтра'
+  if (date === addDay(today, -1)) return 'Вчера'
+  return (
+    date.slice(8) +
+    '.' +
+    date.slice(5, 7) +
+    (date.slice(0, 4) === today.slice(0, 4) ? '' : '.' + date.slice(2, 4))
   )
-  const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
+}
+
+function visitHeading(r: Brief) {
+  if (r.closed) return kinds[r.kind]
+  if (r.status === 'correction' && r.kind === 'equipment') return 'Исправить заявку'
+  if (r.kind !== 'equipment') return kinds[r.kind]
+  if (r.status === 'issued') return 'Вернуть технику'
+  if (r.status === 'approved') return 'Получить технику'
+  return kinds[r.kind]
+}
+
+function VisitStatus({ row: r }: { row: Brief }) {
+  const issue = r.urgent || r.status === 'problem'
+  const change = !r.closed && (r.action || r.status === 'correction' || r.reconfirm.length > 0)
+  const agreed = r.status === 'approved' || r.status === 'closed'
+  const Icon = issue ? CircleAlert : change ? Pencil : agreed ? Check : Clock3
+  let label = r.label
+  if (r.urgent && r.status === 'issued')
+    label = r.kind === 'equipment' ? 'Возврат просрочен' : 'Сдача просрочена'
+  else if (r.urgent && r.status === 'approved')
+    label = r.kind === 'equipment' ? 'Время выдачи прошло' : 'Время брони прошло'
+  else if (r.status === 'correction' && r.due)
+    label = r.urgent ? 'Срок доработки истёк' : 'До ' + time(r.due) + ' мск'
+  else if (r.label === 'Ожидает согласования') label = 'На проверке'
+  const tone = issue ? 'issue' : change ? 'change' : agreed ? 'agreed' : 'normal'
+  return (
+    <span className={'bk-status bk-status-' + tone} title={r.label}>
+      <Icon aria-hidden="true" size={14} />
+      <span>{label}</span>
+    </span>
+  )
+}
+
+/** Personal lists share a compact view. The team register keeps its full operational summary. */
+export function CompactBooking({ row: r, unread = 0 }: { row: Brief; unread?: number }) {
+  const { go, b } = useApp()
+  const at = r.closed ? r.start : r.when
+  const chat = r.mine && !r.closed
+  const contact = !r.closed && (r.opener || r.receiver)
+  const warning = !r.closed && (r.action || r.reconfirm.length > 0 || r.status === 'problem')
+  const range = period(r) + ' · мск'
+  const showRange = day(r.start) !== day(r.end) || (at !== r.start && at !== r.end)
+  const title = kinds[r.kind] + ' №' + r.displayNo
+  return (
+    <article className={'bk-entry' + (chat ? ' bk-chat-enabled' : '')}>
+      <button
+        type="button"
+        className={'summary-card bk-card' + (r.urgent ? ' requires' : '')}
+        onClick={() => go('booking/' + r.number)}
+      >
+        <span className="bk-time" title={range}>
+          <time dateTime={at}>{time(at)}</time>
+          <span>{visitDay(at, b.now)}</span>
+          {!showRange && <span>{at === r.start ? 'до ' + time(r.end) : 'с ' + time(r.start)}</span>}
+        </span>
+        <span className="bk-centre">
+          <strong>{visitHeading(r)}</strong>
+          <span>
+            <small className="bk-event">
+              <b title={r.title}>{r.title}</b>
+              <span>
+                · {r.status === 'correction' && r.kind === 'equipment' ? title : '№' + r.displayNo}
+              </span>
+            </small>
+          </span>
+        </span>
+        <VisitStatus row={r} />
+        <ChevronRight className="bk-chevron" size={18} aria-hidden="true" />
+        {(showRange || warning || contact) && (
+          <span className="bk-more">
+            {showRange && <span>{range}</span>}
+            {warning && <span className="bk-warning">{r.next}</span>}
+            {contact &&
+              (['opener', 'receiver'] as const).map((slot) => (
+                <span key={slot}>
+                  {titleSlot(r.kind, slot)} · {visitText(r, slot, r[slot])}
+                </span>
+              ))}
+          </span>
+        )}
+        <span className="sr-only-227">
+          {title}. {r.label}. {!showRange && range} {!warning && r.next}
+          {unread > 0 && ' Непрочитанных сообщений · ' + unread}
+        </span>
+      </button>
+      {chat && (
+        <button
+          className="bk-chat"
+          type="button"
+          aria-label={'Чат · ' + title}
+          title={unread ? 'Непрочитанных сообщений · ' + unread : 'Чат · ' + title}
+          onClick={() => go('chat/' + r.number)}
+        >
+          <MessageCircle aria-hidden="true" size={17} />
+          {unread > 0 && <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+        </button>
+      )}
+    </article>
+  )
+}
+
+export function BookingSummary({
+  data,
+  counts,
+  error,
+}: {
+  data?: { items: Brief[]; total: number; draft: CartSnapshot; board?: number }
+  counts?: Counters
+  error?: string
+}) {
+  const { go, busy, send, toast } = useApp()
+  const [confirm, show] = useState<number | null>(null)
   const d = cartDraft(data?.draft.data)
   const amount = qty(d?.items || {})
   const version = data?.draft.version
@@ -91,30 +213,53 @@ export function BookingSummary() {
     }
   }, [version, confirm])
   return (
-    <>
+    <div className="bk-overview">
+      <div className="bk-heading">
+        <h2>Ближайшие брони</h2>
+        <button type="button" className="bk-all" onClick={() => go('mine')}>
+          Все {data?.total || ''}
+          <ChevronRight aria-hidden="true" size={16} />
+        </button>
+      </div>
       {error && <Notice tone="error">{error}</Notice>}
-
+      {!!data?.items.length && (
+        <div className="bk-list">
+          {data.items.map((r) => (
+            <CompactBooking key={r.number} row={r} unread={counts?.bookings?.[r.number]} />
+          ))}
+        </div>
+      )}
+      {data && !data.items.length && (
+        <div className="summary-placeholder bk-blank">
+          <CalendarRange size={24} aria-hidden="true" />
+          <p>Здесь появятся твои заявки на технику и студии.</p>
+        </div>
+      )}
       {d && data && (
-        <div className="panel stack tight">
-          <div className="row">
-            <Tag>Черновик</Tag>
-            <button
-              type="button"
-              className="round"
-              aria-label="Удалить черновик"
-              onClick={() => show(data.draft.version)}
-            >
-              <Trash2 size={19} />
-            </button>
+        <div className="bk-draft">
+          <span className="bk-bag">
+            <ShoppingBag size={21} aria-hidden="true" />
+          </span>
+          <div className="bk-draft-body">
+            <strong>
+              <span>Черновик</span> · {d.title || 'Корзина'}
+            </strong>
+            <small>
+              {period(d)} · {amount ? amount + ' шт.' : 'Осталось выбрать технику'}
+              {data.draft.updated && <> · Изменён {date(data.draft.updated)}</>}
+            </small>
           </div>
-          <h2>{d.title || 'Корзина'}</h2>
-          <p>
-            {period(d)} · {amount ? amount + ' шт.' : 'Осталось выбрать технику'}
-          </p>
-          <small>Изменён {date(data.draft.updated)}</small>
-          <Button onClick={() => go('gear-cart')} arrow>
-            Продолжить
-          </Button>
+          <button type="button" className="bk-continue" onClick={() => go('gear-cart')}>
+            Продолжить <ChevronRight size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="bk-delete"
+            aria-label="Удалить черновик"
+            onClick={() => show(data.draft.version)}
+          >
+            <Trash2 size={19} aria-hidden="true" />
+          </button>
           {confirm !== null && confirm === version && (
             <Modal title="Удалить черновик?" close={() => !busy && show(null)}>
               <p>Состав, время и детали будут удалены на всех устройствах.</p>
@@ -141,34 +286,7 @@ export function BookingSummary() {
           )}
         </div>
       )}
-      <div className="panel stack">
-        <div className="row">
-          <h2>Ближайшие брони</h2>
-          <button className="textlink" onClick={() => go('mine')}>
-            Все {data?.total || ''}
-          </button>
-        </div>
-        {data?.items.map((r) => (
-          <SummaryCard key={r.number} row={r} unread={counts?.bookings?.[r.number]} />
-        ))}
-        {data && !data.items.length && (
-          <div className="summary-placeholder">
-            <CalendarRange size={28} />
-            <p>Здесь появятся твои заявки на технику и студии.</p>
-          </div>
-        )}
-      </div>
-      {data?.board !== undefined && (
-        <Button kind="secondary" onClick={() => go('board')}>
-          <Clock3 size={19} />
-          Сейчас в рубке · свободны {data.board}
-        </Button>
-      )}
-      <Button kind="secondary" onClick={() => go('talk')}>
-        <MessageCircle size={19} />
-        Переписки {counts?.unread ? '· ' + counts.unread : ''}
-      </Button>
-    </>
+    </div>
   )
 }
 
@@ -186,33 +304,5 @@ export function ReturnLinks() {
         </Button>
       ))}
     </>
-  )
-}
-
-export function StartBooking() {
-  const { go } = useApp()
-  return (
-    <div className="launch-grid">
-      <button className="launch-gear" onClick={() => go('catalog')}>
-        <span>
-          <b>Техника</b>
-          <small>Выбрать технику</small>
-        </span>
-        <img src="/art/equipment-camera.svg" alt="" />
-        <ArrowUpRight />
-      </button>
-      {(['626', '628'] as const).map((n) => (
-        <button key={n} className={'launch-room launch-' + n} onClick={() => go('studio/' + n)}>
-          <small>Студия</small>
-          <b>{n}</b>
-          <ArrowUpRight />
-        </button>
-      ))}
-      <button className="launch-kits" onClick={() => go('kits')}>
-        <Layers3 size={21} />
-        <b>Готовые наборы</b>
-        <ChevronRight size={19} />
-      </button>
-    </div>
   )
 }

@@ -271,6 +271,9 @@ async function scenario(browser, engine, width, theme) {
     }
     await hit(p, freeSlot)
     await p.getByLabel('Время · Конец').fill('19:00')
+    // Chromium retries a click on a disabled button by scrolling it to
+    // different alignments. Wait for the new interval's availability first.
+    await p.getByRole('button', { name: 'Далее', exact: true, disabled: false }).waitFor()
     await hit(p, 'Далее')
     await title(p, 'Бронь студии 626')
     if (!phone) {
@@ -289,6 +292,9 @@ async function scenario(browser, engine, width, theme) {
     await hit(p, changeTime)
     await title(p, 'Студия 626')
     await p.getByLabel('Время · Конец').fill('15:00')
+    // Chromium retries a click on a disabled button by scrolling it to
+    // different alignments. Wait for the new interval's availability first.
+    await p.getByRole('button', { name: 'Далее', exact: true, disabled: false }).waitFor()
     await hit(p, 'Далее')
     await title(p, 'Бронь студии 626')
     assert.equal(await p.locator('#field-title').inputValue(), 'Разговор с гостем')

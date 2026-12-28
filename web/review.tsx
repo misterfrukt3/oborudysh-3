@@ -1,3 +1,4 @@
+import './directory227.css'
 import { useEffect, useState } from 'react'
 import { Check, ChevronRight, Clock3, Edit3, Inbox, RefreshCw, Send, X } from 'lucide-react'
 import type { Application, Errors, QueueItem, Settings } from './types'
@@ -431,7 +432,7 @@ export function Queue() {
     if (el) el.scrollTop = 0
   }, [num])
   return (
-    <div className="wide stack workspace">
+    <div className="wide stack workspace directory-227 review-227">
       <PageTitle title="Проверка анкет" back>
         {data && <Tag>{items?.length} в очереди</Tag>}
       </PageTitle>

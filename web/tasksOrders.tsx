@@ -365,9 +365,14 @@ function OrderResults({
 export function Orders({ search, filter }: { search: boolean; filter?: string }) {
   const { b, go, busy, send, route } = useApp()
   const [q, setQ] = useFilter(route + '.text', '')
-  const [f, set] = useFilter<Filters>(route + '.filters', {})
+  const byStatus = filter && ['pending', 'correction', 'approved'].includes(filter)
+  const defaultGroup = byStatus ? 'active' : filter || (search ? 'people' : 'active')
+  const [f, set] = useFilter<Filters>(
+    route + '.filters',
+    byStatus ? { kind: 'equipment', status: filter } : {},
+  )
   const [selected, choose] = useFilter(route + '.id', 0)
-  const [group, change] = useFilter(route + '.group', filter || (search ? 'people' : 'active'))
+  const [group, change] = useFilter(route + '.group', defaultGroup)
   const [page, move] = useFilter(route + '.page', 0)
   const meta = useLoad<Meta>('/tasks/meta', b.revision)
   const ready = !search || !!f.query
@@ -401,7 +406,7 @@ export function Orders({ search, filter }: { search: boolean; filter?: string })
   const clear = () => {
     setQ('')
     set({})
-    first(filter || (search ? 'people' : 'active'))
+    first(defaultGroup)
   }
   const find = (raw: string) => {
     const query = raw.trim()

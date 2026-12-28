@@ -1,7 +1,17 @@
 import { useState } from 'react'
-import { AlertCircle, ArrowLeftRight, Check } from 'lucide-react'
+import { AlertCircle, ArrowLeftRight, Check, ChevronDown } from 'lucide-react'
 import { Button, Notice, Tag, date, useApp } from './ui'
-import { Note, Surface, label, moment, serverTime, useDraft, type Props, type Piece } from './work-common'
+import {
+  Note,
+  PieceImage,
+  Surface,
+  label,
+  moment,
+  serverTime,
+  useDraft,
+  type Props,
+  type Piece,
+} from './work-common'
 import { Photos, usePictures } from './work-media'
 
 const reasons: Record<string, string> = {
@@ -49,6 +59,7 @@ export function Receive({ card, save }: Props) {
   const { busy } = useApp()
   const self = card.status === 'returned'
   const [results, set] = useDraft<ReturnMap>(card, 'check', {})
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({})
   const [note, setNote] = useDraft(card, 'receive-note', '')
   const mark = (uid: number, kind: string) =>
     set({ ...results, [uid]: kind ? { kind, description: '', location: '' } : undefined })
@@ -77,99 +88,148 @@ export function Receive({ card, save }: Props) {
     pics.ids.length >= damage.length + (self ? 0 : 1) &&
     !!(recovered.length + issues.length)
   return (
-    <div className="panel stack">
-      <div className="row wrap">
-        <h2>Проверка возврата</h2>
-        <Tag>{self ? 'По фото автора' : 'Лично'}</Tag>
+    <div className="panel stack wk-sheet wk-receive">
+      <div className="stack compact">
+        <small>
+          №{card.displayNo} · {card.title}
+        </small>
+        <h2>Сдаёт {card.holder}</h2>
+        <small>Срок возврата · {date(card.end)}</small>
       </div>
-      <p>Отметь только то, что принимаешь. Остальные вещи останутся у получателя.</p>
-      {card.held.map((p) => {
-        const v = results[p.unit]
-        const patch = (edit: Partial<Finding>) => {
-          if (v) set({ ...results, [p.unit]: { ...v, ...edit } })
-        }
-        return (
-          <article key={p.unit} className={'wk-line ' + (v?.kind === 'ok' ? 'wk-checked' : '')}>
-            <button
-              type="button"
-              className="wk-check"
-              aria-pressed={v?.kind === 'ok'}
-              onClick={() => mark(p.unit, v?.kind === 'ok' ? '' : 'ok')}
-            >
-              <span>{v?.kind === 'ok' && <Check size={18} />}</span>
-              {label(p)}
-            </button>
-            {p.contents && <small>Состав · {p.contents}</small>}
-            {p.left && <small>В рубке · {p.left}</small>}
-            {(p.condition || p.pinned) && <p>{[p.pinned, p.condition].filter(Boolean).join(' · ')}</p>}
-            <Surface src={p.pinnedPhoto} />
-            <Photos booking={card.number} ids={p.photos} />
-            <label className="field wk-compact">
-              Есть расхождение
-              <select
-                value={v?.kind === 'ok' ? '' : v?.kind || ''}
-                onChange={(e) => mark(p.unit, e.target.value)}
-              >
-                <option value="">Не отмечено</option>
-                {Object.entries(reasons)
-                  .filter(([k]) => p.number || k !== 'mismatch')
-                  .map(([key, title]) => (
-                    <option key={key} value={key}>
-                      {title}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            {v && v.kind !== 'ok' && (
-              <>
-                {v.kind === 'mismatch' && (
-                  <label className="field">
-                    Ожидаем №{p.number}. Какой номер принесли?
-                    <input
-                      inputMode="numeric"
-                      pattern="[0-9]+"
-                      maxLength={6}
-                      value={v.number || ''}
-                      onChange={(e) => {
-                        if (/^\d{0,6}$/.test(e.target.value)) patch({ number: e.target.value })
-                      }}
-                    />
-                  </label>
-                )}
-                <Note
-                  value={v.description}
-                  onChange={(description) => patch({ description })}
-                  label="Что случилось"
-                  placeholder="Укажи детали для старшего"
-                />
-                {['damage', 'fault', 'incomplete'].includes(v.kind) && (
-                  <label className="field">
-                    Где оставили вещь
-                    <input
-                      maxLength={120}
-                      value={v.location}
-                      onChange={(e) => patch({ location: e.target.value })}
-                    />
-                  </label>
-                )}
-                {v.kind === 'damage' && (
-                  <label className="field">
-                    Крупный план повреждения
-                    <select value={v.photo || ''} onChange={(e) => patch({ photo: +e.target.value })}>
-                      <option value="">Загрузи снимок ниже</option>
-                      {pics.ids.map((id, j) => (
-                        <option key={id} value={id}>
-                          Кадр {j + 1}
+      <div className="stack compact">
+        <div className="row wrap">
+          <h3>Сверь номера</h3>
+          <strong className="wk-total" aria-live="polite">
+            К приёму {card.held.length - left.length} из {card.held.length}
+          </strong>
+        </div>
+        <small>Отметь, что принесли. Нажми на название, чтобы сверить комплект или указать проблему.</small>
+      </div>
+      <div className="wk-pieces">
+        {card.held.map((p) => {
+          const v = results[p.unit]
+          const problem = !!v && v.kind !== 'ok'
+          const open = expanded[p.unit] ?? problem
+          const photo = card.models?.find((model) => model.id === p.model)?.photo
+          const patch = (edit: Partial<Finding>) => {
+            if (v) set({ ...results, [p.unit]: { ...v, ...edit } })
+          }
+          return (
+            <article key={p.unit} className={'wk-line ' + (v?.kind === 'ok' ? 'wk-checked' : '')}>
+              <div className="wk-check-row">
+                <button
+                  type="button"
+                  className="wk-check"
+                  aria-label={label(p)}
+                  aria-pressed={v?.kind === 'ok'}
+                  onClick={() => mark(p.unit, v?.kind === 'ok' ? '' : 'ok')}
+                >
+                  <span>{v?.kind === 'ok' && <Check size={18} />}</span>
+                </button>
+                <button
+                  type="button"
+                  className="wk-inspect"
+                  aria-label={label(p) + ' · Сверить комплект или указать проблему'}
+                  aria-expanded={open}
+                  aria-controls={'wk-inspect-' + p.unit}
+                  onClick={() => setExpanded({ ...expanded, [p.unit]: !open })}
+                >
+                  <PieceImage src={photo} />
+                  <span className="wk-inspect-item">
+                    <strong>{p.name}</strong>
+                    {p.number && <span className="wk-unit-tag">№{p.number}</span>}
+                  </span>
+                  <ChevronDown size={16} aria-hidden="true" />
+                </button>
+              </div>
+              {(p.condition || p.pinned || p.pinnedPhoto || p.photos.length > 0) && (
+                <div className="wk-prior">
+                  <div className="stack compact">
+                    <strong>Было при выдаче</strong>
+                    {(p.condition || p.pinned) && (
+                      <p>{[p.pinned, p.condition].filter(Boolean).join(' · ')}</p>
+                    )}
+                  </div>
+                  {(p.pinnedPhoto || p.photos.length > 0) && (
+                    <div className="wk-prior-photos">
+                      <Surface src={p.pinnedPhoto} />
+                      <Photos booking={card.number} ids={p.photos} />
+                    </div>
+                  )}
+                </div>
+              )}
+              {p.left && <small>Не выдавали · {p.left}</small>}
+              {problem && !open && <strong className="wk-problem-label">{reasons[v.kind]}</strong>}
+              <div id={'wk-inspect-' + p.unit} className="stack tight" hidden={!open}>
+                {p.contents && <small>Состав · {p.contents}</small>}
+                <label className="field wk-compact">
+                  Есть расхождение
+                  <select
+                    value={v?.kind === 'ok' ? '' : v?.kind || ''}
+                    onChange={(e) => mark(p.unit, e.target.value)}
+                  >
+                    <option value="">Не отмечено</option>
+                    {Object.entries(reasons)
+                      .filter(([k]) => p.number || k !== 'mismatch')
+                      .map(([key, title]) => (
+                        <option key={key} value={key}>
+                          {title}
                         </option>
                       ))}
-                    </select>
-                  </label>
+                  </select>
+                </label>
+                {v && v.kind !== 'ok' && (
+                  <>
+                    {v.kind === 'mismatch' && (
+                      <label className="field">
+                        Ожидаем №{p.number}. Какой номер принесли?
+                        <input
+                          inputMode="numeric"
+                          pattern="[0-9]+"
+                          maxLength={6}
+                          value={v.number || ''}
+                          onChange={(e) => {
+                            if (/^\d{0,6}$/.test(e.target.value)) patch({ number: e.target.value })
+                          }}
+                        />
+                      </label>
+                    )}
+                    <Note
+                      value={v.description}
+                      onChange={(description) => patch({ description })}
+                      label="Что случилось"
+                      placeholder="Укажи детали для старшего"
+                    />
+                    {['damage', 'fault', 'incomplete'].includes(v.kind) && (
+                      <label className="field">
+                        Где оставили вещь
+                        <input
+                          maxLength={120}
+                          value={v.location}
+                          onChange={(e) => patch({ location: e.target.value })}
+                        />
+                      </label>
+                    )}
+                    {v.kind === 'damage' && (
+                      <label className="field">
+                        Крупный план повреждения
+                        <select value={v.photo || ''} onChange={(e) => patch({ photo: +e.target.value })}>
+                          <option value="">Загрузи снимок ниже</option>
+                          {pics.ids.map((id, j) => (
+                            <option key={id} value={id}>
+                              Кадр {j + 1}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </>
                 )}
-              </>
-            )}
-          </article>
-        )
-      })}
+              </div>
+            </article>
+          )
+        })}
+      </div>
       <Notice>
         {self
           ? 'Автор уже прислал общий снимок. Дополнительные материалы можно приложить ниже.'
@@ -184,6 +244,10 @@ export function Receive({ card, save }: Props) {
         placeholder="Проблему отмечай в строке вещи"
       />
       <div className="subcard stack tight">
+        <div className="row wrap">
+          <h2>Проверка возврата</h2>
+          <Tag>{self ? 'По фото автора' : 'Лично'}</Tag>
+        </div>
         <strong>Принято · {card.held.length - left.length}</strong>
         <p>{card.held.filter(received).map(label).join(', ') || 'Пока ничего'}</p>
         {issues.length > 0 && (
@@ -196,7 +260,7 @@ export function Receive({ card, save }: Props) {
         <p>{card.holder}</p>
         <p>{left.map(label).join(', ') || 'Ничего не осталось'}</p>
       </div>
-      <div className="wk-sticky">
+      <div className={recovered.length + issues.length ? 'wk-sticky' : 'wk-sticky wk-idle'}>
         <Tag>
           {recovered.length + issues.length} из {card.held.length}
         </Tag>

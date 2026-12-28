@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Bot,
   ChevronRight,
-  Filter,
+  SlidersHorizontal,
   Inbox,
   Megaphone,
   MessageCircle,
@@ -11,7 +11,8 @@ import {
   Settings,
   Shield,
 } from 'lucide-react'
-import { Button, date, Loading, Modal, PageTitle, Tag, useApp, useLoad } from './ui'
+import { Back, Button, date, Loading, Modal, useApp, useLoad } from './ui'
+import { caption, day, time } from './bookingTypes'
 import type { Card, TalkList } from './talk-shared'
 import { local, readLocal, topicLabel, usePen } from './talk-shared'
 import Ask, { BotInbox } from './talk-ask'
@@ -19,6 +20,7 @@ import Thread from './talk-thread'
 import TalkSettings from './talk-settings'
 import Broadcast from './talk-broadcast'
 import './talk.css'
+import './talk227.css'
 
 const filters = {
   tab: 'all',
@@ -33,11 +35,20 @@ const filters = {
 }
 type Filters = typeof filters
 const labels: Record<string, string> = {
+  all: 'Все',
   waiting: 'Ждут ответа',
   assigned: 'Мои',
   unassigned: 'Без ответственного',
-  all: 'Все',
   archive: 'Архив',
+}
+type Scope = 'mine' | 'personal' | 'work' | 'inbox'
+const myScope = (mode: Scope) => mode === 'mine' || mode === 'personal'
+function initial(mode: Scope) {
+  return {
+    ...filters,
+    kind: mode === 'mine' || mode === 'inbox' ? 'appeal' : '',
+    tab: mode === 'mine' ? 'active' : 'all',
+  }
 }
 function visible(item: Card, f: Filters, mine: boolean, uid: number) {
   if (mine !== item.mine) return false
@@ -49,6 +60,7 @@ function visible(item: Card, f: Filters, mine: boolean, uid: number) {
   if (f.state && !!item.closed !== (f.state === 'closed')) return false
   if (f.waiting && !item.waitingAt) return false
   if (f.tab === 'archive') return !!item.closed
+  if (f.tab === 'active') return !item.closed
   if (f.tab === 'waiting') return !!item.waitingAt
   if (f.tab === 'assigned') return !item.closed && item.handler?.id === uid
   if (f.tab === 'unassigned') return !item.closed && !item.handler
@@ -59,13 +71,13 @@ function FilterDialog({
   apply,
   close,
   data,
-  mine,
+  mode,
 }: {
   f: Filters
   apply: (v: Filters) => void
   close: () => void
   data: TalkList
-  mine: boolean
+  mode: Scope
 }) {
   const [v, set] = useState(f)
   const choose = (
@@ -87,19 +99,21 @@ function FilterDialog({
   )
   return (
     <Modal title="Фильтры" close={close}>
-      {choose('Тип', 'kind', [
-        ['appeal', 'Обращения'],
-        ['booking', 'Чаты броней'],
-      ])}
+      {mode !== 'mine' &&
+        choose('Тип', 'kind', [
+          ['appeal', 'Обращения'],
+          ['booking', 'Чаты броней'],
+        ])}
       {choose(
         'Категория обращения',
         'topic',
         data.topics.map((t) => [t.key, t.title]),
       )}
-      {choose('Состояние', 'state', [
-        ['open', 'Открытые'],
-        ['closed', 'Закрытые'],
-      ])}
+      {mode !== 'mine' &&
+        choose('Состояние', 'state', [
+          ['open', 'Открытые'],
+          ['closed', 'Закрытые'],
+        ])}
       {choose('Как отправлено', 'source', [
         ['app', 'Mini App'],
         ['bot', 'Telegram'],
@@ -108,7 +122,7 @@ function FilterDialog({
         ['yes', 'Анонимно'],
         ['no', 'С именем'],
       ])}
-      {!mine && (
+      {!myScope(mode) && (
         <>
           {choose('Ответственный', 'handler', [
             ['0', 'Общая очередь'],
@@ -135,7 +149,7 @@ function FilterDialog({
       <Button
         kind="secondary"
         onClick={() => {
-          apply(filters)
+          apply(initial(mode))
           close()
         }}
       >
@@ -145,49 +159,106 @@ function FilterDialog({
   )
 }
 
-function Row({ item: x, choose, selected }: { item: Card; choose: () => void; selected: boolean }) {
+function Row({
+  item: x,
+  choose,
+  selected,
+  personal,
+}: {
+  item: Card
+  choose: () => void
+  selected: boolean
+  personal: boolean
+}) {
+  const { b } = useApp()
+  const unread = !!x.unread && (
+    <span className="tk-dot" aria-label={'Непрочитанных ' + x.unread}>
+      {x.unread}
+    </span>
+  )
+  const created = caption(x.created, {
+    day: 'numeric',
+    month: 'long',
+    ...(day(x.created).slice(0, 4) !== day(b.now).slice(0, 4) ? { year: 'numeric' } : {}),
+  })
+  const preview = (
+    <span className="tk-truncate">
+      {x.match ? 'В истории · ' + x.match : (x.lastPrivate ? 'Внутри · ' : '') + x.preview}
+    </span>
+  )
+  const author = x.anonymous ? 'Анонимно' : x.author?.name || 'Автор обращения'
+  const stamp = (
+    <time dateTime={x.last} title={date(x.last, true)}>
+      {day(x.last) === day(b.now) ? time(x.last) : date(x.last).replace(' мск', '')}
+    </time>
+  )
+  const status = <span className="tk-state">{topicLabel[x.status]}</span>
   return (
     <button
       type="button"
-      className={'tk-row tk-wait-' + (x.priority || 0)}
-      onClick={choose}
+      className={'tk-row tk-wait-' + (x.priority || 0) + (personal ? ' tk-appeal' : '')}
       aria-current={selected}
+      onClick={choose}
     >
-      <span className="row wrap compact">
-        <strong>
-          {x.title}
-          {!x.booking && ' №' + x.number}
-        </strong>
-        {!!x.unread && (
-          <span className="tk-dot" aria-label={'Непрочитанных ' + x.unread}>
-            {x.unread}
+      {personal ? (
+        <>
+          <span className="tk-row-head">
+            <time dateTime={x.created} title={date(x.created, true)}>
+              №{x.number} · {created}
+            </time>
+            {status}
           </span>
-        )}
-      </span>
-      {x.event && <span className="tk-truncate">{x.event}</span>}
-      <span className="tk-meta">
-        {!x.mine && <span>{x.author?.name || 'Анонимно'}</span>}
-        {x.mine && x.anonymous && <span>Анонимно</span>}
-        <small>{date(x.last)}</small>
-      </span>
-      <span className="tk-truncate">
-        {x.match ? 'В истории · ' + x.match : (x.lastPrivate ? 'Внутри · ' : '') + x.preview}
-      </span>
-      <span className="row wrap compact">
-        {!(x.mine && x.booking) && <span className="tk-state">{topicLabel[x.status]}</span>}
-        {x.waitingAt && <small>Ждёт {x.minutes} мин</small>}
-        {x.confidential && <Shield size={15} />}
-        <ChevronRight size={16} />
-      </span>
-      {!x.mine && <small>{x.handler?.name || 'Общая очередь'}</small>}
-      {x.mine && !x.booking && <small>Создано · {date(x.created)}</small>}
+          <span className="tk-row-head">
+            <strong>{x.title}</strong>
+            {unread}
+          </span>
+          {preview}
+          {(x.anonymous || x.confidential) && (
+            <span className="tk-meta">
+              <Shield size={14} aria-hidden="true" />
+              {x.anonymous ? 'Анонимно' : ''} {x.confidential ? 'Только старшим' : ''}
+            </span>
+          )}
+        </>
+      ) : (
+        <>
+          <span className="tk-row-head">
+            <strong>{x.booking ? x.event || x.title : author}</strong>
+            {stamp}
+          </span>
+          <span className="tk-row-sub">
+            <span>
+              {x.booking ? x.title + (!x.mine ? ' · ' + author : '') : x.title + ' · №' + x.number}
+            </span>
+            {x.confidential && <Shield size={15} aria-label="Только старшим" />}
+            {unread}
+            <ChevronRight size={15} aria-hidden="true" />
+          </span>
+          {preview}
+          <span className="tk-row-state">
+            {!(x.mine && x.booking) && status}
+            {x.waitingAt && <small>Ждёт {x.minutes} мин</small>}
+            {!x.mine && <small>{x.handler?.name || 'Общая очередь'}</small>}
+            {x.mine && x.closed && <small>Переписка завершена</small>}
+          </span>
+        </>
+      )}
     </button>
   )
 }
-function Directory({ selected, mine, inbox }: { selected: string; mine: boolean; inbox: boolean }) {
+function Directory({ selected, mode }: { selected: string; mode: Scope }) {
   const { b, go } = useApp()
-  const mode = mine ? 'mine' : inbox ? 'inbox' : 'work'
-  const [f, apply] = usePen('filter.' + mode, { ...filters, kind: mode === 'work' ? '' : 'appeal' })
+  const mine = myScope(mode)
+  const onlyMine = mode === 'mine'
+  const [saved, apply] = usePen('filter.' + mode, initial(mode))
+  const f = onlyMine
+    ? {
+        ...saved,
+        kind: 'appeal',
+        state: '',
+        tab: saved.tab === 'archive' || saved.state === 'closed' ? 'archive' : 'active',
+      }
+    : saved
   const [query, seek] = useState(f.q)
   const [more, setMore] = useState(false)
   const list = useRef<HTMLDivElement>(null)
@@ -199,7 +270,10 @@ function Directory({ selected, mine, inbox }: { selected: string; mine: boolean;
     const t = setTimeout(() => seek(f.q), 220)
     return () => clearTimeout(t)
   }, [f.q])
-  const rows = (result.data?.items || []).filter((row) => visible(row, f, mine, b.me.id))
+  const matching = (result.data?.items || []).filter((row) =>
+    visible(row, { ...f, tab: 'all' }, mine, b.me.id),
+  )
+  const rows = matching.filter((row) => visible(row, f, mine, b.me.id))
   if (f.tab === 'waiting') rows.sort((a, b) => a.waitingAt!.localeCompare(b.waitingAt!))
   const idKey = !!result.data
   useLayoutEffect(() => {
@@ -218,43 +292,102 @@ function Directory({ selected, mine, inbox }: { selected: string; mine: boolean;
     local(b.me.id + '.scope', mode)
     go(x.route, !!selected)
   }
-  const hasFilters = Object.entries(f).some(([k, v]) => k !== 'tab' && k !== 'q' && !!v)
+  const hasFilters = Object.entries(f).some(
+    ([k, v]) => k !== 'tab' && k !== 'q' && !(onlyMine && k === 'kind') && !!v,
+  )
+  const groups =
+    onlyMine || f.tab === 'waiting'
+      ? [rows]
+      : [rows.filter((r) => r.booking), rows.filter((r) => !r.booking)]
+  const [searching, startSearch] = useState(!!f.q)
+  const showSearch = !onlyMine || searching || hasFilters
   return (
-    <section className="panel tk-directory">
-      <div className="tk-find">
-        <label>
-          <Search size={17} />
-          <input
-            type="search"
-            maxLength={100}
-            aria-label="Поиск по истории"
-            placeholder="Поиск по истории"
-            value={f.q}
-            onChange={(e) => change({ ...f, q: e.target.value })}
-          />
-        </label>
-        <button
-          className="round"
-          type="button"
-          aria-label="Фильтры"
-          aria-pressed={hasFilters}
-          onClick={() => setMore(true)}
-        >
-          <Filter size={17} />
-        </button>
-      </div>
-      {!mine && (
+    <section className="tk-directory" aria-label={onlyMine ? 'Мои обращения' : 'Список переписок'}>
+      {onlyMine && (
+        <div className="tk-my-tools">
+          <Button onClick={() => go('ask')}>
+            <Plus size={18} aria-hidden="true" />
+            Задать вопрос
+          </Button>
+          <button
+            type="button"
+            className="round"
+            aria-label="Поиск и фильтры"
+            title="Поиск и фильтры"
+            aria-expanded={showSearch}
+            onClick={() => {
+              if (showSearch) {
+                change({ ...initial(mode), tab: f.tab })
+                startSearch(false)
+              } else startSearch(true)
+            }}
+          >
+            <Search size={18} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      {showSearch && (
+        <div className="tk-find">
+          <label>
+            <Search size={17} />
+            <input
+              type="search"
+              maxLength={100}
+              aria-label="Поиск по истории"
+              placeholder="Имя, номер или текст"
+              value={f.q}
+              onChange={(e) => change({ ...f, q: e.target.value })}
+            />
+          </label>
+          <button
+            className="round"
+            type="button"
+            aria-label="Фильтры"
+            aria-pressed={hasFilters}
+            onClick={() => setMore(true)}
+          >
+            <SlidersHorizontal size={18} />
+          </button>
+        </div>
+      )}
+      {onlyMine ? (
+        <div className="tk-sections" role="group" aria-label="Состояние обращений">
+          {(['active', 'archive'] as const).map((tab) => {
+            const entries = matching.filter((item) => !!item.closed === (tab === 'archive'))
+            const unread = entries.reduce((n, x) => n + x.unread, 0)
+            return (
+              <button
+                key={tab}
+                type="button"
+                aria-pressed={f.tab === tab}
+                onClick={() => change({ ...f, tab })}
+              >
+                {tab === 'active' ? 'Активные' : 'Архив'}
+                {result.data ? ' · ' + entries.length : ''}
+                {!!unread && (
+                  <span className="tk-dot" aria-label={'Непрочитанных ' + unread}>
+                    {unread}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      ) : (
         <div className="chips tk-tabs">
-          {Object.entries(labels).map(([k, label]) => (
-            <button
-              type="button"
-              key={k}
-              aria-pressed={k === f.tab}
-              onClick={() => change({ ...f, tab: k, state: '', waiting: false })}
-            >
-              {label}
-            </button>
-          ))}
+          {Object.entries(mine ? { all: 'Все', active: 'Активные', archive: 'Архив' } : labels).map(
+            ([k, label]) => (
+              <button
+                type="button"
+                key={k}
+                aria-pressed={k === f.tab}
+                onClick={() => change({ ...f, tab: k, state: '', waiting: false })}
+              >
+                {label}
+                {k === 'waiting' && result.data && ' · ' + matching.filter((row) => row.waitingAt).length}
+              </button>
+            ),
+          )}
         </div>
       )}
       {hasFilters && (
@@ -263,29 +396,58 @@ function Directory({ selected, mine, inbox }: { selected: string; mine: boolean;
             {f.kind === 'appeal' ? 'Обращения' : f.kind === 'booking' ? 'Чаты броней' : 'Фильтры'} ·{' '}
             {rows.length}
           </small>
-          <button type="button" className="textlink" onClick={() => change(filters)}>
+          <button
+            type="button"
+            className="textlink"
+            onClick={() => change({ ...filters, ...(onlyMine ? { kind: 'appeal', tab: f.tab } : {}) })}
+          >
             Показать все
           </button>
         </div>
       )}
       {more && result.data && (
-        <FilterDialog f={f} apply={change} close={() => setMore(false)} data={result.data} mine={mine} />
+        <FilterDialog f={f} apply={change} close={() => setMore(false)} data={result.data} mode={mode} />
       )}
       <div ref={list} className="tk-list">
         {!result.data ? (
           <Loading error={result.error} retry={result.retry} />
         ) : rows.length ? (
-          rows.map((row) => (
-            <Row key={row.route} item={row} selected={selected === row.route} choose={() => open(row)} />
-          ))
+          groups.map((group, i) =>
+            !group.length ? null : (
+              <section className="tk-group" key={i}>
+                {groups.length === 2 && (
+                  <h2>
+                    {i ? 'Обращения' : 'Чаты по броням'} · {group.length}
+                  </h2>
+                )}
+                <div className={onlyMine ? 'tk-personal-list' : 'tk-group-list'}>
+                  {group.map((row) => (
+                    <Row
+                      key={row.route}
+                      item={row}
+                      selected={selected === row.route}
+                      personal={onlyMine || (mine && !row.booking)}
+                      choose={() => open(row)}
+                    />
+                  ))}
+                </div>
+              </section>
+            ),
+          )
         ) : (
           <div className="tk-blank">
             <Inbox size={29} />
-            <b>{f.q ? 'Ничего не нашли' : mine ? 'Здесь будут твои вопросы' : 'В этой очереди пусто'}</b>
-            {mine && (
-              <Button kind="plain" onClick={() => go('ask')}>
-                Задать вопрос
-              </Button>
+            <b>
+              {f.q || hasFilters
+                ? 'Ничего не нашли'
+                : f.tab === 'archive'
+                  ? 'В архиве пока нет переписок'
+                  : onlyMine
+                    ? 'Здесь будут твои вопросы'
+                    : 'В этой очереди пусто'}
+            </b>
+            {onlyMine && !f.q && !hasFilters && f.tab === 'active' && (
+              <p>Когда команда ответит, сообщение появится здесь.</p>
             )}
           </div>
         )}
@@ -297,42 +459,85 @@ function Directory({ selected, mine, inbox }: { selected: string; mine: boolean;
 function Messenger() {
   const { route, b, go } = useApp()
   const [modal, open] = useState('')
+  const [thread, identify] = useState<Pick<Card, 'mine' | 'booking' | 'route'>>()
   const selected = /^(?:talk|chat)\/\d+$/.test(route) ? route : ''
-  const scope = selected ? readLocal<string>(b.me.id + '.scope', 'work') : route.split('/')[1]
-  const mine = !b.rights.admin || scope === 'mine'
-  const inbox = !mine && scope === 'inbox'
-  const choose = (value: string) => {
+  const saved = selected ? readLocal<string>(b.me.id + '.scope', '') : ''
+  const active = selected && thread?.route === selected ? thread : undefined
+  const audience: Scope = b.rights.admin ? 'work' : 'personal'
+  const mode: Scope =
+    !b.rights.member || route === 'talk/mine'
+      ? 'mine'
+      : route === 'talk/inbox' && b.rights.admin
+        ? 'inbox'
+        : active
+          ? active.mine
+            ? active.booking || saved === 'personal'
+              ? 'personal'
+              : 'mine'
+            : saved === 'inbox' && !active.booking && b.rights.admin
+              ? 'inbox'
+              : audience
+          : selected && saved === 'mine'
+            ? 'mine'
+            : selected && saved === 'inbox' && b.rights.admin
+              ? 'inbox'
+              : audience
+  const mine = myScope(mode)
+  const onlyMine = mode === 'mine'
+  const choose = (value: Scope) => {
     local(b.me.id + '.scope', value)
-    go(value === 'work' ? 'talk' : 'talk/' + value)
+    go(value === 'inbox' || value === 'mine' ? 'talk/' + value : 'talk')
   }
-  const title = mine ? 'Мои обращения' : inbox ? 'Обращения' : 'Переписки'
-  const count = useLoad<{ waiting: number; staffUnread: number; personal: number }>(
+  const title = onlyMine ? 'Мои обращения' : 'Переписки'
+  const { data: count } = useLoad<{ waiting: number; staffUnread: number; personal: number }>(
     '/talk/counters',
     b.revision,
   )
+  const unread = mine ? count?.personal : count?.staffUnread
   return (
     <div className={'tk tk-root wide stack ' + (selected ? 'tk-selected' : '')}>
       <div className="tk-top">
-        <PageTitle title={title} back>
-          {count.data && (
-            <Tag>{mine ? count.data.personal + ' непрочитанных' : count.data.waiting + ' ждут ответа'}</Tag>
+        <Back />
+        <h1 tabIndex={-1}>
+          {title}
+          {!!unread && (
+            <span className="tk-dot" aria-label={'Непрочитанных ' + unread}>
+              {unread}
+            </span>
           )}
-        </PageTitle>
+        </h1>
         <div className="toolbar tk-top-actions">
-          {b.rights.admin && (
-            <Button kind="secondary" onClick={() => choose(mine ? 'work' : 'mine')}>
-              {mine ? 'Рабочие переписки' : 'Мои обращения'}
-            </Button>
-          )}
-          {!mine && (
+          {b.rights.member && (onlyMine || (b.rights.admin && (mine || mode === 'inbox'))) && (
             <button
-              className="round"
               type="button"
+              className="round"
+              title={b.rights.admin ? 'Рабочие переписки' : 'Переписки'}
+              aria-label={b.rights.admin ? 'Рабочие переписки' : 'Переписки'}
+              onClick={() => choose(audience)}
+            >
+              <MessageCircle size={19} />
+            </button>
+          )}
+          {!onlyMine && (
+            <button
+              type="button"
+              className="round"
+              title="Мои обращения"
+              aria-label="Мои обращения"
+              onClick={() => choose('mine')}
+            >
+              <Inbox size={19} />
+            </button>
+          )}
+          {mode === 'work' && (
+            <button
+              type="button"
+              className="round"
               title="Обращения"
               aria-label="Обращения"
               onClick={() => choose('inbox')}
             >
-              <MessageCircle size={18} />
+              <MessageCircle size={19} />
             </button>
           )}
           <button
@@ -366,27 +571,33 @@ function Messenger() {
               </button>
             </>
           )}
-          <Button onClick={() => go('ask')}>
-            <Plus size={16} />
-            Задать вопрос
-          </Button>
+          {!onlyMine && (
+            <button
+              className="round tk-new"
+              type="button"
+              title="Задать вопрос"
+              aria-label="Задать вопрос"
+              onClick={() => go('ask')}
+            >
+              <Plus size={19} />
+            </button>
+          )}
         </div>
       </div>
       <div className="tk-layout">
-        <Directory mine={mine} inbox={inbox} selected={selected} key={String(mine) + String(inbox)} />
-        <div className="tk-reader panel">
+        <Directory mode={mode} selected={selected} key={mode} />
+        <div className="tk-reader">
           {selected ? (
-            <Thread key={selected} path={selected.startsWith('chat/') ? selected : selected.slice(5)} />
+            <Thread
+              key={selected}
+              path={selected.startsWith('chat/') ? selected : selected.slice(5)}
+              identify={identify}
+            />
           ) : (
             <div className="tk-blank">
               <MessageCircle size={34} />
               <h2>Выбери диалог</h2>
               <p>Здесь появятся сообщения и детали вопроса.</p>
-              {mine && (
-                <Button kind="secondary" onClick={() => go('ask')}>
-                  Задать вопрос
-                </Button>
-              )}
             </div>
           )}
         </div>
@@ -400,7 +611,6 @@ function Messenger() {
     </div>
   )
 }
-
 export default function Talk() {
   const { route, b } = useApp()
   if (route === 'broadcasts') return b.rights.senior ? <Broadcast /> : null

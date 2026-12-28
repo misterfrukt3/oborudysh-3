@@ -208,10 +208,20 @@ const browser = await { chromium, webkit }[engine].launch()
 try {
   const tab = await phone(browser, 'owner', 320, 'dark')
   const original = await confirmOwner(tab)
+  const capture = async (p, view) => {
+    await p.evaluate(() => document.fonts.ready.then(() => true))
+    await p.screenshot({
+      path:
+        'docs/результаты/интерфейс/' + engine + '-telegram-' + view + '-' + p.viewportSize().width + '.png',
+      animations: 'disabled',
+    })
+  }
+  await capture(tab.p, 'home')
   await createBooking(tab)
   for (const role of [...roles, { actor: 'self' }]) {
     const boot = await changeRole(tab, role)
     await verifyProfile(tab.p, original, boot, role)
+    await capture(tab.p, role.actor)
     await verifyBooking(tab, boot.rights.admin)
     console.log(engine, role.actor, '· свой профиль и своя бронь · OK')
     if (boot.rights.admin) {

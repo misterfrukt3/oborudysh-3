@@ -83,6 +83,10 @@ async def test_t03_t04_server_roles_and_idempotent_resubmit(env):
     b = order(items={"1": 2})
     r = await reserve(m, b, key=k)
     assert await reserve(m, b, key=k) == r
+    info = (await see(m, r))["modelInfo"]
+    assert set(info) == {"1"}
+    assert info["1"]["photo"].startswith("/art/equipment-") and info["1"]["category"]
+    assert set(info["1"]) == {"photo", "category"}
     await reserve(m, b, 409)
     await see(other, r, 404)
     await change(other, r, "edit", 404, note="Чужие данные")
@@ -301,3 +305,40 @@ async def test_full_account_restriction_still_has_return_only(env):
     await m.get("/rental/kits", 403)
     await see(m, r, 403)
     await reserve(m, order(draftVersion=1), 403)
+
+
+async def test_studio_week_is_fixed_to_moscow_and_never_contains_identifying_details(env):
+    owner, other, senior = await env.actor("member"), await env.actor("head"), await env.actor("senior")
+    original = await reserve(owner, order("626", "09:00", "15:00", TUE))
+    await senior.cmd(
+        "/rental/blocks",
+        {
+            "room": "628",
+            "start": at(TUE, "16:15"),
+            "end": at(TUE, "18:00"),
+            "reason": "Только для команды",
+        },
+    )
+    for actor in [owner, other, senior]:
+        daily = await actor.cmd("/planning", {"kind": "626", "day": TUE})
+        assert "week" not in daily
+        full = await actor.cmd("/planning", {"kind": "626", "day": TUE, "week": True})
+        assert full["rooms"] == daily["rooms"]
+        week = full["week"]
+        assert list(week) == [f"2027-09-{i:02}" for i in range(6, 13)]
+        assert all(set(rooms) == {"626", "628"} for rooms in week.values())
+        assert week[TUE]["626"]["busy"][0]["mine"] is (actor == owner)
+        assert week[TUE]["628"]["busy"][0]["blocked"]
+        for room in ("626", "628"):
+            for key in ("free", "hours"):
+                assert week[TUE][room][key] == daily["rooms"][room][key]
+            assert set(week[TUE][room]["busy"][0]) == {"start", "end", "gap", "mine", "blocked"}
+    again = await other.cmd("/planning", {"kind": "628", "day": "2027-09-12", "week": True})
+    assert again["week"][TUE]["626"]["busy"] and len(again["week"]) == 7
+    edit = await owner.cmd(
+        "/planning", {"kind": "626", "day": MON, "week": True, "exclude": original["number"]}
+    )
+    assert not edit["week"][TUE]["626"]["busy"]
+    await other.cmd("/planning", {"kind": "equipment", "week": True}, 422)
+    await other.cmd("/planning", {"kind": "626", "week": "all"}, 422)
+    assert await env.scalar("SELECT count(*) FROM bookings") == 1

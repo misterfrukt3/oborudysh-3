@@ -17,7 +17,9 @@ import {
   ChevronRight,
   CircleCheck,
   ClipboardCheck,
-  FilePenLine,
+  ShoppingBag,
+  Check,
+  List,
   HelpCircle,
   KeyRound,
   LayoutDashboard,
@@ -25,7 +27,6 @@ import {
   MessageCircle,
   RefreshCcw,
   Settings2,
-  ShieldCheck,
   Users,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -45,11 +46,14 @@ import {
   ThemeSwitch,
   titles,
   useApp,
+  useLoad,
 } from './ui'
 import { Status, StatusTag } from './entry'
 import { Editor } from './forms'
 import { Backup } from './backup'
-import { StartBooking, BookingSummary } from './bookingHome'
+import { BookingSummary } from './bookingHome'
+import { StartBooking } from './homeTiles'
+import type { Brief, CartSnapshot, Counters } from './bookingTypes'
 
 export function Tile({
   icon: Icon,
@@ -128,78 +132,51 @@ function MyStatus() {
 }
 export function Home() {
   const { b, go, openHelp } = useApp()
+  const { data, error } = useLoad<{ items: Brief[]; total: number; draft: CartSnapshot; board?: number }>(
+    '/rental',
+    b.revision,
+  )
+  const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
   return (
-    <div className="wide stack">
-      <PageTitle title="Главная" />
+    <div className="wide home-227">
       {b.config.service.mode === 'pause' && <Notice>{b.config.service.reason}</Notice>}
       <div className="cols home-columns">
-        <div className="stack">
-          <StartBooking />
-        </div>
-        <div className="stack">
-          <BookingSummary />
-          <section className="panel hero">
-            <div>
-              <span className="tag good">
-                <ShieldCheck size={16} />
-                Профиль подтверждён
-              </span>
-              <h2>{b.me.profile?.first}, всё готово!</h2>
-              <p>Данные проверены. Здесь можно уточнить доступ и изменить профиль.</p>
-              <Button kind="white" onClick={() => go('profile')} arrow>
-                Мой профиль
-              </Button>
-            </div>
-            <Mascot pose="check" />
-          </section>
-          <MyStatus />
-          {b.rights.admin && (
-            <div className="panel stack">
-              <h2>Рабочий раздел</h2>
-              <Tile icon={CalendarDays} label="План на день" action={() => go('day')} />
-              <Tile icon={ClipboardList} label="Задачи админов" action={() => go('tasks')} />
-              {b.rights.senior && (
-                <Tile
-                  icon={ClipboardCheck}
-                  label="Проверка анкет"
-                  caption="Запросы на регистрацию и изменение профиля"
-                  action={() => go('queue')}
-                />
-              )}
-              <Tile icon={Users} label="Пользователи" action={() => go('people')} />
-            </div>
-          )}
-          <div className="panel stack">
-            <h2>Полезное</h2>
-            {b.training && demo && !reviewer && (
-              <Tile
-                icon={MessagesSquare}
-                label="Команды тестового бота"
-                caption="Без отправки в Telegram"
-                action={() => go('sim')}
-              />
-            )}
-            <Tile
-              icon={BookOpen}
-              label="Правила"
-              caption="Техника, студии 626 и 628"
-              action={() => go('rules')}
-            />
-            <Tile
-              icon={MessageCircle}
-              label="Помощь"
-              caption="Ответы и контакты для связи"
-              action={openHelp}
-            />
-            <Tile
-              icon={Bell}
-              label="Уведомления"
-              caption={demo ? 'Тестовый входящий ящик' : 'Решения по анкете и доступу'}
-              action={() => go('notification')}
-            />
+        <section className="home-choices">
+          <div className="home-title">
+            <h1 tabIndex={-1} aria-label="Главная">
+              <span>Главная</span>
+              <span>Забронировать</span>
+            </h1>
+            <button type="button" className="home-help" onClick={openHelp}>
+              <HelpCircle size={17} />
+              Помощь
+              {!!counts?.personal && <span>{counts.personal}</span>}
+            </button>
           </div>
-          <Access />
-        </div>
+          <StartBooking board={data?.board} />
+        </section>
+        <section className="home-upcoming">
+          {b.application && b.application.status !== 'approved' && <MyStatus />}
+          <BookingSummary data={data} error={error} counts={counts} />
+          <div className="home-links">
+            <button type="button" className="textlink" onClick={() => go('profile')}>
+              Мой профиль
+              <ChevronRight size={16} />
+            </button>
+            <button type="button" className="textlink" onClick={() => go('talk')}>
+              <MessageCircle size={17} />
+              Переписки{counts?.unread ? ' · ' + counts.unread : ''}
+            </button>
+          </div>
+          {b.training && demo && !reviewer && (
+            <Tile
+              icon={MessagesSquare}
+              label="Команды тестового бота"
+              caption="Без отправки в Telegram"
+              action={() => go('sim')}
+            />
+          )}
+        </section>
       </div>
     </div>
   )
@@ -208,74 +185,99 @@ export function Home() {
 export function Profile() {
   const { b, go, openHelp, send } = useApp()
   const active = b.application && ['pending', 'correction'].includes(b.application.status)
+  const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
   return (
-    <div className="wide stack">
+    <div className="wide profile-227">
       <PageTitle title="Профиль" back />
-      <div className="cols">
-        <div className="stack">
-          <div className="panel stack">
-            <Facts data={b.me.profile!} username={b.me.username} label={b.me.label} photo={b.me.photo} />
-            <div className="statusline">
-              <ShieldCheck size={17} />
-              {b.me.source === 'sheet' ? 'Подтверждено по таблице' : 'Проверено старшим'}
-            </div>
+      <div className="profile-cards">
+        <div className="profile-main">
+          <div className="panel profile-about">
+            <Facts
+              personal
+              data={b.me.profile!}
+              username={b.me.username}
+              label={b.me.label}
+              photo={b.me.photo}
+            />
+            {b.rights.admin && (
+              <p className="profile-staff">
+                {b.rights.senior ? 'Старший админ' : 'Админ'}
+                {b.me.mediaTech ? ' Media Tech' : ''}
+              </p>
+            )}
             {!active && b.me.profile?.org.includes('Media BMSTU') && !b.me.profile.unit?.length && (
-              <Notice>Уточни свой отдел Media BMSTU в разделе «Изменить данные».</Notice>
+              <Notice>Уточни свой отдел Media BMSTU при изменении профиля.</Notice>
             )}
             {!active && (
-              <Button kind="secondary" onClick={() => go('edit')}>
-                <FilePenLine size={17} />
-                Изменить данные
-              </Button>
+              <button
+                type="button"
+                className="textlink edit-profile"
+                aria-label="Изменить данные"
+                onClick={() => go('edit')}
+              >
+                Изменить профиль
+              </button>
             )}
           </div>
-          <MyStatus />
-          <Access />
+          {active && <MyStatus />}
         </div>
-        <div className="stack">
-          <div className="panel stack">
-            <h2>Оформление</h2>
-            <ThemeSwitch />
-            {b.rights.admin && (
-              <label className="field">
-                {b.phoneRole?.startsWith('me-') ? 'Стартовый экран на время примерки' : 'Стартовый экран'}
-                <select
-                  value={b.me.start}
-                  onChange={(e) =>
-                    void send(
-                      '/me/preferences',
-                      { version: b.me.version, start: e.target.value },
-                      {
-                        method: 'PUT',
-                        message: b.phoneRole?.startsWith('me-')
-                          ? 'До смены роли'
-                          : 'Стартовый экран сохранён',
-                      },
-                    )
-                  }
-                >
-                  {b.starts.map((k) => (
-                    <option value={k} key={k}>
-                      {titles[k]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-          <div className="panel stack tight">
-            <Tile icon={Bell} label="Уведомления" action={() => go('notification')} />
-            <Tile icon={Bell} label="Напоминания о встречах" action={() => go('inbox')} />
-            <Tile icon={BookOpen} label="Правила" action={() => go('rules')} />
-            <Tile icon={HelpCircle} label="Помощь" action={openHelp} />
+        <section className="account-group profile-help">
+          <h2>Помощь</h2>
+          <div className="panel account-rows">
+            <Tile
+              icon={List}
+              label="Мои обращения"
+              caption={counts?.personal ? 'Есть новый ответ' : undefined}
+              action={() => go('talk/mine')}
+            />
             <Tile icon={MessageCircle} label="Задать вопрос" action={() => go('ask')} />
-            {demo && !reviewer && !b.phoneRole && (
-              <a className="test-link" href="/">
-                <LogOut size={18} />
-                Другой тестовый аккаунт
-              </a>
-            )}
+            <Tile icon={HelpCircle} label="Помощь и правила" action={openHelp} />
           </div>
+        </section>
+        <div className="panel stack profile-look">
+          <h2>Оформление</h2>
+          <ThemeSwitch />
+          {b.rights.admin && (
+            <label className="field">
+              {b.phoneRole?.startsWith('me-') ? 'Стартовый экран на время примерки' : 'Стартовый экран'}
+              <select
+                value={b.me.start}
+                onChange={(e) =>
+                  void send(
+                    '/me/preferences',
+                    { version: b.me.version, start: e.target.value },
+                    {
+                      method: 'PUT',
+                      message: b.phoneRole?.startsWith('me-')
+                        ? 'До смены роли'
+                        : 'Стартовый экран сохранён',
+                    },
+                  )
+                }
+              >
+                {b.starts.map((k) => (
+                  <option value={k} key={k}>
+                    {titles[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        <div className="profile-access">
+          <Access />
+          {!active && <MyStatus />}
+        </div>
+        <div className="panel account-rows profile-options">
+          <Tile icon={Bell} label="Уведомления" action={() => go('notification')} />
+          <Tile icon={Bell} label="Напоминания о встречах" action={() => go('inbox')} />
+          <Tile icon={BookOpen} label="Правила" action={() => go('rules')} />
+          {demo && !reviewer && !b.phoneRole && (
+            <a className="test-link" href="/">
+              <LogOut size={18} />
+              Другой тестовый аккаунт
+            </a>
+          )}
         </div>
       </div>
     </div>
@@ -347,90 +349,135 @@ export function OtherAccount() {
   return <Profile />
 }
 
+type Overview = {
+  date: string
+  issue: number
+  receive: number
+  pending: number
+  correction: number
+  approved: number
+}
+const stages = [
+  ['pending', 'На проверке'],
+  ['correction', 'На доработке'],
+  ['approved', 'Согласованы'],
+] as const
+
 export function Admin() {
   const { b, go } = useApp()
+  const { data, error, retry } = useLoad<Overview>('/tasks/overview', b.revision)
+  const senior = b.rights.senior
   return (
-    <div className="wide stack">
+    <div className="wide admin-227">
       <PageTitle title="Админка">
-        <Tag>{staffName[b.me.staff]}</Tag>
+        <button type="button" className="admin-alerts" onClick={() => go('notification')}>
+          <Bell size={20} />
+          Уведомления
+        </button>
       </PageTitle>
-      <div className="cols">
-        <div className="stack">
-          <div className="panel stack">
-            <h2>Заявки и встречи</h2>
-            <Tile icon={CalendarDays} label="План на день" action={() => go('day')} />
-            <Tile icon={ClipboardList} label="Задачи админов" action={() => go('tasks')} />
+      {error && (
+        <Notice tone="error">
+          {error}{' '}
+          <button type="button" className="textlink" onClick={retry}>
+            Повторить
+          </button>
+        </Notice>
+      )}
+      <div className="admin-numbers">
+        <section className="admin-today">
+          <h2>Сегодня</h2>
+          <div>
+            {(
+              [
+                ['issue', 'К выдаче', ShoppingBag],
+                ['receive', 'К приёму', Check],
+              ] as const
+            ).map(([key, title, Icon]) => (
+              <button
+                type="button"
+                key={key}
+                disabled={!data}
+                onClick={() => {
+                  if (data) go('day/' + data.date + '/' + key)
+                }}
+              >
+                <Icon size={20} />
+                <span>
+                  {title} · {data?.[key] ?? '…'}
+                </span>
+                <ChevronRight size={16} />
+              </button>
+            ))}
+          </div>
+        </section>
+        <section>
+          <div className="admin-register">
+            <h2>Заявки на технику</h2>
+            <button type="button" className="textlink" onClick={() => go('orders')}>
+              Все заявки
+              <ChevronRight size={16} />
+            </button>
+          </div>
+          <div className="admin-stats panel">
+            {stages.map(([id, label]) => (
+              <button type="button" key={id} onClick={() => go('orders/' + id)}>
+                <b>{data?.[id] ?? '…'}</b>
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      </div>
+      <div className="admin-groups">
+        <section className="account-group">
+          <h2>Задачи админов</h2>
+          <div className="panel account-rows">
+            <Tile icon={CalendarRange} label="Расписание" action={() => go('day')} />
             <Tile icon={Clock3} label="Я в рубке" action={() => go('desk')} />
-            <Tile icon={Layers3} label="Все заявки" action={() => go('orders')} />
-            <Tile icon={CalendarRange} label="Неделя" action={() => go('week')} />
-            <Tile icon={Search} label="Поиск по Админке" action={() => go('search')} />
-            <Tile icon={MessagesSquare} label="Обращения и переписки" action={() => go('talk/inbox')} />
           </div>
-          <div className="panel stack">
-            <h2>Люди</h2>
-            {b.rights.senior && (
-              <Tile
-                icon={ClipboardCheck}
-                label="Проверка анкет"
-                caption="Сначала те, кто ждёт дольше"
-                action={() => go('queue')}
-              />
-            )}
-            <Tile
-              icon={Users}
-              label="Пользователи"
-              caption={b.rights.senior ? 'Уровни, права и ограничения' : 'Подтверждённые участники'}
-              action={() => go('people')}
-            />
-            {b.rights.senior && (
-              <Tile
-                icon={RefreshCcw}
-                label="Сверка с таблицей"
-                caption="Изменения и расхождения"
-                action={() => go('sync')}
-              />
-            )}
+        </section>
+        <section className="account-group">
+          <h2>Люди</h2>
+          <div className="panel account-rows">
+            {senior && <Tile icon={ClipboardCheck} label="Проверка анкет" action={() => go('queue')} />}
+            <Tile icon={Users} label="Участники" action={() => go('people')} />
+            <Tile icon={MessagesSquare} label="Переписки и обращения" action={() => go('talk')} />
+            {senior && <Tile icon={RefreshCcw} label="Сверка с таблицей" action={() => go('sync')} />}
           </div>
-        </div>
-        <div className="stack">
-          <div className="panel stack">
-            <h2>Техника и студии</h2>
+        </section>
+        <section className="account-group">
+          <h2>Ресурсы</h2>
+          <div className="panel account-rows">
             <Tile icon={Boxes} label="Состояние техники" action={() => go('state')} />
             <Tile icon={Contact} label="Реестр и паспорта" action={() => go('inventory')} />
-            <Tile icon={TriangleAlert} label="Проблемы" action={() => go('problems')} />
+            {senior && (
+              <>
+                <Tile icon={CalendarClock} label="График и студии" action={() => go('schedule')} />
+                <Tile icon={Layers3} label="Общие наборы" action={() => go('kits')} />
+              </>
+            )}
           </div>
-          {b.rights.senior && (
-            <div className="panel stack">
-              <h2>Управление</h2>
-              <Tile icon={CalendarClock} label="График и студии" action={() => go('schedule')} />
-              <Tile icon={ClipboardList} label="Правила передачи" action={() => go('work-settings')} />
-              <Tile icon={Layers3} label="Общие наборы" action={() => go('kits')} />
-              <Tile icon={RadioTower} label="Рассылки" action={() => go('broadcasts')} />
-              <Tile icon={ChartColumn} label="Статистика и баллы" action={() => go('reports')} />
-              <Tile icon={Bell} label="Напоминания и доставка" action={() => go('reminders')} />
-              <Tile
-                icon={Settings2}
-                label="Настройки"
-                caption="Регистрация, правила, контакты и сверка"
-                action={() => go('settings')}
-              />
-              {b.training && demo && !reviewer && (
-                <Tile
-                  icon={Clock3}
-                  label="Учебные часы"
-                  caption="Выдача, просрочка и сводки"
-                  action={() => go('training')}
-                />
-              )}
-              <Backup />
-              <Button onClick={() => go('sync/check')}>
-                <RefreshCcw size={19} />
-                Перепроверить пользователей
-              </Button>
-            </div>
-          )}
-          <div className="panel stack">
-            <h2>Личные настройки</h2>
+        </section>
+        <section className="account-group">
+          <h2>Управление</h2>
+          <div className="panel account-rows">
+            <Tile icon={TriangleAlert} label="Проблемы" action={() => go('problems')} />
+            <Tile icon={Search} label="Поиск по Админке" action={() => go('search')} />
+            {senior && (
+              <>
+                <Tile icon={ClipboardList} label="Правила передачи" action={() => go('work-settings')} />
+                <Tile icon={RadioTower} label="Рассылки" action={() => go('broadcasts')} />
+                <Tile icon={ChartColumn} label="Статистика и баллы" action={() => go('reports')} />
+                <Tile icon={Bell} label="Напоминания и доставка" action={() => go('reminders')} />
+                <Tile icon={Settings2} label="Настройки" action={() => go('settings')} />
+              </>
+            )}
+          </div>
+        </section>
+        <section className="account-group">
+          <h2>Личные настройки</h2>
+          <div className="panel account-rows">
+            <Tile icon={CalendarDays} label="Мои задачи" action={() => go('tasks')} />
             <Tile icon={Bell} label="Личная сводка" action={() => go('digest')} />
             <Tile
               icon={LayoutDashboard}
@@ -439,7 +486,22 @@ export function Admin() {
               action={() => go('profile')}
             />
           </div>
-        </div>
+        </section>
+        {senior && (
+          <section className="account-group">
+            <h2>Обслуживание</h2>
+            <div className="panel stack">
+              {b.training && demo && !reviewer && (
+                <Tile icon={Clock3} label="Учебные часы" action={() => go('training')} />
+              )}
+              <Backup />
+              <Button onClick={() => go('sync/check')}>
+                <RefreshCcw size={19} />
+                Перепроверить пользователей
+              </Button>
+            </div>
+          </section>
+        )}
       </div>
     </div>
   )

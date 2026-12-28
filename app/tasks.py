@@ -26,6 +26,10 @@ def read(c, parts):
     match parts:
         case ["board"]:
             return board(c)
+        case ["overview"]:
+            from .tasks_plan import overview
+
+            return overview(c)
         case ["desk"]:
             from .tasks_desk import desk
 
@@ -48,6 +52,10 @@ def read(c, parts):
 def query(c, b):
     access.allow(c, "admin", conceal=True)
     match b.get("view"):
+        case "applicants":
+            from .tasks_orders import applicants
+
+            return applicants(c, b)
         case "orders" | "search":
             from .tasks_orders import orders
 

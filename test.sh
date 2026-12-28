@@ -59,6 +59,7 @@ function ob3_run_rental_tests() {
 }
 function ob3_run_operations_tests() {
   node tests/stock-ui.mjs
+  .venv/bin/python -m tools.browser_suite dashboard-ui
   node tests/tasks-ui.mjs
   node tests/work-ui.mjs
   .venv/bin/python -m tools.browser_suite work-settings-ui

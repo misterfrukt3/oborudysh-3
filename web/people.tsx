@@ -1,7 +1,9 @@
 import { Responsibilities, TransferPlan, type Selection } from './handoff'
 import { useFilter } from './fields'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Filter, RefreshCw, Users } from 'lucide-react'
+import { ChevronRight, Search, SlidersHorizontal, RefreshCw, Users } from 'lucide-react'
+import { useClock, useQuery } from './tasksCommon'
+import './directory227.css'
 import type { Audit, Diff, Errors, Matches, Person, Restriction, Staff } from './types'
 import { attrs, Choices, Field, Radio } from './forms'
 import {
@@ -565,9 +567,43 @@ function Details({ id }: { id: number }) {
   )
 }
 
+type Participant = Person & {
+  hasEquipment: boolean
+  overdue: boolean
+  hasActive: boolean
+  hasIssues: boolean
+}
+
+function directoryLabel(u: Participant) {
+  const org =
+    u.profile?.unit?.join(', ') || u.profile?.faculty || u.profile?.squad || u.profile?.org?.join(', ')
+  const role =
+    u.staff === 'none'
+      ? u.label || 'На проверке'
+      : (u.staff === 'senior' ? 'Старший админ' : 'Админ') + (u.mediaTech ? ' Media Tech' : '')
+  return [org, role, u.restricted ? 'Доступ ограничен' : '', u.overdue ? 'Возврат просрочен' : '']
+    .filter(Boolean)
+    .join(' · ')
+}
+
+// The same displayed number may belong to three bookings. Always search
+// the displayed number, never interpret it as a user or internal order ID.
+function applicantFilter(input: string) {
+  const ref = /^(?:(техника|(?:студия )?62[68])\s*(?:·\s*)?[№#]\s*|[№#]?\s*)([0-9]+)$/i.exec(input.trim())
+  if (!ref) return null
+  const kind = ref[1]?.toLowerCase().replace(/^студия /, '')
+  const number = Number(ref[2])
+  return {
+    view: 'applicants',
+    resource: kind === 'техника' ? 'equipment' : kind || '',
+    number: Number.isSafeInteger(number) ? number : 0,
+  }
+}
+
 export default function People() {
   const { b, route, go } = useApp()
-  const { data, error, retry } = useLoad<{ items: Person[] }>('/people', b.revision)
+  const tick = useClock(60000)
+  const { data, error, retry } = useLoad<{ items: Participant[] }>('/people', b.revision + ':' + tick)
   const [q, setQ] = useFilter('people.query', ''),
     [tag, setTag] = useFilter('people.tag', 'Все'),
     [filter, setFilter] = useFilter<Record<string, string>>('people.filter', {})
@@ -578,9 +614,17 @@ export default function People() {
     if (pane.current) pane.current.scrollTop = 0
   }, [id])
   const senior = b.rights.senior
+  const ref = applicantFilter(q)
+  const applicants = useQuery<{ ids: number[] }>(ref?.number ? ref : null)
+  const matchRef = ref ? new Set(applicants.data?.ids) : null
+  const lookingUp = !!ref?.number && !applicants.data
+  const words = q.toLowerCase().replace(/ё/g, 'е').trim().replace(/^@/, '').split(/\s+/)
   const tags = [
     'Все',
-    'Администраторы',
+    'Админы',
+    'Главы',
+    'С техникой',
+    'Просрочки',
     ...(senior ? ['На проверке', 'Требуют проверки', 'Ограничены', 'Проверить каналы', 'Архив'] : []),
   ]
   const inDates = (value: string | null | undefined, key: string) => {
@@ -594,46 +638,58 @@ export default function People() {
       (!until || t < Date.parse(until + 'T00:00:00+03:00') + 86400000)
     )
   }
-  const items = data?.items.filter((u) => {
-    const d = u.profile
-    const text = [fullName(d), u.username, ...(d?.org || []), d?.faculty, d?.squad, ...(d?.unit || [])]
-      .join(' ')
-      .toLowerCase()
-    return (
-      (tag === 'Архив' ? u.archived : tag === 'Проверить каналы' ? u.channelCheck : !u.archived) &&
-      text.includes(q.toLowerCase().trim().replace(/^@/, '')) &&
-      (tag !== 'Администраторы' || u.staff !== 'none') &&
-      (tag !== 'На проверке' || !u.verified) &&
-      (tag !== 'Ограничены' || u.restricted) &&
-      (tag !== 'Требуют проверки' || u.issue) &&
-      (!filter.org || d?.org?.includes(filter.org)) &&
-      (!filter.faculty || d?.faculty === filter.faculty) &&
-      (!filter.squad || d?.squad === filter.squad) &&
-      (!filter.unit || d?.unit?.includes(filter.unit)) &&
-      (!filter.level || u.label === filter.level) &&
-      (!filter.source ||
-        (u.verified && filter.source === (u.source === 'sheet' ? 'Таблица' : 'Вручную'))) &&
-      inDates(u.registeredAt, 'reg') &&
-      (!senior || inDates(u.lastSeen, 'seen'))
-    )
-  })
+  const items = lookingUp
+    ? undefined
+    : data?.items.filter((u) => {
+        const d = u.profile
+        const text = [fullName(d), u.username, ...(d?.org || []), d?.faculty, d?.squad, ...(d?.unit || [])]
+          .join(' ')
+          .toLowerCase()
+        return (
+          (tag === 'Архив' ? u.archived : tag === 'Проверить каналы' ? u.channelCheck : !u.archived) &&
+          (matchRef ? matchRef.has(u.id) : words.every((word) => text.replace(/ё/g, 'е').includes(word))) &&
+          (tag !== 'Админы' || u.staff !== 'none') &&
+          (tag !== 'Главы' || u.head) &&
+          (tag !== 'С техникой' || u.hasEquipment) &&
+          (tag !== 'Просрочки' || u.overdue) &&
+          (!filter.active || u.hasActive === (filter.active === 'Есть')) &&
+          (!filter.problems || u.hasIssues === (filter.problems === 'Есть')) &&
+          (tag !== 'На проверке' || !u.verified) &&
+          (tag !== 'Ограничены' || u.restricted) &&
+          (tag !== 'Требуют проверки' || u.issue) &&
+          (!filter.org || d?.org?.includes(filter.org)) &&
+          (!filter.faculty || d?.faculty === filter.faculty) &&
+          (!filter.squad || d?.squad === filter.squad) &&
+          (!filter.unit || d?.unit?.includes(filter.unit)) &&
+          (!filter.level || u.label === filter.level) &&
+          (!filter.source ||
+            (u.verified && filter.source === (u.source === 'sheet' ? 'Таблица' : 'Вручную'))) &&
+          inDates(u.registeredAt, 'reg') &&
+          (!senior || inDates(u.lastSeen, 'seen'))
+        )
+      })
   return (
-    <div className="wide stack workspace">
-      <PageTitle title="Пользователи" back>
-        <Tag>{items?.length || 0}</Tag>
+    <div className="wide stack workspace directory-227">
+      <PageTitle title="Участники" back>
+        <span className="sr-only-227" role="status">
+          {items ? 'Найдено · ' + items.length : 'Загружаем список'}
+        </span>
       </PageTitle>
       <div className={'split ' + (id ? 'selected' : '')}>
         <div className="list-pane panel">
           <div className="filters">
-            <div className="row">
-              <input
-                aria-label="Поиск пользователей"
-                type="search"
-                maxLength={100}
-                placeholder="Имя, ник или отдел"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-              />
+            <div className="row directory-query">
+              <label>
+                <Search size={18} />
+                <input
+                  aria-label="Поиск пользователей"
+                  type="search"
+                  maxLength={100}
+                  placeholder="Имя, @ник, № заявки"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                />
+              </label>
               <button
                 type="button"
                 className="round"
@@ -641,7 +697,7 @@ export default function People() {
                 aria-pressed={more}
                 onClick={() => setMore(!more)}
               >
-                <Filter size={17} />
+                <SlidersHorizontal size={19} />
               </button>
             </div>
             <div className="chips">
@@ -660,6 +716,8 @@ export default function People() {
                   unit: b.config.departments,
                   level: [...b.config.levels, 'Глава'],
                   source: ['Таблица', 'Вручную'],
+                  active: ['Есть', 'Нет'],
+                  problems: ['Есть', 'Нет'],
                 }).map(([k, all]) => {
                   const title = (
                     {
@@ -669,6 +727,8 @@ export default function People() {
                       unit: 'Отдел',
                       level: 'Уровень',
                       source: 'Подтверждение',
+                      active: 'Активные заявки',
+                      problems: 'Нерешённые проблемы',
                     } as Record<string, string>
                   )[k]
                   return (
@@ -724,7 +784,10 @@ export default function People() {
           </div>
           <div className="list-scroll">
             {!items ? (
-              <Loading retry={retry} error={error} />
+              <Loading
+                retry={lookingUp ? applicants.retry : retry}
+                error={lookingUp ? applicants.error : error}
+              />
             ) : !items.length ? (
               <div className="empty small">
                 <Users />
@@ -742,16 +805,8 @@ export default function People() {
                   <Avatar data={u.profile} fallback={u.firstName} photo={u.photo} />
                   <div>
                     <b>{fullName(u.profile) || '@' + u.username}</b>
-                    <small>
-                      {[
-                        u.label || 'На проверке',
-                        u.staff !== 'none' ? (u.mediaTech ? 'Админ Media Tech' : staffName[u.staff]) : '',
-                        u.restricted ? 'Ограничен' : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </small>
-                    {u.staff !== 'none' && (
+                    <small>{directoryLabel(u)}</small>
+                    {u.staff !== 'none' && (!!u.visitsToday || !!u.activeJobs) && (
                       <small>
                         Встречи сегодня · {u.visitsToday} · Активные заявки · {u.activeJobs}
                       </small>

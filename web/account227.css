@@ -1,0 +1,434 @@
+.work .profile-227 {
+  max-width: calc(960px + 2 * var(--page-x));
+}
+.work .admin-227 {
+  max-width: calc(1080px + 2 * var(--page-x));
+}
+.profile-227 .page-title > .simple,
+.work .page-title > .simple {
+  justify-self: start;
+  justify-content: flex-start;
+  padding-inline: 0;
+  gap: 4px;
+}
+.profile-227 .page-title {
+  display: grid;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+.profile-227 h1 {
+  font-size: clamp(28px, 2.4vw, 36px);
+}
+.profile-cards,
+.admin-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px 24px;
+  align-items: start;
+}
+.profile-cards {
+  grid-template-areas: 'identity help' 'theme access' 'extras access';
+}
+.profile-main {
+  grid-area: identity;
+}
+.profile-look {
+  grid-area: theme;
+}
+.profile-help {
+  grid-area: help;
+}
+.profile-access {
+  grid-area: access;
+}
+.profile-options {
+  grid-area: extras;
+}
+.profile-main,
+.profile-access {
+  display: grid;
+  gap: 14px;
+}
+.work .profile-cards .panel {
+  padding: 20px 24px;
+}
+.profile-about .facts {
+  padding: 0;
+  background: transparent;
+}
+.profile-about .identity {
+  align-items: center;
+  gap: 14px;
+}
+.profile-about .identity b {
+  font-family: var(--face-heading);
+  font-weight: var(--heading-weight, 810);
+  letter-spacing: 0.012em;
+  font-size: 20px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.profile-about .identity small {
+  margin-top: 5px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.profile-about .avatar {
+  width: 48px;
+  height: 48px;
+  color: var(--accent);
+  background: var(--soft);
+  border-radius: 16px;
+  font-size: 14px;
+}
+.profile-about .facts dl {
+  font-size: 14px;
+  line-height: 1.45;
+  margin: 12px 0 0 62px;
+}
+.profile-about dl > div {
+  display: block;
+  border: 0;
+  padding: 0;
+  line-height: 1.5;
+}
+.profile-about dl > div + div {
+  margin-top: 4px;
+}
+.profile-about dl > div:is([data-fact='org'], [data-fact='unit']) {
+  display: inline;
+}
+.profile-about dl > div:is([data-fact='org'], [data-fact='unit'], [data-fact='level']) dt {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.profile-about dl dd {
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 560;
+}
+.profile-about dl > div:is([data-fact='org'], [data-fact='unit']) dd {
+  display: inline;
+}
+.profile-about dl [data-fact='org'] + [data-fact='unit'] dd:before {
+  content: ' · ';
+}
+.profile-about .edit-profile,
+.profile-staff {
+  margin-left: 62px;
+  padding: 0;
+}
+.profile-about .edit-profile {
+  margin-top: 5px;
+  font-size: 14px;
+  min-height: 44px;
+  font-weight: 670;
+  color: var(--accent);
+}
+.profile-about .notice {
+  margin-top: 12px;
+}
+.profile-about .profile-staff {
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 650;
+  color: var(--accent);
+}
+.profile-look {
+  gap: 10px;
+}
+.profile-227 .themes button {
+  padding: 6px;
+  min-height: 45px;
+  color: var(--ink);
+  font-size: 14px;
+  white-space: nowrap;
+  letter-spacing: -0.02em;
+}
+.profile-options .test-link {
+  min-height: 50px;
+  border-top: 1px solid var(--edge);
+  margin: 0;
+}
+.account-group > h2,
+.admin-today > h2 {
+  margin: 0 3px 9px;
+}
+.work .panel.account-rows {
+  padding: 4px 16px;
+}
+.work .account-rows .tile {
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 0;
+  border-radius: 0;
+  text-align: left;
+  background: none;
+}
+.work .account-rows .tile + .tile {
+  border-top: 1px solid var(--edge);
+}
+.work .account-rows .tile:focus-visible {
+  border-radius: 10px;
+  outline-offset: 0;
+}
+.work .account-rows .tile .glyph {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  display: grid;
+  place-items: center;
+}
+.work .account-rows .tile small {
+  margin-top: 3px;
+  color: var(--accent);
+  font-weight: 610;
+}
+.work .account-rows .tile:hover b {
+  color: var(--accent);
+}
+.work .admin-227 .title-line,
+.admin-register,
+.admin-alerts,
+.admin-today button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.admin-alerts {
+  min-height: 44px;
+  padding: 8px 15px;
+  border-radius: 28px;
+  font-size: 14px;
+  font-weight: 680;
+  background: var(--soft);
+  color: var(--accent);
+  gap: 8px;
+}
+.admin-numbers {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 22px;
+  margin: 22px 0 26px;
+}
+.admin-today > h2 {
+  margin-bottom: 5px;
+}
+.admin-today > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+}
+.admin-today button {
+  border-radius: 20px;
+  min-height: 76px;
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 670;
+  font-size: 14px;
+  padding: 10px 15px;
+  gap: 8px;
+}
+.admin-today button > svg:last-child {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+}
+.admin-register {
+  gap: 6px;
+  margin: 0 3px 8px;
+  min-height: 44px;
+}
+.admin-register .textlink {
+  gap: 3px;
+  font-size: 14px;
+  font-weight: 660;
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0;
+}
+.admin-register h2 {
+  font-size: clamp(19px, 1.56vw, 22px);
+}
+.work .admin-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 10px 0;
+}
+.admin-stats button {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  text-align: center;
+  min-height: 55px;
+  padding: 0 3px;
+  border-radius: 0;
+}
+.admin-stats button + button {
+  border-left: 1px solid var(--edge);
+}
+.admin-stats button b {
+  font-family: var(--face-heading);
+  font-weight: var(--heading-weight, 810);
+  color: var(--accent);
+  font-size: 24px;
+  line-height: 1.2;
+}
+.admin-stats button span {
+  font-size: 14px;
+  font-weight: 580;
+  line-height: 1.3;
+}
+.admin-stats button:hover span {
+  color: var(--accent);
+}
+.admin-stats button:focus-visible {
+  outline-offset: -3px;
+  border-radius: 16px;
+}
+.work .admin-227 .account-rows .tile .glyph {
+  width: 22px;
+  min-width: 22px;
+  background: none;
+}
+.work .admin-227 .account-rows .tile .glyph svg {
+  width: 20px;
+  height: 20px;
+}
+@media (min-width: 831px) and (max-width: 1070px) {
+  .admin-today button {
+    padding: 10px;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .admin-today button > svg:first-child {
+    display: none;
+  }
+}
+@media (max-width: 830px) {
+  .work .profile-227,
+  .work .admin-227 {
+    max-width: 660px;
+  }
+  .profile-cards,
+  .admin-groups,
+  .admin-numbers {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .profile-cards {
+    grid-template-areas: 'identity' 'help' 'theme' 'access' 'extras';
+    gap: 14px;
+  }
+  .profile-227 .page-title {
+    margin-bottom: 10px;
+  }
+  .profile-227 .page-title .title-line {
+    min-height: 32px;
+  }
+  .work .profile-227 h1 {
+    font-size: 26px;
+  }
+  .work .profile-cards .panel {
+    padding: 15px 16px;
+  }
+  .profile-about .identity {
+    gap: 11px;
+  }
+  .profile-about .identity b {
+    font-size: 18px;
+  }
+  .profile-about .avatar {
+    width: 38px;
+    height: 38px;
+    font-size: 12px;
+    border-radius: 15px;
+  }
+  .profile-about .facts dl {
+    margin-left: 0;
+    margin-top: 10px;
+  }
+  .profile-about .profile-staff,
+  .profile-about .edit-profile {
+    margin-left: 0;
+  }
+  .profile-about .edit-profile {
+    font-size: 13px;
+  }
+  .profile-look {
+    gap: 8px;
+  }
+  .work .profile-cards .panel.account-rows,
+  .work .admin-227 .panel.account-rows {
+    padding: 3px 14px;
+  }
+  .account-group > h2 {
+    margin-bottom: 8px;
+  }
+  .admin-numbers {
+    margin: 9px 0 16px;
+    gap: 10px;
+  }
+  .admin-register {
+    margin-bottom: 6px;
+  }
+  .admin-register .textlink {
+    font-size: 13px;
+  }
+  .admin-today > div {
+    gap: 8px;
+  }
+  .admin-today button {
+    min-height: 48px;
+    border-radius: 17px;
+    font-size: 13px;
+    padding: 9px 10px;
+  }
+  .admin-today button > svg:first-child {
+    display: none;
+  }
+  .work .admin-stats {
+    padding: 9px 0;
+  }
+  .admin-stats button {
+    min-height: 52px;
+    gap: 4px;
+  }
+  .admin-stats button b {
+    font-size: 22px;
+  }
+  .admin-stats button span {
+    font-size: 13px;
+  }
+  .admin-groups {
+    gap: 16px;
+  }
+}
+@media (max-width: 365px) {
+  .profile-227 .themes {
+    gap: 5px;
+  }
+  .profile-227 .themes button {
+    font-size: 12px;
+    padding: 6px 3px;
+  }
+  .admin-alerts {
+    font-size: 12px;
+    gap: 4px;
+    padding-inline: 10px;
+  }
+  .work .admin-227 h1 {
+    font-size: 26px;
+  }
+  .admin-register .textlink {
+    font-size: 12px;
+  }
+  .admin-stats button span {
+    font-size: 12px;
+  }
+}

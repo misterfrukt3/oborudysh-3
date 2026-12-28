@@ -4,6 +4,11 @@ import type { Dispatch, SetStateAction } from 'react'
 // All workspaces are per tab. Service filters should disappear when access does.
 const transient = new Map<string, unknown>()
 export const clearFilters = () => transient.clear()
+export function forgetRouteFilters(route: string) {
+  transient.delete('tasks.anchor.' + route)
+  for (const key of transient.keys()) if (key.startsWith(route + '.')) transient.delete(key)
+}
+
 export function useFilter<T>(key: string, initial: T): [T, Dispatch<SetStateAction<T>>] {
   const [value, set] = useState<T>(() => (transient.has(key) ? (transient.get(key) as T) : initial))
   useEffect(() => {

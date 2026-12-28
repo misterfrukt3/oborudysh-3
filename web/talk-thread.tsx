@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
+  ArrowUp,
+  UserRound,
+  Zap,
   ChevronDown,
   ChevronUp,
   CornerUpLeft,
@@ -10,7 +13,8 @@ import {
   X,
 } from 'lucide-react'
 import { command } from './api'
-import { Button, date, Loading, Modal, Notice, ObjectLink, Submit, Tag, useApp, useLoad } from './ui'
+import { Back, Button, date, Loading, Modal, Notice, ObjectLink, Submit, Tag, useApp, useLoad } from './ui'
+import { caption, day, time } from './bookingTypes'
 import { bookLabel, delivery, Photo, Picker, TextBox, topicLabel, usePen } from './talk-shared'
 import type { Booking, Conversation, Message, Person } from './talk-shared'
 
@@ -62,30 +66,50 @@ function ThreadHeader({
 }) {
   const { go, busy } = useApp()
   const [expanded, toggle] = useState(() => matchMedia('(min-width:1160px)').matches)
+  const person = d.mine
+    ? d.handler?.name || 'Команда Оборудыша'
+    : d.anonymous
+      ? 'Анонимно'
+      : d.author?.name || 'Заявитель'
   return (
     <div className="tk-context stack tight">
+      <Back />
       <details key={d.route} open={expanded} onToggle={(e) => toggle(e.currentTarget.open)}>
         <summary className="row tk-summary">
+          <span className="tk-avatar" aria-hidden="true">
+            {d.anonymous ? (
+              <Shield size={20} />
+            ) : d.mine && !d.handler ? (
+              <MessageSquare size={19} />
+            ) : (
+              <UserRound size={20} />
+            )}
+          </span>
           <span>
-            <b>
+            <b>{person}</b>
+            <small>
+              {!d.closed && (!d.handler ? 'Общая очередь · ' : !d.mine ? d.handler.name + ' · ' : '')}
               {d.title}
               {!d.booking && ' · №' + d.number}
-            </b>
-            {d.event && <span className="tk-block">{d.event}</span>}
+            </small>
+            {(d.event || d.about?.title) && <span className="tk-block">{d.event || d.about?.title}</span>}
             {d.about && (
               <small>
                 {date(d.about.starts)} — {date(d.about.ends)}
-              </small>
-            )}
-            {!d.booking && (
-              <small>
-                {date(d.created)} · {d.source === 'bot' ? 'Telegram' : 'Mini App'}
               </small>
             )}
           </span>
           <ChevronDown size={18} />
         </summary>
         <div className="stack tight subcard">
+          {!d.booking && (
+            <small>
+              {date(d.created)} · {d.source === 'bot' ? 'Telegram' : 'Mini App'}
+            </small>
+          )}
+          {!d.closed && (
+            <Contact who={d.handler} label={d.mine ? 'Получит сообщение' : 'Ведёт переписку'} />
+          )}
           {!d.mine && (
             <p>
               {d.anonymous ? 'Анонимное обращение' : d.author?.name}
@@ -110,7 +134,7 @@ function ThreadHeader({
         </div>
       </details>
       <div className="tags">
-        {d.number && !(d.mine && d.booking) && (
+        {!!d.number && !(d.mine && d.booking) && (
           <Tag tone={d.waitingAt ? 'attention' : 'accent'}>{topicLabel[d.status]}</Tag>
         )}
         {d.anonymous && (
@@ -121,11 +145,7 @@ function ThreadHeader({
         {d.confidential && <Tag>Только старшим</Tag>}
         {d.waitingAt && <small>Ожидание с {date(d.waitingAt)}</small>}
       </div>
-      {d.closed ? (
-        <small>Закрыто · {date(d.closed)}</small>
-      ) : (
-        <Contact who={d.handler} label={d.mine ? 'Получит сообщение' : 'Ведёт переписку'} />
-      )}
+      {d.closed && <small>Закрыто · {date(d.closed)}</small>}
     </div>
   )
 }
@@ -307,14 +327,21 @@ function Bubble({ item: m, onReply }: { item: Message; onReply?: (m: Message) =>
       )}
       <footer className="row wrap compact">
         <small>
-          {date(m.at)}
+          <time dateTime={m.at} title={date(m.at, true)}>
+            {time(m.at)}
+          </time>
           {m.source === 'bot' ? ' · Telegram' : ''}
         </small>
         {m.delivery && <small>{delivery[m.delivery]}</small>}
         {onReply && (
-          <button type="button" className="textlink" onClick={() => onReply(m)}>
-            <CornerUpLeft size={15} />
-            Ответить
+          <button
+            type="button"
+            className="textlink"
+            title="Ответить"
+            aria-label="Ответить"
+            onClick={() => onReply(m)}
+          >
+            <CornerUpLeft size={17} />
           </button>
         )}
       </footer>
@@ -334,12 +361,24 @@ function History({
   nav: (page: string) => void
   reply: (m: Message) => void
 }) {
-  const { refresh } = useApp()
+  const { b, refresh } = useApp()
   const box = useRef<HTMLDivElement>(null)
   const [retry, again] = useState(false)
   const visible = d.messages
   const first = visible[0],
     last = visible.at(-1)
+  const unread = visible.find((m) => m.unread)
+  const latest = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    const node = box.current
+    if (!node || !last) return
+    if (!d.later && latest.current !== last.id) {
+      const marker = node.querySelector<HTMLElement>('.tk-unread')
+      if (marker && !last.self) node.scrollTop = marker.offsetTop - 8
+      else node.scrollTop = node.scrollHeight
+    }
+    latest.current = last.id
+  }, [last?.id, d.later])
   const signature = visible
     .filter((x) => x.unread)
     .map((x) => x.id)
@@ -408,8 +447,22 @@ function History({
           <p>Здесь можно уточнить детали брони до согласования и назначения ответственного.</p>
         </div>
       )}
-      {visible.map((x) => (
-        <Bubble key={x.id} item={x} onReply={d.closed ? undefined : reply} />
+      {visible.map((x, i) => (
+        <Fragment key={x.id}>
+          {(!i || day(visible[i - 1].at) !== day(x.at)) && (
+            <time className="tk-day" dateTime={day(x.at)}>
+              {day(x.at) === day(b.now)
+                ? 'Сегодня'
+                : caption(x.at, {
+                    day: 'numeric',
+                    month: 'long',
+                    ...(day(x.at).slice(0, 4) !== day(b.now).slice(0, 4) ? { year: 'numeric' } : {}),
+                  })}
+            </time>
+          )}
+          {unread?.id === x.id && <div className="tk-unread">Непрочитанные</div>}
+          <Bubble key={x.id} item={x} onReply={d.closed ? undefined : reply} />
+        </Fragment>
       ))}
       {last && d.later && (
         <div className="toolbar">
@@ -500,12 +553,11 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
         <History d={d} base={base} nav={nav} reply={reply} />
         {d.closed && d.booking && (
           <>
-            <Notice>Бронь завершена. Переписка сохранена для чтения.</Notice>
-            {d.mine && (
-              <Button kind="secondary" onClick={() => go('ask/' + d.booking)}>
-                Задать вопрос об этой брони
-              </Button>
-            )}
+            <div className="tk-complete">
+              <b>Переписка завершена</b>
+              <small>Бронь завершена. Переписка сохранена для чтения.</small>
+            </div>
+            {d.mine && <Button onClick={() => go('ask/' + d.booking)}>Задать вопрос об этой брони</Button>}
           </>
         )}
         {authorCanContinue && (
@@ -518,6 +570,23 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
           <form
             className={'tk-compose stack tight ' + (internal ? 'tk-note' : '')}
             ref={editor}
+            onKeyDown={(e) => {
+              if (
+                e.key !== 'Enter' ||
+                d.closed ||
+                !(e.target instanceof HTMLTextAreaElement) ||
+                e.nativeEvent.isComposing ||
+                e.nativeEvent.keyCode === 229 ||
+                e.shiftKey ||
+                e.ctrlKey ||
+                e.altKey ||
+                e.metaKey ||
+                !matchMedia('(pointer: fine)').matches
+              )
+                return
+              e.preventDefault()
+              if (!busy && !e.repeat) e.currentTarget.requestSubmit()
+            }}
             onSubmit={(e) => {
               e.preventDefault()
               void submit()
@@ -573,37 +642,54 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
                   </button>
                 </div>
               )}
-              {!d.mine && !internal && !!d.templates?.length && (
-                <label className="field">
-                  Быстрые ответы
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      const value = [text, e.target.value].filter(Boolean).join('\n')
-                      if (value.length > limit) {
-                        fail('Для этого шаблона не хватает места. Сократи сообщение.')
-                        return
-                      }
-                      update({ text: value })
-                      editor.current?.querySelector('textarea')?.focus()
-                    }}
+              <div className="tk-inputbar">
+                {!d.mine && !internal && !!d.templates?.length && (
+                  <label className="tk-template" title="Быстрые ответы">
+                    <Zap size={19} aria-hidden="true" />
+                    <select
+                      aria-label="Быстрые ответы"
+                      value=""
+                      onChange={(e) => {
+                        const value = [text, e.target.value].filter(Boolean).join('\n')
+                        if (value.length > limit) {
+                          fail('Для этого шаблона не хватает места. Сократи сообщение.')
+                          return
+                        }
+                        update({ text: value })
+                        editor.current?.querySelector('textarea')?.focus()
+                      }}
+                    >
+                      <option value="">Вставить шаблон</option>
+                      {d.templates.map((v, i) => (
+                        <option key={i} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <TextBox
+                  title={internal ? 'Комментарий коллегам' : d.mine ? 'Сообщение' : 'Ответ пользователю'}
+                  value={text}
+                  set={(v) => update({ text: v })}
+                  limit={limit}
+                  placeholder={internal ? 'Комментарий коллегам' : 'Сообщение'}
+                  rows={1}
+                />
+                {!internal && !d.closed && (
+                  <button
+                    className="round tk-new"
+                    aria-label={d.mine ? 'Отправить' : 'Отправить ответ'}
+                    title={d.mine ? 'Отправить' : 'Отправить ответ'}
+                    type="submit"
+                    disabled={busy}
+                    aria-busy={busy}
                   >
-                    <option value="">Вставить шаблон</option>
-                    {d.templates.map((v, i) => (
-                      <option key={i} value={v}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <TextBox
-                title={internal ? 'Комментарий коллегам' : d.mine ? 'Сообщение' : 'Ответ пользователю'}
-                value={text}
-                set={(v) => update({ text: v })}
-                limit={limit}
-                rows={3}
-              />
+                    <ArrowUp size={21} />
+                  </button>
+                )}
+              </div>
+              {!d.closed && <small className="tk-hint">Enter отправит · Shift+Enter для переноса</small>}
               {!d.anonymous && !d.booking && <Picker value={photos} set={(v) => update({ photos: v })} />}
               {d.booking && photos.length > 0 && (
                 <small>Выбрано фотографий · {photos.length}. Изменить можно в сведениях о брони.</small>
@@ -616,15 +702,9 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
               )}
             </fieldset>
             {error && <span className="error">{error}</span>}
-            <Submit>
-              {internal
-                ? 'Сохранить комментарий'
-                : d.closed
-                  ? 'Отправить и открыть снова'
-                  : d.mine
-                    ? 'Отправить'
-                    : 'Отправить ответ'}
-            </Submit>
+            {(internal || d.closed) && (
+              <Submit>{internal ? 'Сохранить комментарий' : 'Отправить и открыть снова'}</Submit>
+            )}
           </form>
         )}
       </div>
@@ -632,7 +712,13 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
   )
 }
 
-export default function Thread({ path }: { path: string }) {
+export default function Thread({
+  path,
+  identify,
+}: {
+  path: string
+  identify: (x: Pick<Conversation, 'route' | 'mine' | 'booking'>) => void
+}) {
   const { b } = useApp()
   const base = '/talk/' + path
   const [page, show] = useState('')
@@ -642,9 +728,13 @@ export default function Thread({ path }: { path: string }) {
     show(next)
     if (next) root.current?.scrollIntoView({ block: 'start' })
   }
+  const current = load.data
+  useEffect(() => {
+    if (current) identify({ route: current.route, mine: current.mine, booking: current.booking })
+  }, [current?.route, current?.mine, current?.booking, identify])
   if (!load.data) return <Loading error={load.error} retry={load.retry} />
   return (
-    <div ref={root}>
+    <div ref={root} className="tk-dialog">
       <LiveDialog d={load.data} base={base} nav={nav} />
     </div>
   )

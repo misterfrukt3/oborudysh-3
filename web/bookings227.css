@@ -1,0 +1,681 @@
+/* Personal bookings. Staff queues use the full .summary-card in rental.css. */
+.bk-overview,
+.bk-mine {
+  container: bookings / inline-size;
+}
+.bk-heading,
+.bk-all,
+.bk-continue,
+.bk-tools,
+.bk-filters,
+.bk-today,
+.bk-delete,
+.bk-chat,
+.bk-bag {
+  display: flex;
+  align-items: center;
+}
+.bk-heading,
+.bk-tools {
+  justify-content: space-between;
+  gap: 8px;
+}
+.bk-heading {
+  min-height: 44px;
+  margin-bottom: 10px;
+}
+.bk-heading h2 {
+  font-size: clamp(22px, 1.9vw, 29px);
+  line-height: 1.2;
+}
+.bk-all,
+.bk-continue,
+.bk-delete,
+.bk-chat {
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  gap: 4px;
+  border-radius: 22px;
+}
+.bk-all,
+.bk-continue {
+  font-size: 14px;
+  font-weight: 720;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.bk-all svg,
+.bk-continue svg,
+.bk-chevron {
+  stroke-width: 2.6;
+}
+.bk-list,
+.bk-mine .my-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.bk-entry {
+  position: relative;
+}
+.bk-entry .bk-card {
+  position: relative;
+  display: grid;
+  grid-template-areas:
+    'time event'
+    'time status'
+    'more more';
+  grid-template-columns: 58px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
+  align-content: center;
+  padding: 10px 43px 10px 15px;
+  min-height: 85px;
+  width: 100%;
+  color: var(--ink);
+  text-align: left;
+  border: 1px solid var(--tile-edge);
+  border-radius: 25px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  line-height: 1.25;
+}
+.bk-time {
+  grid-area: time;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--muted);
+  font-weight: 640;
+  font-size: 12px;
+  line-height: 1.2;
+}
+.bk-time time {
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 760;
+}
+.bk-time span:last-child:not(:nth-child(2)) {
+  font-size: 11px;
+}
+.bk-centre {
+  display: grid;
+  grid-area: event;
+  gap: 4px;
+}
+.bk-centre strong {
+  font-size: 14px;
+  font-weight: 740;
+}
+.bk-event {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.3;
+}
+.bk-card .bk-event b {
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.bk-event > span {
+  flex: none;
+  max-width: 50%;
+}
+.bk-status {
+  grid-area: status;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  margin-top: 4px;
+  max-width: 100%;
+  min-height: 22px;
+  border-radius: 14px;
+  padding: 3px 8px;
+  font-weight: 690;
+  font-size: 12px;
+  line-height: 1.25;
+  background: var(--bg);
+  color: var(--text);
+}
+.bk-status svg {
+  flex: none;
+  stroke-width: 2.3;
+}
+.bk-status-issue {
+  background: var(--pink);
+  color: var(--red);
+}
+.bk-status-agreed {
+  background: var(--mint);
+  color: var(--green);
+}
+.bk-status-change {
+  background: var(--sand);
+  color: var(--amber);
+}
+.bk-more {
+  grid-area: more;
+  display: grid;
+  gap: 3px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--edge);
+  font-weight: 560;
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.4;
+}
+.bk-warning {
+  color: var(--amber);
+  font-weight: 670;
+}
+.bk-chevron {
+  position: absolute;
+  right: 14px;
+  top: calc(50% - 9px);
+  color: var(--muted);
+}
+.bk-chat-enabled .bk-chevron {
+  top: 14px;
+}
+.bk-chat {
+  position: absolute;
+  top: 40px;
+  right: 2px;
+  color: var(--muted);
+}
+.bk-chat span {
+  border-radius: 10px;
+  padding: 1px 5px;
+  position: absolute;
+  right: 0;
+  top: 1px;
+  color: white;
+  background: var(--solid);
+  font-weight: 750;
+  font-size: 11px;
+}
+.bk-blank,
+.bk-draft {
+  padding: 14px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 38%, transparent);
+  background: color-mix(in srgb, var(--paper) 50%, transparent);
+  border-radius: 24px;
+}
+.bk-blank svg {
+  flex: none;
+  color: var(--accent);
+}
+.bk-blank p {
+  font-size: 14px;
+  font-weight: 570;
+}
+.bk-draft {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 44px;
+  grid-template-areas:
+    'bag body delete'
+    'bag link delete';
+  align-items: center;
+  column-gap: 10px;
+  padding: 12px 8px 4px 14px;
+  color: var(--ink);
+}
+.bk-draft-body {
+  grid-area: body;
+}
+.bk-draft-body strong {
+  display: block;
+  line-height: 1.25;
+}
+.bk-draft-body small {
+  margin-top: 5px;
+  font-size: 12px;
+}
+.bk-bag {
+  grid-area: bag;
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  justify-content: center;
+  color: var(--accent);
+  background: var(--soft);
+}
+.bk-delete {
+  grid-area: delete;
+  color: var(--muted);
+}
+.bk-continue {
+  grid-area: link;
+  justify-self: start;
+  font-size: 13px;
+}
+.work .bk-mine {
+  gap: 16px;
+  max-width: 920px;
+}
+.bk-mine .title-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.bk-today {
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 620;
+}
+.bk-mine .tab-strip {
+  background: var(--studio);
+  gap: 2px;
+  border-radius: 28px;
+  padding: 4px;
+}
+.bk-mine .tab-strip button,
+.bk-filters {
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 24px;
+  color: var(--muted);
+}
+.bk-mine .tab-strip button {
+  padding-inline: 12px;
+  min-width: fit-content;
+  flex: 0 0 auto;
+  background: transparent;
+}
+.bk-mine .tab-strip button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.bk-filters {
+  flex-shrink: 0;
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 12px;
+}
+.bk-filters[aria-expanded='true'],
+.bk-filters:has(strong) {
+  color: var(--accent);
+  background: var(--soft);
+}
+.bk-mine #bk-search[hidden] {
+  display: none;
+}
+.bk-empty {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 26px 14px;
+  text-align: center;
+}
+.bk-empty h2 {
+  font-size: 18px;
+}
+
+@container bookings (min-width: 550px) {
+  .bk-list,
+  .bk-mine .my-grid {
+    gap: 12px;
+  }
+  .bk-entry .bk-card {
+    grid-template-areas:
+      'time event status'
+      'more more more';
+    grid-template-columns: 68px minmax(0, 1fr) fit-content(36%);
+    gap: 0 13px;
+    align-items: center;
+    min-height: 91px;
+    padding: 14px 50px 14px 20px;
+    border-radius: var(--card-radius);
+  }
+  .bk-chat-enabled .bk-card {
+    padding-right: 88px;
+  }
+  .bk-time {
+    border-right: 1px solid var(--edge);
+    padding-right: 12px;
+    min-height: 48px;
+    align-content: center;
+  }
+  .bk-time time {
+    font-size: 20px;
+  }
+  .bk-centre {
+    gap: 8px;
+  }
+  .bk-centre strong {
+    font-size: 16px;
+  }
+  .bk-event,
+  .bk-more {
+    font-size: 13px;
+  }
+  .bk-status {
+    min-height: 28px;
+    padding: 5px 10px;
+    margin-top: 0;
+    gap: 7px;
+  }
+  .bk-entry .bk-chevron {
+    right: 18px;
+    top: calc(50% - 9px);
+  }
+  .bk-chat {
+    top: calc(50% - 22px);
+    right: 39px;
+  }
+  .bk-draft {
+    grid-template-columns: 40px minmax(0, 1fr) auto 44px;
+    grid-template-areas: 'bag body link delete';
+    padding: 12px 12px 12px 20px;
+    border-radius: var(--card-radius);
+    min-height: 76px;
+    column-gap: 13px;
+  }
+  .bk-draft-body strong {
+    font-size: 16px;
+  }
+}
+@container bookings (max-width: 410px) {
+  .bk-filters span {
+    display: none;
+  }
+}
+@container bookings (max-width: 320px) {
+  .bk-entry .bk-card {
+    padding-left: 9px;
+    column-gap: 7px;
+    border-radius: 22px;
+  }
+  .bk-centre strong {
+    font-size: 13px;
+  }
+  .bk-time time {
+    font-size: 17px;
+  }
+  .bk-mine .tab-strip button {
+    padding-inline: 10px;
+    font-size: 12px;
+  }
+  .bk-today {
+    font-size: 12px;
+  }
+}
+@media (min-width: 831px) {
+  .bk-mine .bk-today {
+    display: none;
+  }
+}
+@media (max-width: 830px) {
+  .bk-heading {
+    margin-bottom: 4px;
+  }
+  .bk-heading h2 {
+    font-size: 19px;
+  }
+  .bk-all {
+    font-size: 13px;
+  }
+  .work .bk-mine {
+    padding-top: 8px;
+    gap: 12px;
+  }
+  .bk-mine .my-grid {
+    gap: 6px;
+    margin-top: 4px;
+  }
+}
+@media (hover: hover) {
+  .bk-entry .bk-card:hover {
+    border-color: var(--accent);
+  }
+  .bk-chat:hover,
+  .bk-filters:hover {
+    color: var(--accent);
+    background: var(--soft);
+  }
+  .bk-delete:hover {
+    background: var(--pink);
+    color: var(--red);
+  }
+  .bk-continue:hover,
+  .bk-all:hover {
+    text-decoration: underline;
+  }
+}
+
+/* Personal booking. The team keeps the operational two-column card. */
+.work .bk-detail {
+  max-width: 1100px;
+}
+.bk-detail .bk-overview-panel,
+.bk-detail .bk-actions,
+.bk-detail .bk-followup {
+  gap: 12px;
+}
+.bk-detail .bk-detail-head {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bk-detail .bk-detail-head h2,
+.bk-detail .bk-detail-title small,
+.bk-detail .bk-comment > small,
+.bk-detail .bk-purpose,
+.bk-detail .bk-model small {
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 610;
+  letter-spacing: normal;
+  line-height: 1.35;
+}
+.bk-detail .bk-detail-head .tag {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.bk-detail .bk-detail-head .tag.plain {
+  color: var(--text);
+  background: var(--bg);
+}
+.bk-detail .bk-detail-title {
+  display: grid;
+  gap: 5px;
+}
+.bk-detail .bk-detail-title h2 {
+  font-size: clamp(19px, 1.7vw, 23px);
+  line-height: 1.25;
+}
+.bk-detail .bk-overview-panel > .time-box {
+  align-items: flex-start;
+  background: none;
+  gap: 9px;
+  padding: 0;
+}
+.bk-detail .time-box > svg {
+  flex-shrink: 0;
+}
+.bk-detail .time-box b {
+  font-size: 14px;
+  font-weight: 730;
+  line-height: 1.35;
+}
+.bk-detail .time-box small {
+  margin-top: 3px;
+  font-size: 12px;
+}
+.bk-detail .bk-contents,
+.bk-detail .bk-comment {
+  border-top: 1px solid var(--edge);
+  padding-top: 13px;
+}
+.bk-detail .bk-contents > h2 {
+  font-size: 17px;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.bk-contents > .tags,
+.bk-contents > .text-full {
+  margin-top: 8px;
+}
+.bk-model {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding-block: 10px;
+}
+.bk-model + .bk-model,
+.bk-contents details {
+  border-top: 1px solid var(--edge);
+}
+.bk-model:last-child {
+  padding-bottom: 2px;
+}
+.bk-model b {
+  font-size: 14px;
+  font-weight: 730;
+  line-height: 1.3;
+}
+.bk-detail .bk-model small {
+  margin-top: 2px;
+}
+.bk-thumb {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 14/13;
+  border-radius: 14px;
+  overflow: hidden;
+  color: var(--accent);
+  background: var(--soft);
+}
+.bk-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: color-mix(in srgb, var(--soft) 12%, #e6e3ec);
+}
+.bk-detail .bk-model .tag {
+  padding: 5px 8px;
+  font-weight: 700;
+  font-size: 12px;
+}
+.bk-detail .bk-contents summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 680;
+  color: var(--accent);
+}
+.bk-contents summary::-webkit-details-marker {
+  display: none;
+}
+.bk-detail .bk-contents details[open] > summary svg {
+  transform: rotate(90deg);
+}
+.bk-detail .bk-comment > small {
+  display: block;
+  margin-bottom: 6px;
+}
+.bk-detail .bk-comment p,
+.bk-detail .bk-guidance p {
+  color: var(--ink);
+  line-height: 1.46;
+  font-size: 14px;
+  font-weight: 560;
+}
+.bk-guidance {
+  padding: 16px;
+  border-radius: 21px;
+  background: var(--soft);
+  color: var(--ink);
+}
+.bk-guidance.bk-approved {
+  background: var(--mint);
+  color: var(--green);
+}
+.bk-guidance.bk-attention {
+  background: var(--sand);
+  color: var(--amber);
+}
+.bk-guidance.bk-alert {
+  background: var(--pink);
+  color: var(--red);
+}
+.bk-detail .bk-guidance h3 {
+  font-family: inherit;
+  font-size: 15px;
+  margin-bottom: 7px;
+  font-weight: 730;
+  line-height: 1.3;
+  letter-spacing: 0;
+}
+.bk-detail .visit-contact {
+  align-items: start;
+  font-size: 13px;
+  padding: 3px 0 10px;
+}
+.bk-detail .visit-contact > span {
+  flex: none;
+}
+@media (max-width: 960px) {
+  .work .bk-detail {
+    max-width: 680px;
+    gap: 10px;
+  }
+  .work .bk-detail .page-title h1 {
+    font-size: 26px;
+  }
+  .bk-detail > .cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .work .bk-detail .bk-overview-panel {
+    border-bottom: 0;
+    border-radius: var(--card-radius) var(--card-radius) 0 0;
+    padding: 16px 16px 12px;
+    box-shadow: none;
+  }
+  .work .bk-detail .bk-actions {
+    border-top: 0;
+    border-radius: 0 0 var(--card-radius) var(--card-radius);
+    padding: 0 16px 16px;
+    box-shadow: none;
+  }
+}
+@media (max-width: 365px) {
+  .work .bk-detail .bk-overview-panel,
+  .work .bk-detail .bk-actions {
+    padding-inline: 13px;
+  }
+  .bk-detail .bk-model {
+    grid-template-columns: 46px minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .bk-detail .bk-model b {
+    font-size: 13px;
+  }
+  .bk-detail .bk-model small {
+    font-size: 12px;
+  }
+}

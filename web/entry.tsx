@@ -20,6 +20,7 @@ import {
   Docs,
   Facts,
   HelpButton,
+  Glossary,
   labels,
   Notice,
   Progress,
@@ -354,7 +355,8 @@ export function Entry() {
               <div className="stack welcome">
                 <h1 tabIndex={-1}>Привет, {me.firstName}!</h1>
                 <p>Я Оборудыш. Помогу забронировать технику и студии 626 и 628 в Media BMSTU.</p>
-                <p>Сначала покажу правила, а потом вместе проверим данные профиля.</p>
+                <p>Сначала покажу правила, а потом проверим профиль.</p>
+                <Glossary />
                 <Button className="intro-button" arrow disabled={busy} onClick={() => void act('start')}>
                   Начать регистрацию
                 </Button>

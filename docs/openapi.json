@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.11",
+    "version": "3.0.0-pilot.12",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
     "x-storage-schema": 20
   },
@@ -1118,7 +1118,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Person"
+              "$ref": "#/components/schemas/PeopleRow"
             }
           }
         }
@@ -2802,6 +2802,12 @@
           },
           "category": {
             "type": "string"
+          },
+          "onlyFree": {
+            "type": "boolean"
+          },
+          "compatibility": {
+            "type": "object"
           }
         }
       },
@@ -2889,6 +2895,10 @@
                 "type": "string",
                 "format": "date"
               },
+              "week": {
+                "type": "boolean",
+                "description": "Для студий — доступность обеих комнат с понедельника по воскресенье по Москве."
+              },
               "items": {
                 "type": "object",
                 "additionalProperties": {
@@ -2908,6 +2918,10 @@
                   "kits"
                 ],
                 "default": "catalog"
+              },
+              "onlyFree": {
+                "type": "boolean",
+                "description": "Для каталога с выбранным сроком отфильтровать доступные модели до разбивки на страницы."
               },
               "page": {
                 "type": "integer",
@@ -3014,6 +3028,10 @@
               },
               "rooms": {
                 "type": "object"
+              },
+              "week": {
+                "type": "object",
+                "description": "Даты YYYY-MM-DD. Для каждой студии возвращаются hours, free и обезличенные busy."
               },
               "suggestions": {
                 "type": "array",
@@ -3334,6 +3352,38 @@
           }
         }
       },
+      "TaskOverview": {
+        "type": "object",
+        "required": [
+          "date",
+          "issue",
+          "receive",
+          "pending",
+          "correction",
+          "approved"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "issue": {
+            "type": "integer"
+          },
+          "receive": {
+            "type": "integer"
+          },
+          "pending": {
+            "type": "integer"
+          },
+          "correction": {
+            "type": "integer"
+          },
+          "approved": {
+            "type": "integer"
+          }
+        }
+      },
       "TaskQuery": {
         "type": "object",
         "required": [
@@ -3345,6 +3395,7 @@
             "enum": [
               "orders",
               "search",
+              "applicants",
               "day",
               "week",
               "tasks",
@@ -4035,6 +4086,83 @@
           }
         }
       },
+      "PeopleRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "hasEquipment",
+          "overdue",
+          "hasActive",
+          "hasIssues"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "profileVersion": {
+            "type": "integer"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/Impact"
+          },
+          "sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewMatches"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "username": {
+            "type": "string"
+          },
+          "staff": {
+            "type": "string",
+            "enum": [
+              "none",
+              "admin",
+              "senior"
+            ]
+          },
+          "head": {
+            "type": "boolean"
+          },
+          "mediaTech": {
+            "type": "boolean"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Data"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hasEquipment": {
+            "type": "boolean"
+          },
+          "overdue": {
+            "type": "boolean"
+          },
+          "hasActive": {
+            "type": "boolean"
+          },
+          "hasIssues": {
+            "type": "boolean"
+          }
+        }
+      },
       "LinkedBooking": {
         "type": "object",
         "required": [
@@ -4175,6 +4303,24 @@
             "type": "object",
             "additionalProperties": {
               "type": "string"
+            }
+          },
+          "modelInfo": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "photo",
+                "category"
+              ],
+              "properties": {
+                "photo": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string"
+                }
+              }
             }
           },
           "staff": {
@@ -9467,6 +9613,63 @@
         }
       }
     },
+    "/tasks/overview": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "operationId": "get_tasks_overview",
+        "summary": "Счётчики выдачи, приёма и активных заявок на технику",
+        "description": "Администратор или старший.",
+        "x-access": "Администратор или старший",
+        "x-idempotency": "none",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOverview"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
     "/tasks/desk": {
       "get": {
         "tags": [
@@ -9795,7 +9998,7 @@
         ],
         "operationId": "post_tasks_query",
         "summary": "Построить рабочий список или проверить назначение",
-        "description": "Администратор или старший. Поле view выбирает план, поиск, очередь, предварительную проверку дежурства или назначения. Вычисление без ключа операции и сохранения квитанции.",
+        "description": "Администратор или старший. Поле view выбирает план, поиск, список авторов по номеру, очередь, проверку дежурства или назначения. Вычисление без ключа операции и сохранения квитанции.",
         "x-access": "Администратор или старший",
         "x-idempotency": "none",
         "parameters": [

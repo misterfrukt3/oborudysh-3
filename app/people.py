@@ -4,6 +4,7 @@ import json
 
 from . import handoff
 from .access import allow, restrictions, rights, starts, summary
+from .booking_core import assigned
 from .common import (
     LEVELS,
     bad,
@@ -22,6 +23,7 @@ from .common import (
     units,
 )
 from .directory import bind, carry_profile_draft, confirm_manual, review_matches, sync
+from .schedule import DAY, midnight
 
 SCOPES = {
     "equipment": "Техника",
@@ -47,13 +49,17 @@ def preferences(c, b):
     return {"version": c.me["version"] + 1}
 
 
-def item(c, u, senior):
+def item(c, u, senior, *, listing=None):
     data = summary(c, u)
     if not u["verified"]:
         # Never put questionnaire fields in an ordinary administrator's projection.
         if not senior:
             return {"id": u["id"], "verified": False, "profile": None, "version": u["version"]}
         data["pending"] = True
+    if listing is not None:
+        # A list row includes the same staff metadata, obtained in one batch.
+        data.update(listing)
+        return data
     if u["staff"] != "none":
         data.update(handoff.counters(c, u["id"]))
     if senior:
@@ -72,20 +78,89 @@ def item(c, u, senior):
     return data
 
 
+def _activity(c, directory):
+    """Flags for visible, verified applicants only. No chat, title or case text."""
+    today = midnight(c.now)
+    for row in c.sql(
+        """SELECT user_id,kind,starts,ends,issue_at,opener,receiver,curator
+           FROM bookings WHERE closed_at IS NULL"""
+    ):
+        owner = directory.get(row["user_id"])
+        if owner and owner["verified"]:
+            owner["hasActive"] = True
+        # Match handoff.counters: two visits may belong to one staff member,
+        # but their active booking is counted only once.
+        counted = set()
+        for slot in handoff.SLOTS:
+            if slot == "opener" and row["issue_at"]:
+                continue
+            uid = assigned(row, slot)
+            employee = directory.get(uid)
+            if not employee or "activeJobs" not in employee:
+                continue
+            if uid not in counted:
+                employee["activeJobs"] += 1
+                counted.add(uid)
+            stamp = row["starts" if slot == "opener" else "ends"]
+            if today <= stamp < today + DAY:
+                employee["visitsToday"] += 1
+
+    # tasks_state.unit_status keeps a submitted unit on the holder but does
+    # not treat time spent waiting for staff inspection as a late return.
+    for uid, overdue in c.sql(
+        """SELECT b.user_id, max(b.status!='returned' AND b.ends<=?)
+           FROM holdings h JOIN units u ON u.id=h.unit_id JOIN bookings b ON b.id=h.booking_id
+           WHERE h.received IS NULL AND u.removed IS NULL GROUP BY b.user_id""",
+        c.now,
+    ):
+        owner = directory.get(uid)
+        if owner and owner["verified"]:
+            owner.update(hasEquipment=True, overdue=bool(overdue))
+
+    # Same predicate as tasks_orders.PROBLEM, including cases still open
+    # after a return. A profile discrepancy is a separate, senior-only flag.
+    for (uid,) in c.sql(
+        """SELECT user_id FROM bookings WHERE status='problem'
+           UNION SELECT b.user_id FROM work_cases w JOIN bookings b ON b.id=w.booking_id
+                 WHERE w.resolved IS NULL"""
+    ):
+        owner = directory.get(uid)
+        if owner and owner["verified"]:
+            owner["hasIssues"] = True
+
+
 def people(c):
     allow(c, "admin")
     senior = rights(c)["senior"]
-    result = []
-    for r in c.all(
-        """SELECT u.*,g.staff,g.head,g.media_tech FROM users u JOIN grants g ON u.id=g.user_id
+    directory = {}
+    for r in c.sql(
+        """SELECT u.*,g.staff,g.head,g.media_tech,
+             CASE WHEN ?1 THEN EXISTS(SELECT 1 FROM restrictions x WHERE x.user_id=u.id AND x.ended IS NULL
+                 AND (x.until_at IS NULL OR x.until_at>?2)) END AS restricted,
+             CASE WHEN ?1 THEN EXISTS(SELECT 1 FROM staff_channel_checks s
+                 WHERE s.user_id=u.id AND s.done IS NULL) END AS channel_check,
+             CASE WHEN ?1 THEN EXISTS(SELECT 1 FROM discrepancies d WHERE d.user_id=u.id) END AS issue
+         FROM users u JOIN grants g ON u.id=g.user_id
          WHERE (u.verified IS NOT NULL AND u.archived IS NULL)
-            OR (? AND (u.verified IS NOT NULL OR EXISTS (SELECT 1 FROM applications a WHERE a.user_id=u.id)))
+            OR (?1 AND (u.verified IS NOT NULL OR u.id IN (SELECT user_id FROM applications)))
          ORDER BY u.verified DESC,u.id""",
         senior,
+        c.now,
     ):
         user = c.me if c.preview_user and r["id"] == c.uid else r
-        result.append(item(c, user, senior))
-    return {"items": result}
+        listing = {"hasEquipment": False, "overdue": False, "hasActive": False, "hasIssues": False}
+        if user["staff"] != "none":
+            listing.update(visitsToday=0, activeJobs=0)
+        if senior:
+            listing.update(
+                restricted=bool(r["restricted"]),
+                channelCheck=bool(r["channel_check"]),
+                issue=bool(r["issue"]),
+                lastSeen=iso(user["last_seen"]),
+            )
+        directory[user["id"]] = item(c, user, senior, listing=listing)
+    _activity(c, directory)
+    return {"items": list(directory.values())}
 
 
 def detail(c, uid):

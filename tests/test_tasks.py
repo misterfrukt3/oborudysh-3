@@ -807,3 +807,35 @@ def test_moved_visit_confirm_or_decline_are_independent(run):
         assert assigned(row(c, n), "opener") == c.uid and not assigned(row(c, n), "receiver")
 
     run(scenario)
+
+
+def test_admin_overview_counts_only_open_equipment_visits_and_links_match(run):
+    def scenario(c):
+        sign(c, "member")
+        with pytest.raises(Problem) as denied:
+            tasks.read(c, ["overview"])
+        assert denied.value.status == 404
+        sign(c, "admin")
+        assert not tasks.read(c, ["overview"])["receive"]
+        book(c, at=10, end=200)
+        book(c, at=30, end=DAY // 60 + 180, status="pending")
+        book(c, at=20, end=190, status="correction")
+        book(c, kind="626")
+        book(c, kind="628", status="pending")
+        expected = {
+            "date": "2027-01-21",
+            "issue": 2,
+            "receive": 1,
+            "pending": 1,
+            "correction": 1,
+            "approved": 1,
+        }
+        assert tasks.read(c, ["overview"]) == expected
+        for key in ("issue", "receive"):
+            info = plan(c, quick=key)
+            assert info["total"] == info["counts"][key] == expected[key]
+            assert all(item["kind"] == "equipment" and not item["done"] for item in info["rows"])
+        sign(c, "senior")
+        assert tasks.read(c, ["overview"]) == expected
+
+    run(scenario)

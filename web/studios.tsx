@@ -1,17 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, Clock3, Maximize2 } from 'lucide-react'
-import { Button, Loading, Modal, Notice, PageTitle, Tag, useApp, useLoad, focusField } from './ui'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Box, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3 } from 'lucide-react'
+import { Button, Loading, Modal, Notice, PageTitle, useApp, useLoad, focusField } from './ui'
 import { TextField } from './fields'
 import {
   type Booking,
   type Day,
+  type Plan,
   type Period,
   type PolicyResponse,
   type Room,
   type StudioDraft,
+  addDay,
   caption,
   day,
   iso,
+  periodLength,
   time,
 } from './bookingTypes'
 import {
@@ -28,13 +31,400 @@ import {
 } from './planning'
 
 import { Durations, minute, type ClockWindow } from './clockInput'
+import { RoomNumber } from './roomNumber'
+import './studios227.css'
+
+declare const __LOCAL_ART__: boolean
+function RoomPoster({ poster, room, loading = false }: { poster: string; room: Room; loading?: boolean }) {
+  return (
+    <div className="studio-viewer">
+      <div className="studio-stage">
+        <img src={poster} alt={'Планировка студии ' + room} />
+      </div>
+      <small role="status">
+        {loading
+          ? 'Загружаем просмотр студии…'
+          : 'Не удалось открыть 3D-просмотр. Можно посмотреть изображение студии.'}
+      </small>
+    </div>
+  )
+}
+const RoomViewer = __LOCAL_ART__
+  ? lazy(() => import('./roomViewer').catch(() => ({ default: RoomPoster })))
+  : null
 
 const rooms: Room[] = ['626', '628']
 // The details step has no clock inputs to highlight.
 const reviewHint = (fields: Record<string, string>) => fields.start || fields.end || fields.needs
-const mins = (v: string) => {
-  const [h, m] = time(v).split(':').map(Number)
-  return h * 60 + m
+const mins = minute
+const monday = (date: string) => addDay(date, -((new Date(date).getUTCDay() + 6) % 7))
+const pad = (value: number) => String(value).padStart(2, '0')
+const clock = (value: number) => pad(Math.floor(value / 60)) + ':' + pad(value % 60)
+const interval = (start: number, end: number) => clock(start) + '–' + clock(end)
+const periodOn = (date: string, a: number, z: number) => ({
+  start: iso(date, clock(a)),
+  end: iso(date, clock(z)),
+})
+type Selection = StudioDraft & { date: string }
+type WeekMove = 'prev' | 'next' | 'day'
+type Band = { start: number; end: number; kind: 'free' | 'busy' | 'off' | 'gap' | 'past' | 'short' }
+
+// Use the server's free intervals, including breaks, exceptions and the current minute.
+// The same segments feed the miniature week and the interactive day.
+function schedule(date: string, value: Day, now: string) {
+  const starts = value.hours.map(([a]) => minute(a))
+  const ends = value.hours.map(([, z]) => minute(z))
+  const start = Math.min(...starts),
+    end = Math.max(...ends)
+  const rows: Band[] = []
+  if (!(end > start)) return { start: 0, end: 0, rows }
+  const offset = (v: string) => (Date.parse(v) - Date.parse(iso(date, '00:00'))) / 60000
+  const busy = value.busy.map((v) => ({
+    a: offset(v.start),
+    z: offset(v.end),
+    gap: v.gap,
+    blocked: v.blocked,
+  }))
+  const free = value.free.map((v) => ({ a: minute(v.start), z: minute(v.end) }))
+  const current = Math.ceil(offset(now))
+  const cuts = [
+    ...new Set([
+      current,
+      ...starts,
+      ...ends,
+      ...busy.flatMap(({ a, z, gap }) => [a - gap, a, z, z + gap]),
+      ...free.flatMap(({ a, z }) => [a, z]),
+    ]),
+  ]
+    .filter((n) => n >= start && n <= end)
+    .sort((a, b) => a - b)
+  for (let i = 1; i < cuts.length; i++) {
+    const a = cuts[i - 1],
+      z = cuts[i]
+    const taken = busy.find((v) => v.a <= a && v.z >= z)
+    const kind = free.some((v) => v.a <= a && v.z >= z)
+      ? 'free'
+      : taken?.blocked || !starts.some((s, j) => s <= a && ends[j] >= z)
+        ? 'off'
+        : taken
+          ? 'busy'
+          : busy.some((v) => v.a - v.gap <= a && v.z + v.gap >= z)
+            ? 'gap'
+            : z <= current
+              ? 'past'
+              : 'short'
+    const previous = rows.at(-1)
+    if (previous?.kind === kind) previous.end = z
+    else rows.push({ start: a, end: z, kind })
+  }
+  return { start, end, rows }
+}
+
+function StudioWeek({
+  draft,
+  plan,
+  gap,
+  pick,
+}: {
+  draft: Selection
+  plan: Plan
+  gap: number
+  pick: (date: string, move: WeekMove) => void
+}) {
+  const today = day(plan.now),
+    first = monday(draft.date)
+  const drag = useRef<{ id: number; x: number; y: number } | undefined>(undefined)
+  const swipe = useRef(false)
+  const date = draft.date
+  const info = plan.rooms?.[draft.kind]
+  const step = (direction: number) => {
+    const candidate = addDay(date, 7 * direction)
+    if ((direction < 0 && first <= monday(today)) || (direction > 0 && addDay(first, 7) > '2099-12-31'))
+      return
+    pick(
+      candidate < today ? today : candidate > '2099-12-31' ? '2099-12-31' : candidate,
+      direction < 0 ? 'prev' : 'next',
+    )
+  }
+  return (
+    <>
+      <div className="studio-month">
+        <button
+          type="button"
+          aria-label="Предыдущая неделя"
+          data-week="prev"
+          disabled={first <= monday(today)}
+          onClick={() => step(-1)}
+        >
+          <ChevronLeft />
+        </button>
+        <b aria-live="polite">{caption(date)}</b>
+        <button
+          type="button"
+          aria-label="Следующая неделя"
+          data-week="next"
+          disabled={addDay(first, 7) > '2099-12-31'}
+          onClick={() => step(1)}
+        >
+          <ChevronRight />
+        </button>
+      </div>
+      <div
+        className="studio-week"
+        role="group"
+        aria-label={'Неделя с ' + caption(first)}
+        onPointerDown={(e) => {
+          swipe.current = false
+          if (e.isPrimary && e.button === 0) drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+        }}
+        onPointerCancel={() => {
+          drag.current = undefined
+        }}
+        onPointerUp={(e) => {
+          const from = drag.current
+          drag.current = undefined
+          if (!from || from.id !== e.pointerId) return
+          const dx = e.clientX - from.x
+          if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(e.clientY - from.y) * 1.3) {
+            swipe.current = true
+            step(dx < 0 ? 1 : -1)
+          }
+        }}
+      >
+        {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((name, i) => {
+          const d = addDay(first, i)
+          const entry = d === date ? info : plan.week?.[d]?.[draft.kind]
+          const disabled = d < today || d > '2099-12-31'
+          const rows = !disabled && entry ? schedule(d, entry, plan.now).rows : []
+          const ranges = entry?.free.map((v) => time(v.start) + '–' + time(v.end)).join(', ')
+          const status = disabled
+            ? 'вне срока записи'
+            : !entry
+              ? 'уточнить расписание'
+              : ranges
+                ? 'свободно ' + ranges
+                : entry.hours.length
+                  ? 'нет свободного времени'
+                  : 'закрыто'
+          return (
+            <button
+              type="button"
+              key={i}
+              data-studio-day={d}
+              disabled={disabled}
+              aria-pressed={d === date}
+              aria-current={d === today ? 'date' : undefined}
+              aria-label={name + ' ' + caption(d) + ', ' + status}
+              title={caption(d) + ' · ' + status}
+              onClick={(event) => {
+                if (!event.detail || !swipe.current) pick(d, 'day')
+              }}
+            >
+              {name}
+              <b>{Number(d.slice(8))}</b>
+              <span className="studio-meter" aria-hidden="true">
+                {rows.map(({ start, end, kind }) => (
+                  <i key={start} data-band={kind} style={{ flex: end - start }} />
+                ))}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="studio-key" aria-hidden="true">
+        <span data-band="free">Свободно</span>
+        <span data-band="busy">Занято</span>
+        <span>Недоступно</span>
+      </div>
+      {info && (
+        <small className="studio-hours">
+          {info.hours.length
+            ? info.hours.map(([a, z]) => time(a) + '–' + time(z)).join(', ') +
+              ' мск' +
+              (gap ? ' · Перерыв ' + gap + ' мин' : '')
+            : 'Студия закрыта'}
+        </small>
+      )}
+    </>
+  )
+}
+
+const bandTitle = {
+  busy: 'Занято',
+  gap: 'Перерыв',
+  past: 'Прошло',
+  off: 'Закрыто',
+  short: 'Мало времени',
+  free: 'Свободно',
+}
+function StudioTime({
+  draft,
+  info,
+  now,
+  minimum,
+  change,
+}: {
+  draft: Selection
+  info: Day
+  now: string
+  minimum: number
+  change: (v: Period) => void
+}) {
+  const { start, end, rows } = schedule(draft.date, info, now)
+  const span = end - start
+  const position = (t: number) => (100 * (t - start)) / span + '%'
+  const area = (a: number, z: number) => ({ top: position(a), height: (100 * (z - a)) / span + '%' })
+  const a = minute(draft.start),
+    z = minute(draft.end)
+  const selected = rows.find((v) => v.kind === 'free' && v.start <= a && z <= v.end && z - a >= minimum)
+  const track = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ id: number; y: number; scale: number; origin: number } | undefined>(undefined)
+  const [preview, setPreview] = useState<Period>()
+  if (span <= 0)
+    return (
+      <div className="studio-closed">
+        <b>Студия закрыта</b>
+        <small>Выбери другой день или студию.</small>
+      </div>
+    )
+  const step = Math.max(60, Math.ceil(span / 840) * 60)
+  const marks = [start]
+  for (let t = Math.ceil(start / step) * step; t < end; t += step)
+    if (t - start >= span * 0.06 && end - t >= span * 0.06) marks.push(t)
+  marks.push(end)
+  const from = preview ? minute(preview.start) : a,
+    to = preview ? minute(preview.end) : z
+  const handle = (last: boolean) => {
+    if (!selected) return null
+    const min = last ? a + minimum : selected.start,
+      max = last ? selected.end : z - minimum
+    const value = last ? to : from
+    const update = (n: number) => {
+      const m = Math.max(min, Math.min(max, n))
+      return periodOn(draft.date, last ? a : m, last ? m : z)
+    }
+    return (
+      <span
+        tabIndex={0}
+        role="slider"
+        aria-orientation="vertical"
+        aria-label={(last ? 'Конец' : 'Начало') + ' брони'}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={value}
+        aria-valuetext={clock(value)}
+        className={'studio-handle ' + (last ? 'end' : 'start')}
+        onKeyDown={(e) => {
+          const step = e.shiftKey ? 15 : 1
+          const targets: Record<string, number> = {
+            ArrowUp: value - step,
+            ArrowLeft: value - step,
+            ArrowDown: value + step,
+            ArrowRight: value + step,
+            PageUp: value - 15,
+            PageDown: value + 15,
+            Home: min,
+            End: max,
+          }
+          if (Object.hasOwn(targets, e.key)) {
+            e.preventDefault()
+            change(update(targets[e.key]))
+          }
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0 || !e.isPrimary || !track.current) return
+          e.currentTarget.setPointerCapture(e.pointerId)
+          drag.current = {
+            id: e.pointerId,
+            y: e.clientY,
+            scale: span / track.current.clientHeight,
+            origin: value,
+          }
+        }}
+        onPointerMove={(e) => {
+          const p = drag.current
+          if (!p || e.pointerId !== p.id || Math.abs(e.clientY - p.y) < 2) return
+          const step = e.shiftKey ? 1 : 5
+          setPreview(update(Math.round((p.origin + (e.clientY - p.y) * p.scale) / step) * step))
+        }}
+        onPointerUp={(e) => {
+          if (e.pointerId !== drag.current?.id) return
+          drag.current = undefined
+          if (preview) change(preview)
+          setPreview(undefined)
+        }}
+        onLostPointerCapture={() => {
+          drag.current = undefined
+          setPreview(undefined)
+        }}
+      />
+    )
+  }
+  return (
+    <div className="studio-timeline" role="group" aria-label={'Расписание студии ' + draft.kind}>
+      <div className="studio-axis" aria-hidden="true">
+        {marks.map((m) => (
+          <span key={m} style={{ top: position(m) }}>
+            {clock(m)}
+          </span>
+        ))}
+      </div>
+      <div className="studio-track" ref={track}>
+        {marks.slice(1, -1).map((m) => (
+          <i key={m} style={{ top: position(m) }} />
+        ))}
+        {rows.map(({ start: x, end: y, kind }) => {
+          const label = bandTitle[kind] + ' · ' + interval(x, y)
+          if (kind !== 'free')
+            return (
+              <div
+                key={x}
+                className="studio-band"
+                data-band={kind}
+                role="img"
+                aria-label={label}
+                title={label}
+                style={area(x, y)}
+              >
+                {(y - x >= span * 0.06 ||
+                  ((kind === 'busy' || kind === 'off') && y - x >= span * 0.04)) && <span>{label}</span>}
+              </div>
+            )
+          const choices = []
+          const bucket = Math.ceil(span / 12.5)
+          for (let m = x; m <= y - minimum;) {
+            let next = Math.floor(m / 60) * 60 + 60
+            while (next - m < bucket) next += 60
+            const until = next <= y - minimum && y - next >= bucket ? next : y
+            const target = periodOn(
+              draft.date,
+              m,
+              Math.min(y, m + (z - a >= minimum ? z - a : Math.max(minimum, 180))),
+            )
+            choices.push(
+              <button
+                type="button"
+                key={m}
+                title={label}
+                aria-label={'Выбрать ' + time(target.start) + '–' + time(target.end)}
+                style={area(m, until)}
+                onClick={() => change(target)}
+              />,
+            )
+            m = until
+          }
+          return choices
+        })}
+        {selected && (
+          <div className="studio-highlight" style={area(from, to)}>
+            <b>{interval(from, to)}</b>
+            {handle(false)}
+            {handle(true)}
+          </div>
+        )}
+      </div>
+    </div>
+  )
 }
 const point = (p: Period, start: number) => {
   const minute = mins(p.start)
@@ -159,6 +549,8 @@ function Lines({
 function StudioArt({ room }: { room: Room }) {
   const [zoom, set] = useState(false),
     [turn, rotate] = useState(false)
+  const picture = __LOCAL_ART__ ? '/art/studio-' + room + '.png' : ''
+  const description = room === '626' ? 'Съёмочная зона, рубка и склад' : 'Синий фон, свет и рабочие места'
   const visual = (
     <span className={'studio-drawing room-' + room + (turn ? ' turn' : '')}>
       <span className="floor-plan">
@@ -180,16 +572,31 @@ function StudioArt({ room }: { room: Room }) {
         type="button"
         className="room-art"
         aria-label="Рассмотреть план студии"
+        aria-haspopup="dialog"
         onClick={() => set(true)}
       >
-        {visual}
-        <Maximize2 size={17} />
+        <span className="studio-preview">{picture ? <img src={picture} alt="" /> : visual}</span>
+        <span className="studio-caption">
+          {picture ? <b>{description}</b> : <RoomNumber room={room} />}
+          <span>
+            <Box size={16} />
+            {picture ? 'Рассмотреть в 3D' : 'Рассмотреть план'}
+          </span>
+        </span>
       </button>
       {zoom && (
         <Modal title={'Студия ' + room} close={() => set(false)}>
-          {visual}
-          <p>Условная схема помещения. Расположение мебели можно обсудить с командой.</p>
-          <Button onClick={() => rotate(!turn)}>Повернуть</Button>
+          {RoomViewer ? (
+            <Suspense fallback={<RoomPoster room={room} poster={picture} loading />}>
+              <RoomViewer room={room} poster={picture} />
+            </Suspense>
+          ) : (
+            <>
+              {visual}
+              <p>Условная схема помещения. Расположение мебели можно обсудить с командой.</p>
+              <Button onClick={() => rotate(!turn)}>Повернуть</Button>
+            </>
+          )}
         </Modal>
       )}
     </>
@@ -221,6 +628,10 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   const [requested, requestDetails] = useState<typeof d>()
   const next = original ? details : route.endsWith('/details')
   const [month, move] = useState(firstOfMonth(d.date))
+  const savedHours = useRef(new Map<string, Period>())
+  const savedWeek = useRef(new Map<string, string>())
+  const calendar = useRef<HTMLDivElement>(null)
+  const calendarFocus = useRef<WeekMove | undefined>(undefined)
   const cfg = useLoad<PolicyResponse>('/rental/policy', b.revision)
   const [error, warn] = useState(''),
     [errors, setErrors] = useState<Record<string, string>>({})
@@ -229,6 +640,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   const valid = !!d.start && !!d.end && Date.parse(d.end) > Date.parse(d.start)
   const query = usePlanning({
     kind: d.kind,
+    week: !next,
     ...(valid ? { start: d.start, end: d.end } : {}),
     day: d.date,
     exclude: original?.number,
@@ -243,8 +655,32 @@ export default function Studios({ original, stale }: { original?: Booking; stale
     warn('')
   }, [query.pending, query.error, query.data, errors])
   const rule = cfg.data?.data[d.kind]
+  useLayoutEffect(() => {
+    const target = calendarFocus.current
+    if (!target || !calendar.current || !query.data) return
+    const arrow = calendar.current.querySelector<HTMLButtonElement>('[data-week="' + target + '"]:enabled')
+    const date = calendar.current.querySelector<HTMLButtonElement>('[data-studio-day][aria-pressed=true]')
+    ;(arrow || date)?.focus({ preventScroll: true })
+    calendarFocus.current = undefined
+  }, [query.data])
+  // Only prefill a new, empty form once. Refreshes never replace manual input.
+  const suggest = useRef(!original && !prior.current && !next)
+  useEffect(() => {
+    if (!suggest.current || !rule || !query.data?.rooms || query.pending) return
+    suggest.current = false
+    if (d.start || d.end || next) return
+    const free = query.data.rooms[d.kind].free
+    const length = Math.max(180, rule.minimum)
+    const first = free.find((v) => minute(v.end) - minute(v.start) >= length) || free[0]
+    if (first)
+      set({
+        ...d,
+        ...periodOn(d.date, minute(first.start), Math.min(minute(first.end), minute(first.start) + length)),
+      })
+  }, [rule, query.data, query.pending, d, next])
   const selection = useRef<HTMLDivElement>(null)
   const patch = (v: Partial<StudioDraft & { date: string }>) => {
+    suggest.current = false
     const value = { ...d, ...v }
     if (v.kind && v.kind !== d.kind && cfg.data) {
       const retained = d.needs.filter((k) => cfg.data!.data[v.kind!].needs.includes(k))
@@ -262,7 +698,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   }, [room, cfg.data])
   const select = (kind: Room, v: Period) => {
     patch({ kind, start: v.start, end: v.end, date: day(v.start) })
-    requestAnimationFrame(() => selection.current?.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    selection.current?.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
   const when = (details: boolean) => {
     if (original) {
@@ -367,6 +803,63 @@ export default function Studios({ original, stale }: { original?: Booking; stale
       d.needs.some((x) => !original.needs.includes(x)) ||
       (!!d.assistance && d.assistance !== original.assistance))
   const slots = plan.rooms?.[d.kind].free
+  const pickDate = (date: string, action?: WeekMove) => {
+    const key = (value: string) => d.kind + '-' + value
+    if (action && action !== 'day') {
+      const last = savedWeek.current.get(key(monday(date)))
+      if (last && last >= day(plan.now)) date = last
+    }
+    move(firstOfMonth(date))
+    if (date === d.date) return
+    calendarFocus.current = action
+    savedWeek.current.set(key(monday(d.date)), d.date)
+    if (valid && slots?.some((v) => minute(v.start) <= minute(d.start) && minute(d.end) <= minute(v.end))) {
+      savedHours.current.set(key(d.date), { start: d.start, end: d.end })
+    }
+    const target = plan.week?.[date]?.[d.kind]
+    const remembered = savedHours.current.get(key(date))
+    if (
+      remembered &&
+      (!target ||
+        target.free.some(
+          (v) => minute(v.start) <= minute(remembered.start) && minute(remembered.end) <= minute(v.end),
+        ))
+    ) {
+      patch({ date, ...remembered })
+      return
+    }
+    const start = minute(d.start),
+      end = minute(d.end)
+    const fits = target?.free.some((v) => minute(v.start) <= start && end <= minute(v.end))
+    if (!original && target && !fits && ((!d.start && !d.end) || valid)) {
+      const length = valid ? Math.max(rule.minimum, end - start) : Math.max(rule.minimum, 180)
+      const slot = target.free.find((v) => minute(v.end) - minute(v.start) >= length) || target.free[0]
+      if (slot) {
+        const a = minute(slot.start)
+        patch({ date, ...periodOn(date, a, Math.min(minute(slot.end), a + length)) })
+        return
+      }
+    }
+    patch({ date, start: iso(date, time(d.start)), end: iso(date, time(d.end)) })
+  }
+  const durationButtons = [180, 300].map((length) => {
+    const fits = slots?.filter((v) => minute(v.end) - minute(v.start) >= length) || []
+    const slot = fits.find(
+      (v) => minute(v.start) <= minute(d.start) && minute(d.start) + length <= minute(v.end),
+    )
+    const start = slot ? minute(d.start) : fits.length ? minute(fits[0].start) : 0
+    return (
+      <button
+        key={length}
+        type="button"
+        disabled={!fits.length || length < rule.minimum}
+        aria-pressed={!!slot && minute(d.end) - start === length}
+        onClick={() => patch(periodOn(d.date, start, start + length))}
+      >
+        {length === 180 ? '3 часа' : '5 часов'}
+      </button>
+    )
+  })
   const windows = (end: boolean): ClockWindow[] | undefined =>
     slots?.map((slot) => {
       const a = minute(slot.start),
@@ -376,39 +869,65 @@ export default function Studios({ original, stale }: { original?: Booking; stale
       return [start < a ? z + 1 : start + rule.minimum, z]
     })
   const fields = (
-    <div className="panel stack" ref={selection}>
+    <div className="studio-time stack">
       <div className="row">
-        <h2>{caption(d.date)}</h2>
-        <Tag>{d.kind}</Tag>
+        <h2>Время</h2>
+        <small>от {rule.minimum} мин</small>
       </div>
-      <div className="time-pair">
-        <When
-          onlyTime
-          label="Начало"
-          value={d.start}
-          date={d.date}
-          set={(start) => patch({ start })}
-          windows={windows(false)}
-          step={rule.quickStep}
-          error={startError}
-          id="start"
+      <small className="studio-hint">Нажми на свободное время и потяни за края.</small>
+      {plan.rooms && (
+        <StudioTime
+          draft={d}
+          info={plan.rooms[d.kind]}
+          now={plan.now}
+          minimum={rule.minimum}
+          change={patch}
         />
-        <When
-          onlyTime
-          label="Конец"
-          value={d.end}
-          date={d.date}
-          set={(end) => patch({ end })}
-          id="end"
-          windows={windows(true)}
-          step={rule.quickStep}
-          error={d.start && d.end && !valid ? 'Конец должен быть позже начала.' : endError}
-        />
+      )}
+      <div className="studio-controls" ref={selection}>
+        <div className="time-pair">
+          <When
+            onlyTime
+            label="Начало"
+            value={d.start}
+            date={d.date}
+            set={(start) => patch({ start })}
+            windows={windows(false)}
+            step={rule.quickStep}
+            error={startError}
+            id="start"
+          />
+          <When
+            onlyTime
+            label="Конец"
+            value={d.end}
+            date={d.date}
+            set={(end) => patch({ end })}
+            id="end"
+            windows={windows(true)}
+            step={rule.quickStep}
+            error={d.start && d.end && !valid ? 'Конец должен быть позже начала.' : endError}
+          />
+        </div>
+        <div className="studio-quick">
+          <b>Быстрый выбор</b>
+          <div role="group" aria-label="Быстрый выбор длительности">
+            {durationButtons}
+          </div>
+        </div>
       </div>
-      <Durations value={d} free={slots} minimum={rule.minimum} set={(end) => patch({ end })} sameDay />
-      <small>
-        Минимум {rule.minimum} мин · перерыв {rule.gap} мин · Москва
-      </small>
+      {valid && !plan.error && (
+        <div className="studio-summary" role="status">
+          {caption(d.date)} · {time(d.start)}–{time(d.end)} · {periodLength(d)}
+        </div>
+      )}
+      {!valid && !d.start && !d.end && (
+        <small>
+          {slots?.length
+            ? 'Выбери время на шкале или введи его вручную.'
+            : 'Выбери другую дату или студию.'}
+        </small>
+      )}
       <PlanNotices
         plan={plan}
         error={query.error || error}
@@ -420,18 +939,18 @@ export default function Studios({ original, stale }: { original?: Booking; stale
         </Button>
       )}
       <Button
-        arrow
         disabled={!canContinue || !!requested || (query.pending && !query.rechecking)}
         aria-busy={!!requested}
         onClick={() => (query.pending ? requestDetails(d) : when(true))}
       >
         {requested ? 'Проверяем время…' : 'Далее'}
+        <ChevronRight size={19} />
       </Button>
       <small>Время резервируется при отправке заявки.</small>
     </div>
   )
   return (
-    <div className="wide stack rent-page">
+    <div className={'stack rent-page studios-227 ' + (next ? 'narrow' : 'wide')}>
       <PageTitle
         title={next ? 'Бронь студии ' + d.kind : 'Студия ' + d.kind}
         back={!original}
@@ -447,11 +966,12 @@ export default function Studios({ original, stale }: { original?: Booking; stale
       {lost.length > 0 && (
         <Notice>В этой студии нет выбранных опций · {lost.join(', ')}. Уточни пожелания.</Notice>
       )}
-      <div className="cols" inert={busy}>
+      <div className={next ? 'panel stack studio-review' : 'studio-layout'} inert={busy}>
         {next ? (
           <>
-            <section className="panel stack">
-              <h2>Детали съёмки</h2>
+            <section className="stack">
+              <h2>Студия {d.kind}</h2>
+              <ReviewPeriod value={d} />
               <EventFields data={d} patch={patch} errors={errors} locked={!!original} />
               <div className="field">
                 <b>Подготовка студии</b>
@@ -493,9 +1013,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
                 Для техники нужна отдельная заявка. Выбор фона в студии не резервирует переносной фон.
               </small>
             </section>
-            <div className="panel stack" id="field-period">
-              <h2>Проверь время</h2>
-              <ReviewPeriod value={d} />
+            <div className="stack" id="field-period">
               {original && <ReviewChange original={original} value={d} added={!!changed} />}
               {query.error && hint && hint !== query.error && <Notice tone="error">{hint}</Notice>}
               <PlanNotices
@@ -508,7 +1026,9 @@ export default function Studios({ original, stale }: { original?: Booking; stale
                   Проверить ещё раз
                 </Button>
               )}
-              <p>После отправки время будет занято за тобой. Согласование и назначение придут отдельно.</p>
+              <small>
+                После отправки время будет занято за тобой. Согласование и назначение придут отдельно.
+              </small>
               <Button
                 disabled={!valid || !!query.error || query.pending || !!plan.error || busy}
                 onClick={() => void submit()}
@@ -516,7 +1036,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
                 {busy ? 'Отправляем…' : original ? 'Сохранить изменения' : 'Отправить заявку'}
                 <ChevronRight size={19} />
               </Button>
-              <Button kind="secondary" onClick={editTime}>
+              <Button kind="plain" onClick={editTime}>
                 <Clock3 size={18} />
                 Изменить время
               </Button>
@@ -524,7 +1044,41 @@ export default function Studios({ original, stale }: { original?: Booking; stale
           </>
         ) : (
           <>
-            <div className="stack">
+            <div className="studio-day stack" ref={calendar}>
+              <StudioWeek draft={d} plan={plan} gap={rule.gap} pick={pickDate} />
+            </div>
+            {fields}
+            <section className="studio-info panel stack">
+              <div className="row">
+                <h2>О студии</h2>
+                <small>6-й этаж · ауд. {d.kind}</small>
+              </div>
+              <StudioArt room={d.kind} />
+              <details>
+                <summary>
+                  Как пройти и что есть в студии
+                  <ChevronDown />
+                </summary>
+                <p>{rule.location}</p>
+                <p>{rule.equipment}</p>
+              </details>
+              <details>
+                <summary>
+                  Правила студии
+                  <ChevronDown />
+                </summary>
+                <h3>Как завершить съёмку</h3>
+                <p>{rule.instructions}</p>
+                <Button kind="plain" onClick={() => go('rules')}>
+                  Все правила
+                </Button>
+              </details>
+            </section>
+            <div className="panel stack studio-calendar">
+              <h2>Календарь на месяц</h2>
+              <MonthGrid room from={d.date} month={month} move={move} onPick={pickDate} />
+            </div>
+            <div className="stack studio-comparison">
               <div className="panel stack">
                 <div className="tab-strip">
                   {rooms.map((k) => (
@@ -533,37 +1087,15 @@ export default function Studios({ original, stale }: { original?: Booking; stale
                     </button>
                   ))}
                 </div>
-                <StudioArt room={d.kind} />
-                <details>
-                  <summary>Как найти и что внутри</summary>
-                  <p>{rule.location}</p>
-                  <p>{rule.equipment}</p>
-                  <h3>Как завершить съёмку</h3>
-                  <p>{rule.instructions}</p>
-                  <Button kind="plain" onClick={() => go('rules')}>
-                    Правила студии
-                  </Button>
-                </details>
-              </div>
-              <div className="panel">
-                <MonthGrid
-                  room
-                  from={d.date}
-                  month={month}
-                  move={move}
-                  onPick={(date) =>
-                    patch({
-                      date,
-                      start: d.start ? iso(date, time(d.start)) : '',
-                      end: d.end ? iso(date, time(d.end)) : '',
-                    })
-                  }
+                <Durations
+                  value={d}
+                  free={slots}
+                  minimum={rule.minimum}
+                  set={(end) => patch({ end })}
+                  sameDay
                 />
               </div>
-            </div>
-            <div className="stack">
               {plan.rooms && <Lines value={plan.rooms} chosen={d} select={select} />}
-              {fields}
             </div>
           </>
         )}
