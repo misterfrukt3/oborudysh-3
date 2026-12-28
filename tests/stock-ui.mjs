@@ -367,8 +367,13 @@ async function run(browser, engine, width, theme) {
     assert.deepEqual(errors, [])
     console.log(tag + ' — паспорт, ремонт, закрытие, Excel и отзыв прав прошли.')
   } catch (err) {
-    await page.screenshot({ path: join(output, tag + '-error.png') })
-    console.log(tag, errors, (await page.locator('body').innerText()).slice(-950))
+    // A renderer timeout in diagnostics must not hide the failing assertion.
+    await page.screenshot({ path: join(output, tag + '-error.png'), timeout: 6000 }).catch(() => {})
+    const body = await page
+      .locator('body')
+      .innerText({ timeout: 3000 })
+      .catch(() => '')
+    console.log(tag, errors, body.slice(-950))
     throw err
   } finally {
     await page.close()
