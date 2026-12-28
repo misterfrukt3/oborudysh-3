@@ -432,3 +432,75 @@ async def test_initial_approval_ignores_changes_to_unrelated_rows(env):
     await senior.cmd("/test-table", table, method="PUT")
     assert (await senior.get(path))["matches"] == shown["matches"]
     await assert_decided_once(env, author, senior, path, shown)
+
+
+@pytest.mark.parametrize("retired", ["Media Tech", "MEDIA TECH", "MediaTech"])
+async def test_media_tech_never_becomes_a_department(env, retired):
+    senior, author, member = await env.actor("senior"), await env.actor(), await env.actor("member")
+    initial = await author.enroll()
+    departments = initial["config"]["departments"]
+    assert departments == ["Видеоотдел", "Фотоотдел", "Прод"]
+    err = await senior.settings({"departments": [*departments, retired]}, 422)
+    assert "departments" in err["fields"]
+    assert (await senior.get("/settings"))["data"]["departments"] == departments
+    form = {**FORM, "unit": ["Видеоотдел", retired]}
+    for path, body, method in (
+        (REG, {"version": initial["me"]["version"], "action": "submit", "scenario": "manual"}, "POST"),
+        ("/registration/drafts/manual", {"version": 0, "baseVersion": 0}, "PUT"),
+    ):
+        rejected = await author.cmd(path, {**body, "data": form}, 422, method=method)
+        assert "unit" in rejected["fields"]
+    assert (await author.get())["application"] is None
+    who = (await member.get())["me"]
+    assert who["profile"]["unit"] == ["Видеоотдел"]
+    assert not who["mediaTech"]
+    form.pop("level")
+    rejected = await member.cmd("/me/changes", {"version": who["profileVersion"], "data": form}, 422)
+    assert "unit" in rejected["fields"]
+    assert not (await member.get())["rights"]["special"]
+
+
+async def test_removed_department_requires_correction_and_preserves_history(env):
+    author, senior = await env.actor(), await env.actor("senior")
+    original = {**FORM, "unit": ["Media Tech"]}
+    n = (await author.submit(FORM))["number"]
+    await env.app[STORE].call(
+        lambda c: (
+            c.sql("UPDATE application_versions SET data=? WHERE version=1", packed(original)).rowcount
+        )
+    )
+    path = f"/applications/{n}"
+    act = path + "/actions"
+    current = await senior.get(path)
+    assert current["history"][0]["data"] == original and current["data"]["unit"] == []
+    assert "unit" in (await senior.cmd(act, approval(current), 422))["fields"]
+    await senior.cmd(
+        act, {"action": "return", "version": 1, "fields": ["unit"], "reason": "Укажи отдел"}
+    )
+    edit = {"action": "resubmit", "version": 2}
+    assert "unit" in (await author.cmd(act, {**edit, "data": original}, 422))["fields"]
+    await author.cmd(act, {**edit, "data": FORM})
+    revised = await senior.get(path)
+    assert revised["history"][0]["data"] == original and revised["data"] == FORM
+    await senior.cmd(act, approval(revised))
+    approved = await author.get()
+    assert approved["me"]["profile"]["unit"] == FORM["unit"]
+    assert approved["rights"]["member"] and not approved["rights"]["special"]
+    assert not approved["me"]["mediaTech"] and not approved["rights"]["admin"]
+
+
+async def test_retired_department_on_one_row_does_not_block_another_match(env):
+    senior, author, unknown = (
+        await env.actor("senior"),
+        await env.actor("auto"),
+        await env.actor("anna"),
+    )
+    table = await senior.get("/test-table")
+    line = next(r for r in table["data"]["rows"] if r[0] == "r01")
+    line[7] = ["Media Tech"]
+    await senior.cmd("/test-table", table, method="PUT")
+    boot = await unknown.enroll()
+    assert boot["stage"] == "manual" and boot["matchReason"] == "incomplete" and not boot["match"]
+    assert not boot["rights"]["member"] and not boot["me"]["mediaTech"]
+    other = await author.enroll()
+    assert other["stage"] == "match" and other["match"]

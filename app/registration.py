@@ -263,7 +263,7 @@ def draft(c: Context, scenario, body=None):
     require_version(body, v)
     if type(body.get("baseVersion")) is not int or body["baseVersion"] != base:
         conflict()
-    data = validate_draft(current_units(body.get("data")), change, cfg=c.cfg)
+    data = validate_draft(current_units(body.get("data"), submitted=True), change, cfg=c.cfg)
     c.sql(
         "INSERT OR REPLACE INTO registration_drafts VALUES(?,?,?,?,?,?)",
         c.uid,
@@ -499,7 +499,7 @@ def resubmit(c, a, b):
         deny()
     check_draft(b, own_draft(c, f"application-{a['number']}", a["version"]))
     obj = card(c, a)
-    data = validate(current_units(b.get("data")), c.cfg, change=change)
+    data = validate(current_units(b.get("data"), submitted=True), c.cfg, change=change)
     explanation = note(b.get("explanation"))
     if units(explanation) > 2000:
         field_errors({"explanation": "Сократи пояснение до 2000 символов"})

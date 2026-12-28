@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 PILOT_VERSION = json.loads((OUTPUT.parents[1] / "package.json").read_text())["version"]
 T = {"type": "string"}
 INT = {"type": "integer"}

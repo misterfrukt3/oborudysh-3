@@ -66,6 +66,7 @@ async function settings() {
     const lines = (label) => p.locator('label.field').filter({ hasText: label }).locator('textarea')
     const departments = (await lines('Отделы Media BMSTU').inputValue()).split('\n')
     assert(departments.includes('Прод') && !departments.includes('Дизайн'))
+    assert(!departments.some((line) => line.trim() === 'Media Tech'))
     const choices = []
     for (const [label, extra] of [
       ['Факультеты ССФ', 'Учебный факультет кинематографии'],
@@ -146,6 +147,11 @@ async function setPair(p, values) {
 }
 async function checkPair(p, values) {
   for (const [i, key] of names.entries()) assert.equal(await field(p, key).inputValue(), values[i])
+}
+async function checkDepartments(p) {
+  const choices = field(p, 'unit')
+  assert.equal(await button(choices, 'Прод').getAttribute('aria-pressed'), 'true')
+  assert.equal(await button(choices, 'Media Tech').count(), 0)
 }
 async function checkFacts(p, values) {
   const card = facts(p)
@@ -343,6 +349,7 @@ async function form(p, actor, choices, first) {
   await field(p, 'note').fill('Уточняю данные для проверки')
   await act(p, 'Media BMSTU')
   await act(p, 'Прод')
+  await checkDepartments(p)
   assert.equal(await button(p, 'Дизайн').count(), 0)
   await p.getByRole('radio', { name: 'Активист', exact: true }).check()
   for (const [i, parent] of parents.entries()) {
@@ -444,6 +451,7 @@ async function profile(p, s, actor, first, second) {
   await open(second)
   await act(p, 'Изменить данные')
   await checkPair(p, second)
+  await checkDepartments(p)
   assert.equal(await p.locator('#member-form [name=level]').count(), 0)
   const next = [null, first[1]]
   await act(p, 'ССФ')

@@ -45,7 +45,7 @@ def test_openapi_bytes_routes_and_components():
     assert contract.OUTPUT.read_bytes() == contract.render().encode("utf-8")
     assert SPEC["openapi"] == "3.1.0"
     assert SPEC["servers"] == [{"url": "/api/v3"}]
-    assert SPEC["info"]["x-storage-schema"] == len(backup.migrations()) == 19
+    assert SPEC["info"]["x-storage-schema"] == len(backup.migrations()) == 20
     assert SPEC["info"]["version"] == BUILD
     check_references(SPEC)
     assert len({re.sub(r"{\w+}", "{}", p) for p in PATHS}) == len(PATHS)

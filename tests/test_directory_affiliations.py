@@ -192,3 +192,30 @@ def test_disabled_source_level_is_not_replaced_in_staff_comparison(trial):
         t.manage(who, "bind", token=item["token"])
     assert failure.value.status == 409
     assert t.card(who)["profile"] == original
+
+
+def test_only_the_obsolete_unit_needs_review_and_rights_stay_with_the_admin(trial):
+    t = trial
+    before = t.card("tech")
+    t.row("tech")[7] = ["Media Tech"]
+    t.row("member")[7] = ["Media Tech", "Видеоотдел", "Фотоотдел"]
+    t.publish()
+    result = t.sync()
+    assert not result["error"] and result["changed"] == 1 and result["issues"] == 1
+    admin = t.card("tech")
+    assert admin["profile"] == before["profile"]
+    assert admin["mediaTech"] and t.as_user("tech", access.rights)["special"]
+    assert "отдел" in admin["issueText"]
+    option = admin["sync"]["items"][0]
+    assert not option["eligible"] and option["data"]["unit"] == []
+    with pytest.raises(Problem) as failure:
+        t.manage("tech", "bind", token=option["token"])
+    assert failure.value.status == 409
+    member = t.card("member")
+    assert member["profile"]["unit"] == ["Видеоотдел", "Фотоотдел"]
+    assert not member["mediaTech"] and not t.as_user("member", access.rights)["special"]
+    t.row("tech")[7] = ["Фотоотдел"]
+    t.publish()
+    synced = t.sync()
+    assert not synced["issues"] and synced["changed"] == 1
+    assert t.card("tech")["mediaTech"] and not t.card("tech")["issueText"]

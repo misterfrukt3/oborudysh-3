@@ -13,8 +13,17 @@ def renamed_units(values):
     return result
 
 
-def current_units(data):
+def reserved_unit(value):
+    return isinstance(value, str) and value.lower().replace(" ", "") == "mediatech"
+
+
+def current_units(data, *, submitted=False):
     """Project a historical form onto the current department names without mutating its history."""
     if not isinstance(data, dict) or "unit" not in data:
         return data
-    return {**data, "unit": renamed_units(data["unit"])}
+    names = renamed_units(data["unit"])
+    # Old snapshots can be displayed or corrected. New input must be rejected
+    # explicitly by validate_draft instead of silently dropping a choice.
+    if not submitted and isinstance(names, list):
+        names = [name for name in names if not reserved_unit(name)]
+    return {**data, "unit": names}

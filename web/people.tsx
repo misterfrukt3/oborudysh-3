@@ -400,6 +400,7 @@ function ExactMatch({
   const missing = affiliations
     .filter(({ parent, field }) => data.org.includes(parent) && !data[field])
     .map(({ field }) => '«' + labels[field] + '»')
+  if (data.org.includes('Media BMSTU') && !data.unit?.length) missing.push('«Отделы Media BMSTU»')
   return (
     <details className="question">
       <summary>

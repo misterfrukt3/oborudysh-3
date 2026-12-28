@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .affiliations import reserved_unit
+
 ROOT = Path(__file__).resolve().parents[1]
 MB = "Media BMSTU"
 OTHER = "Другая"
@@ -163,6 +165,11 @@ def strings(value, limit=60):
 
 def affiliation_errors(data: dict, cfg: dict, *, required=True):
     errors = {}
+    if required and MB in data.get("org", []):
+        if not data.get("unit"):
+            errors["unit"] = "Выбери хотя бы один отдел Media BMSTU"
+        elif set(data["unit"]) - set(cfg["departments"]):
+            errors["unit"] = "Проверь выбранные отделы"
     for key, (parent, catalog, prompt) in AFFILIATIONS.items():
         value = data.get(key, "")
         if parent not in data.get("org", []):
@@ -181,6 +188,8 @@ def validate_draft(data: dict, change=False, *, cfg=None):
         if key in ("unit", "org"):
             if not strings(v):
                 bad()
+            if key == "unit" and any(reserved_unit(name) for name in v):
+                field_errors({"unit": "Выбери действующий отдел Media BMSTU"})
         elif not isinstance(v, str):
             if key in AFFILIATIONS:
                 field_errors({key: AFFILIATIONS[key][2]})
@@ -232,9 +241,9 @@ def validate(data: dict, cfg: dict, *, change=False, source=False, allow_incompl
             errors["other"] = "Не больше 100 символов"
     if MB in orgs:
         result["unit"] = list(dict.fromkeys(data.get("unit", [])))
-        if not result["unit"]:
-            errors["unit"] = "Выбери хотя бы один отдел Media BMSTU"
-        elif set(result["unit"]) - set(cfg["departments"]):
+        # A legacy table can be missing a department. Only that row goes
+        # through manual review. Unrecognised values still block the import.
+        if set(result["unit"]) - set(cfg["departments"]):
             errors["unit"] = "Проверь выбранные отделы"
     if not change:
         if data.get("level") not in cfg["levels"] or data.get("level") not in LEVELS:

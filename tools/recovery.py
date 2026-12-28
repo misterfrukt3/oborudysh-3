@@ -277,6 +277,8 @@ def check(db, *, snapshot=False):
 _ORIGINAL_DEMO = "c6b8e5652e2c32c7c50d2b4f35bb2f7a99e59aa6bc64a9d11e55b6351e95a115"
 _DETAILED_DEMO = "f1a4a10f110fe8e6dd7d971d28d425c203b01fe4b97cf6c85a2d48d982e8aa6d"
 
+_DEPARTMENTS_DEMO = "a2e7f00cafe8083b2b0653462e167b31b348d8354f4e9ee43116ecb423e8b2de"
+
 
 def _renamed(data, key):
     old = data.get(key)
@@ -318,6 +320,22 @@ def _new_config(row):
         row["data"] = json.dumps(cfg, ensure_ascii=False, separators=(",", ":"))
 
 
+def _without_admin_unit(record, fields):
+    for field in fields:
+        if not record[field]:
+            continue
+        data = json.loads(record[field])
+        key = "departments" if field == "data" else "unit"
+        previous = data.get(key, [])
+        current = [v for v in previous if v.lower().replace(" ", "") != "mediatech"]
+        if current == previous:
+            continue
+        if key == "departments":
+            record["version"] += 1
+        data[key] = current
+        record[field] = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
 def expected_upgrade(db, before, target):
     """Only alter the expected hashes in memory. Old manifests remain directly verifiable."""
     old = before["version"]
@@ -335,13 +353,29 @@ def expected_upgrade(db, before, target):
             "desk_presence",
             columns="user_id,version+visible,started,until_at,ended,0,willing,busy,busy_now",
         )
-    if old < 19 <= target:
-        expect("settings", project=_new_config)
-        expect("users", project=_new_profile)
-        if tables["mock_sheet"]["sha256"] == _ORIGINAL_DEMO and (
-            old < 2 or not db.execute("SELECT 1 FROM test_owner").fetchone()
-        ):
-            tables["mock_sheet"] = {"rows": 1, "sha256": _DETAILED_DEMO}
+    rename = old < 19 <= target
+    remove = old < 20 <= target
+    if rename or remove:
+        # Project both changes in one pass so comparison starts with the original snapshot.
+        def settings(record):
+            if rename:
+                _new_config(record)
+            if remove:
+                _without_admin_unit(record, ("data",))
+
+        def profile(record):
+            if rename:
+                _new_profile(record)
+            if remove:
+                _without_admin_unit(record, ("profile", "sheet_snapshot"))
+
+        expect("settings", project=settings)
+        expect("users", project=profile)
+        if old < 2 or not db.execute("SELECT 1 FROM test_owner").fetchone():
+            if rename and tables["mock_sheet"]["sha256"] == _ORIGINAL_DEMO:
+                tables["mock_sheet"] = {"rows": 1, "sha256": _DETAILED_DEMO}
+            if remove and tables["mock_sheet"]["sha256"] == _DETAILED_DEMO:
+                tables["mock_sheet"] = {"rows": 1, "sha256": _DEPARTMENTS_DEMO}
     return {**before, "tables": tables}
 
 

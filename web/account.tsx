@@ -219,6 +219,9 @@ export function Profile() {
               <ShieldCheck size={17} />
               {b.me.source === 'sheet' ? 'Подтверждено по таблице' : 'Проверено старшим'}
             </div>
+            {!active && b.me.profile?.org.includes('Media BMSTU') && !b.me.profile.unit?.length && (
+              <Notice>Уточни свой отдел Media BMSTU в разделе «Изменить данные».</Notice>
+            )}
             {!active && (
               <Button kind="secondary" onClick={() => go('edit')}>
                 <FilePenLine size={17} />

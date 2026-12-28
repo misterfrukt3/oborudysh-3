@@ -385,8 +385,12 @@ def sync(c: Context, scope=None, *, scheduled=False):
                 reason = "Неоднозначная связь с таблицей."
             elif options[0]["disabled"]:
                 reason = "В таблице указан неактивный уровень."
-            elif affiliation_errors(options[0]["data"], c.cfg):
-                reason = "В таблице не указан факультет ССФ или отряд ССО. Уточни данные."
+            elif missing := affiliation_errors(options[0]["data"], c.cfg):
+                reason = (
+                    "В таблице не указан отдел Media BMSTU. Уточни данные."
+                    if "unit" in missing
+                    else "В таблице не указан факультет ССФ или отряд ССО. Уточни данные."
+                )
             if reason:
                 fresh = discrepancy(c, u, reason)
                 issues.append(

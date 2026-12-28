@@ -38,10 +38,18 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
   const changedSource =
     mode === 'approve' && !change && (!reviewToken || reviewToken !== a.matches?.reviewToken)
   const config = useLoad<Settings>('/settings', b.revision)
-  const incomplete = affiliations.filter(
-    ({ parent, field, choices }) =>
-      a.data.org.includes(parent) && !b.config[choices].includes(a.data[field] || ''),
-  )
+  const incomplete = affiliations
+    .filter(
+      ({ parent, field, choices }) =>
+        a.data.org.includes(parent) && !b.config[choices].includes(a.data[field] || ''),
+    )
+    .map(({ field }) => labels[field].toLowerCase())
+  if (
+    a.data.org.includes('Media BMSTU') &&
+    (!a.data.unit?.length || a.data.unit.some((u) => !b.config.departments.includes(u)))
+  ) {
+    incomplete.push('отдел Media BMSTU')
+  }
   const blocked = a.stale || incomplete.length > 0
   const allowed = [
     'last',
@@ -120,10 +128,7 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
     <div className="stack">
       {a.stale && <Notice tone="error">Исходный профиль изменился. Верни запрос автору для сверки.</Notice>}
       {!!incomplete.length && (
-        <Notice tone="error">
-          Верни анкету на исправление. Нужно уточнить{' '}
-          {incomplete.map(({ field }) => labels[field].toLowerCase()).join(' и ')}.
-        </Notice>
+        <Notice tone="error">Верни анкету на исправление. Нужно уточнить {incomplete.join(' и ')}.</Notice>
       )}
       <h2>Решение старшего</h2>
       <div className="decision-actions">

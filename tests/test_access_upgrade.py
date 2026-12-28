@@ -1,4 +1,4 @@
-"""Check the exact 017→019 conversion of consents and organisational details."""
+"""Check the exact 017→020 conversion of consents and organisational details."""
 
 import json
 from contextlib import closing
@@ -51,7 +51,11 @@ def old_references(path, *, custom=False):
         raw["header"] = raw["header"][:9]
         raw["rows"] = [r[:9] for r in raw["rows"]]
         for r in raw["rows"]:
-            if r[7] == ["Прод"]:
+            if r[0] == "r09":
+                r[7] = ["Media Tech"]
+            elif r[0] == "r10":
+                r[7] = ["Media Tech", "Видеоотдел"]
+            elif r[7] == ["Прод"]:
                 r[7] = ["Дизайн"]
         if custom:
             raw["header"][7] = "Команда"
@@ -79,9 +83,9 @@ def verify_changes(path, prior, *, custom, private=False):
             == profile
         )
         cfg = db.execute("SELECT * FROM settings").fetchone()
-        assert cfg["version"] == 5
+        assert cfg["version"] == 6
         cfg = json.loads(cfg["data"])
-        assert cfg["departments"] == ["Видеоотдел", "Фотоотдел", "Прод", "Media Tech"]
+        assert cfg["departments"] == ["Видеоотдел", "Фотоотдел", "Прод"]
         assert cfg["faculties"] == (
             ["Учебный факультет"] if custom else fixture("settings")["faculties"]
         )
@@ -171,3 +175,83 @@ def test_custom_column_mappings_cannot_be_occupied_twice(tmp_path, monkeypatch):
         migrated = json.loads(db.execute("SELECT data FROM settings").fetchone()[0])
     assert migrated["sync"]["columns"] == columns
     assert migrated["squads"] and migrated["faculties"] == cfg["faculties"]
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_upgrade_019_keeps_history_and_admin_grants_separate(tmp_path, monkeypatch, private):
+    path = build(tmp_path, 19) if private else old_pilot(tmp_path, monkeypatch, 19)
+    raw = fixture("organization")
+    next(r for r in raw["rows"] if r[0] == "r09")[7] = ["Media Tech"]
+    next(r for r in raw["rows"] if r[0] == "r10")[7] = ["Media Tech", "Видеоотдел"]
+    cfg = fixture("settings")
+    cfg["departments"] = ["Фотоотдел", "Media Tech", "Прод", "Видеоотдел"]
+    with closing(store.connect(path)) as db:
+        db.execute("UPDATE settings SET data=?,version=9", (packed(cfg),))
+        db.execute("UPDATE mock_sheet SET data=?", (packed(raw),))
+        people = db.execute("SELECT user_id FROM grants ORDER BY user_id LIMIT 2").fetchall()
+        original = []
+        for role, row in enumerate(people):
+            uid = row[0]
+            profile = {
+                "org": ["Media BMSTU", "Другая"],
+                "other": "Media Tech",
+                "last": "Учебная",
+                "first": "Анна",
+                "level": "Стажёр",
+                "unit": ["Видеоотдел", "Media Tech", "Фотоотдел"] if role else ["Media Tech"],
+            }
+            original.append(profile)
+            db.execute(
+                "UPDATE users SET verified=?,profile=?,sheet_snapshot=?,profile_version=7 WHERE id=?",
+                (NOW, packed(profile), packed({**profile, "username": "demo"}), uid),
+            )
+            db.execute(
+                "UPDATE grants SET staff=?,head=0,media_tech=? WHERE user_id=?",
+                ("admin" if role else "none", role, uid),
+            )
+            db.execute(
+                "INSERT INTO audit(actor,at,subject,event,detail) VALUES (?,?,?,?,?)",
+                (uid, NOW, uid, "До обновления", packed(profile)),
+            )
+        grants = [tuple(r) for r in db.execute("SELECT * FROM grants ORDER BY user_id")]
+    if private:
+        snapshot = gateway_recovery.prepare(path)
+        assert snapshot
+        with closing(store.connect(snapshot)) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 19
+            assert (
+                json.loads(db.execute("SELECT profile FROM users ORDER BY id LIMIT 1").fetchone()[0])
+                == original[0]
+            )
+    else:
+        snapshot = safety.before_start(path)
+        store.setup(path, demo=True, now=NOW)
+        safety.ready(path, snapshot)
+    with closing(store.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == len(recovery.migrations())
+        assert [tuple(r) for r in db.execute("SELECT * FROM grants ORDER BY user_id")] == grants
+        assert json.loads(db.execute("SELECT data FROM mock_sheet").fetchone()[0]) == (
+            raw if private else fixture("organization")
+        )
+        assert db.execute("SELECT version FROM settings").fetchone()[0] == 10
+        assert json.loads(db.execute("SELECT data FROM settings").fetchone()[0])["departments"] == [
+            "Фотоотдел",
+            "Прод",
+            "Видеоотдел",
+        ]
+        for role, row in enumerate(people):
+            uid = row[0]
+            active = {**original[role], "unit": ["Видеоотдел", "Фотоотдел"] if role else []}
+            profile, sheet, version = db.execute(
+                "SELECT profile,sheet_snapshot,profile_version FROM users WHERE id=?", (uid,)
+            ).fetchone()
+            assert json.loads(profile) == active and version == 7
+            assert json.loads(sheet) == {**active, "username": "demo"}
+            assert (
+                json.loads(
+                    db.execute(
+                        "SELECT detail FROM audit WHERE subject=? ORDER BY id DESC LIMIT 1", (uid,)
+                    ).fetchone()[0]
+                )
+                == original[role]
+            )

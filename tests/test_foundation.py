@@ -327,7 +327,7 @@ async def test_late_never_auto_verifies_and_reminders_are_unique(env):
 
 async def test_denial_resubmit_approval_does_not_infer_staff(env):
     a, s = await env.actor(), await env.actor("senior")
-    response = await a.submit({**FORM, "unit": ["Media Tech"], "level": "Активист"})
+    response = await a.submit({**FORM, "unit": ["Прод"], "level": "Активист"})
     p = f"/applications/{response['number']}/actions"
     await s.cmd(p, {"action": "approve", "version": 1}, 422)
     await s.cmd(p, {"action": "reject", "version": 1, "reason": " "}, 422)

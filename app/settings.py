@@ -1,6 +1,7 @@
 import json
 
 from .access import allow, documents
+from .affiliations import reserved_unit
 from .common import (
     AFFILIATIONS,
     LEVELS,
@@ -49,6 +50,8 @@ def validate_settings(c, cfg):
         if not string_list(cfg.get(key), key == "disabledOrgs"):
             errors[key] = "Проверь список. Убери повторы и пустые названия."
     field_errors(errors)
+    if any(reserved_unit(name) for name in cfg["departments"]):
+        errors["departments"] = "Media Tech можно назначить только администратору в разделе «Люди»."
     if set(cfg["levels"]) - set(LEVELS):
         errors["levels"] = "Можно включать только действующие уровни."
     if set(cfg["disabledOrgs"]) - set(cfg["organizations"]) or not {MB, OTHER}.issubset(
