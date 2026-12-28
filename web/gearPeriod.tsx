@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { day, time, iso, period, type Period, type Plan } from './bookingTypes'
-import { firstOfMonth, MonthGrid, PeriodInputs, PlanNotices } from './planning'
+import { MonthGrid, PeriodInputs, PlanNotices } from './planning'
 import { Notice, useApp } from './ui'
 
 export function periodProblem(value: Period) {
@@ -16,11 +16,12 @@ export function useGearCalendar(value: Period, change: (v: Partial<Period>) => v
   const { b } = useApp()
   const today = day(b.now)
   const [from, pickStart] = useState(!value.start || !!value.end)
-  const startMonth = (v: string) => firstOfMonth(v && day(v) >= today ? day(v) : today)
-  const [month, move] = useState(() => startMonth(value.start))
+  // Keep the focused day, not just its month, when switching calendar scales.
+  const focusDay = (v: string) => (v && day(v) >= today ? day(v) : today)
+  const [month, move] = useState(() => focusDay(value.start))
   const reset = (v = value) => {
     pickStart(!v.start || !!v.end)
-    move(startMonth(v.start))
+    move(focusDay(v.start))
   }
   const patch = (update: Partial<Period>) => {
     const next = update.start || update.end
@@ -29,14 +30,14 @@ export function useGearCalendar(value: Period, change: (v: Partial<Period>) => v
       (day(update.start || value.start) !== day(value.start) ||
         day(update.end || value.end) !== day(value.end))
     ) {
-      move(startMonth(next))
+      move(focusDay(next))
     }
     if (update.start && !value.end) pickStart(false)
     if (update.end) pickStart(true)
     change(update)
   }
   const pick = (date: string) => {
-    move(firstOfMonth(date))
+    move(date)
     if (from || !value.start) {
       change({
         start: iso(date, time(value.start) || '10:00'),
@@ -56,7 +57,12 @@ export function useGearCalendar(value: Period, change: (v: Partial<Period>) => v
     onPick: pick,
     operation: from || !value.start ? ('issue' as const) : ('receive' as const),
   }
-  return { grid, reset, from, pickStart, value, patch }
+  const focusEndpoint = (isStart: boolean) => {
+    pickStart(isStart)
+    const endpoint = isStart ? value.start : value.end
+    if (endpoint) move(focusDay(endpoint))
+  }
+  return { grid, reset, from, pickStart: focusEndpoint, value, patch }
 }
 
 export function GearPeriod({
@@ -100,7 +106,7 @@ export function GearPeriod({
             Возврат
           </button>
         </div>
-        <MonthGrid {...grid} days={plan?.days} />
+        <MonthGrid {...grid} days={plan?.days} allowWeek />
         <small>
           {complete
             ? 'Доступность для выбранной длительности'

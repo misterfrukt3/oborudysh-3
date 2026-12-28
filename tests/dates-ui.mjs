@@ -110,6 +110,30 @@ async function check(width) {
 
     // After typing the return date, the calendar follows it into the new month.
     await cell(monday, '.edge.inside.to:not(.other)').waitFor()
+    await button('Показать неделю').click()
+    await p.locator('[data-scale=week]').waitFor()
+    const week = () =>
+      p.locator('.calendar-grid [data-day]').evaluateAll((xs) => xs.map((x) => x.dataset.day))
+    assert.deepEqual(
+      await week(),
+      Array.from({ length: 7 }, (_, i) => shift(monday, i)),
+    )
+    await fits()
+    await button('Предыдущая неделя').click()
+    await cell(saturday, '.edge.inside.from').waitFor()
+    assert.deepEqual(
+      await week(),
+      Array.from({ length: 7 }, (_, i) => shift(monday, i - 7)),
+    )
+    assert(await button('Предыдущая неделя').isDisabled())
+    assert(await cell(sunday, '.inside').isDisabled())
+    await fits()
+    await button('Следующая неделя').click()
+    await cell(monday, '.edge.inside.to').waitFor()
+    await button('Показать месяц').click()
+    await p.locator('[data-scale=month]').waitFor()
+    assert.equal((await week()).length, 42)
+    await clocks()
     await button('Предыдущий месяц').click()
     await cell(saturday, '.edge.inside.from:not(.other)').waitFor()
     await ready()

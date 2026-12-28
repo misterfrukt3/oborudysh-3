@@ -345,7 +345,16 @@ def project(model, denied, reasons, start=None, end=None, events=None, *, summar
 
 
 def catalog(
-    c, start=None, end=None, *, responsible=False, exclude=None, user=None, selected=None, summary=False
+    c,
+    start=None,
+    end=None,
+    *,
+    responsible=False,
+    exclude=None,
+    user=None,
+    selected=None,
+    summary=False,
+    current=False,
 ):
     if start is not None or end is not None:
         period(start, end)
@@ -354,11 +363,21 @@ def catalog(
     denied = policy(c, user, responsible)
     index = blocks(c, start, end) if start is not None else blocks(c, c.now, c.now + 1)
     events = demand(c, start, end + PREP, exclude, selected=selected) if start is not None else None
+    # A point-in-time count is a hint, not a limit for a future undated cart.
+    # No exclusion here, even when the viewer is editing a current reservation.
+    current_events = (
+        demand(c, c.now, c.now + 1, selected=selected) if current and start is None else None
+    )
     result = []
     for model in models(c, selected=selected, summary=summary):
         reasons = active_blocks(index, model)
         if exposure(model, reasons, c.now):
-            result.append(project(model, denied, reasons, start, end, events, summary=summary))
+            item = project(model, denied, reasons, start, end, events, summary=summary)
+            if current_events is not None and item["allowed"]:
+                item["availableNow"] = stock_intervals(model, current_events, c.now, c.now + 1)[0][
+                    "available"
+                ]
+            result.append(item)
     return result
 
 
@@ -432,12 +451,18 @@ def public_catalog(c, start, end, options, *, view, items, model_id, page, query
         result["catalog"] = _page(c, start, end, page, query, category)
         selected.update(result["catalog"]["ids"])
     models = catalog(
-        c, start, end, **options, selected=None if view == "kits" else selected, summary=True
+        c,
+        start,
+        end,
+        **options,
+        selected=None if view == "kits" else selected,
+        summary=True,
+        current=True,
     )
     if view == "cart":
         extra = _accessories(c, models) - selected
         if extra:
-            models.extend(catalog(c, start, end, **options, selected=extra, summary=True))
+            models.extend(catalog(c, start, end, **options, selected=extra, summary=True, current=True))
     for model in models:
         if model["id"] == model_id:
             detail = c.one(

@@ -101,6 +101,12 @@ async function check(origin, engine, width, theme) {
     const response = await first
     assert.equal(response.catalog.total, 20)
     assert.equal(response.models.length, 12)
+    assert.equal(response.models.find((m) => m.id === 1).availableNow, 2)
+    assert(response.models.filter((m) => !m.allowed).every((m) => !('availableNow' in m)))
+    await tile
+      .filter({ hasText: 'Sony α7 IV' })
+      .getByText('Сейчас свободно 2 из 2', { exact: true })
+      .waitFor()
     assert(
       response.models.every(
         (m) => !('search' in m || 'description' in m || 'specs' in m || 'available' in m),
@@ -170,6 +176,9 @@ async function check(origin, engine, width, theme) {
     await dialog.waitFor({ state: 'hidden' })
     await page.getByRole('heading', { name: 'Срок выдачи', exact: true }).waitFor()
     assert(await button('Перейти к оформлению').isDisabled())
+    await hit('Показать неделю')
+    assert.equal(await page.locator('.calendar-grid button[data-day]').count(), 7)
+    await fit()
     await hit(page.locator('[data-day="2027-01-19"]'))
     await hit(page.locator('[data-day="2027-01-20"]'))
     await page.getByText('На этот срок всё доступно', { exact: true }).waitFor()

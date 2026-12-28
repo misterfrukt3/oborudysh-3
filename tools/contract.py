@@ -523,6 +523,10 @@ schemas.update(
             category=T,
             total=INT,
             available=INT,
+            availableNow={
+                **INT,
+                "description": "Сейчас свободно при просмотре без срока. Количество для будущей съёмки ограничено total.",
+            },
             allowed=B,
             reason=NSTR,
             guide=T,

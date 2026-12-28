@@ -458,6 +458,11 @@
   max-width: 100%;
   padding-inline: 10px;
 }
+.rent-month[data-scale='week'] .row h3 {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
 .rent-month .row h3::first-letter {
   text-transform: uppercase;
 }

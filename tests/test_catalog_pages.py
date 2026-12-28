@@ -235,3 +235,24 @@ def test_property_edit_and_escaped_unicode_do_not_require_client_catalog_cache(m
         assert "tags" not in rows(result)[19] and "specs" not in rows(result)[19]
     p.store.run(lambda c: c.sql("UPDATE models SET tags='[]' WHERE id=19").rowcount)
     assert not plan(p, q="Петлёвка")["models"]
+
+
+def test_live_count_before_dates_keeps_full_pool_and_excludes_blocked_models(member):
+    p = member
+    p.request("senior", "rental/bookings", order(items={"1": 1}))
+    assert rows(plan(p))[1]["availableNow"] == 2
+    p.now = NOW + DAY
+    p.sign_in("member")
+    for options in ({}, {"model": 1}, {"view": "cart", "items": {"1": 2}}, {"view": "kits"}):
+        models = rows(plan(p, **options))
+        assert models[1]["availableNow"] == 1
+        assert models[1]["total"] == models[1].get("available", 2) == 2
+        for model in models.values():
+            if not model["allowed"]:
+                assert "availableNow" not in model
+    timed = rows(plan(p, start=iso(p.now + 3600), end=iso(p.now + 5400)))
+    assert timed[1]["available"] == 1 and "availableNow" not in timed[1]
+    p.now += 2 * 3600 + 29 * 60
+    assert rows(plan(p))[1]["availableNow"] == 1
+    p.now += 60
+    assert rows(plan(p))[1]["availableNow"] == 2

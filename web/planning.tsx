@@ -31,6 +31,8 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
     view?: string
     q?: string
     kind?: string
+    start?: string
+    end?: string
     model?: number
     exclude?: number
     day?: string
@@ -103,6 +105,22 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
     window.addEventListener('ob3-reconnected', reload)
     return () => window.removeEventListener('ob3-reconnected', reload)
   }, [result.offline, request])
+  // A reserved interval can start or finish while the catalog stays open,
+  // even without a new mutation. Refresh only undated equipment previews.
+  const currentStock = source?.kind === 'equipment' && !(source.start && source.end)
+  useEffect(() => {
+    if (!currentStock || !result.data || result.key !== key || result.offline) return
+    const checkedAt = Date.now()
+    const refreshVisible = () => {
+      if (!document.hidden && Date.now() - checkedAt >= 60000) retry((v) => v + 1)
+    }
+    const timer = window.setInterval(refreshVisible, 60000)
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisible)
+    }
+  }, [key, currentStock, result])
   const same = !!request && result.scope === scope
   return {
     data: same ? result.data : undefined,
@@ -139,8 +157,9 @@ export const initialCart = (org = '', source?: Booking): Cart => ({
   own: source?.own || [],
 })
 export const firstOfMonth = (d: string) => d.slice(0, 7) + '-01'
-export const firstCell = (d: string) =>
-  addDay(firstOfMonth(d), -((new Date(firstOfMonth(d)).getUTCDay() + 6) % 7))
+const monday = (d: string) => addDay(d, -((new Date(d).getUTCDay() + 6) % 7))
+export const firstCell = (d: string) => monday(firstOfMonth(d))
+const shortDate = (d: string) => d.slice(8) + '.' + d.slice(5, 7)
 export function MonthGrid({
   month,
   move,
@@ -149,6 +168,7 @@ export function MonthGrid({
   onPick,
   days,
   room = false,
+  allowWeek = false,
   operation,
 }: {
   month: string
@@ -158,11 +178,15 @@ export function MonthGrid({
   onPick: (d: string) => void
   days?: Record<string, GearDay>
   room?: boolean
+  allowWeek?: boolean
   operation?: 'issue' | 'receive'
 }) {
   const { b } = useApp()
   const now = day(b.now)
-  const first = firstCell(month)
+  const [week, setWeek] = useState(false)
+  const weekly = allowWeek && week
+  const first = weekly ? monday(month >= now ? month : now) : firstCell(month)
+  const last = weekly ? addDay(first, 6) : ''
   const names = {
     closed: 'Передача закрыта',
     free: 'Всё доступно',
@@ -171,12 +195,16 @@ export function MonthGrid({
     schedule: 'Открыто',
   }
   const step = (delta: number) => {
+    if (weekly) {
+      move(addDay(first, delta * 7))
+      return
+    }
     const date = new Date(firstOfMonth(month))
     date.setUTCMonth(date.getUTCMonth() + delta)
     move(date.toISOString().slice(0, 10))
   }
   return (
-    <div className="rent-month stack tight">
+    <div className="rent-month stack tight" data-scale={weekly ? 'week' : 'month'}>
       <div className="chips">
         {[now, addDay(now, 1)].map((d, i) => (
           <button
@@ -185,30 +213,48 @@ export function MonthGrid({
             disabled={!!operation && days?.[d]?.[operation]?.length === 0}
             aria-pressed={from === d || to === d}
             onClick={() => {
-              move(firstOfMonth(d))
+              move(weekly ? d : firstOfMonth(d))
               onPick(d)
             }}
           >
             {i ? 'Завтра' : 'Сегодня'}
           </button>
         ))}
+        {allowWeek && (
+          <button
+            type="button"
+            aria-label={weekly ? 'Показать месяц' : 'Показать неделю'}
+            onClick={() => setWeek(!week)}
+          >
+            {weekly ? 'Месяц' : 'Неделя'}
+          </button>
+        )}
       </div>
       <div className="row">
         <button
           type="button"
           className="round"
-          disabled={firstOfMonth(month) <= firstOfMonth(now)}
-          aria-label="Предыдущий месяц"
+          disabled={weekly ? first <= monday(now) : firstOfMonth(month) <= firstOfMonth(now)}
+          aria-label={weekly ? 'Предыдущая неделя' : 'Предыдущий месяц'}
           onClick={() => step(-1)}
         >
           <ChevronLeft />
         </button>
-        <h3>{caption(month, { month: 'long', year: 'numeric' })}</h3>
+        <h3>
+          {weekly
+            ? shortDate(first) +
+              (first.slice(0, 4) === last.slice(0, 4) ? '' : '.' + first.slice(0, 4)) +
+              ' – ' +
+              shortDate(last) +
+              '.' +
+              last.slice(0, 4)
+            : caption(month, { month: 'long', year: 'numeric' })}
+        </h3>
         <button
           type="button"
           className="round"
-          disabled={month >= '2099-12-01'}
-          aria-label="Следующий месяц"
+          disabled={weekly ? last >= '2099-12-31' : month >= '2099-12-01'}
+          aria-label={weekly ? 'Следующая неделя' : 'Следующий месяц'}
           onClick={() => step(1)}
         >
           <ChevronRight />
@@ -218,7 +264,7 @@ export function MonthGrid({
         {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => (
           <small key={d}>{d}</small>
         ))}
-        {Array.from({ length: 42 }, (_, i) => {
+        {Array.from({ length: weekly ? 7 : 42 }, (_, i) => {
           const d = addDay(first, i)
           const endpoint = d === from || d === to,
             inside = from && to && d >= from && d <= to
@@ -228,14 +274,14 @@ export function MonthGrid({
             <button
               type="button"
               key={d}
-              disabled={d < now || d > '2099-12-31' || closed}
+              disabled={d < now || d > '2099-12-31' || closed || (weekly && !days?.[d])}
               aria-label={caption(d) + (code ? ', ' + names[code] : '')}
               title={code ? names[code] : undefined}
               aria-pressed={endpoint}
               data-day={d}
               data-mark={code}
               className={[
-                d.slice(5, 7) !== month.slice(5, 7) ? 'other' : '',
+                !weekly && d.slice(5, 7) !== month.slice(5, 7) ? 'other' : '',
                 endpoint ? 'edge' : '',
                 inside ? 'inside' : '',
                 d === from ? 'from' : '',

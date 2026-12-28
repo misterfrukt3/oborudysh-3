@@ -133,10 +133,22 @@ export function Availability({
 }) {
   const available = m.allowed ? m.available : 0
   const low = asked > available
+  const now = !timed && m.availableNow !== undefined
   return (
     <div className="stack tight">
-      <small className={low || !m.allowed || m.available === 0 ? 'qty-blocked' : 'qty-available'}>
-        {m.reason || (timed ? 'Свободно ' + m.available + ' из ' + m.total : 'В рентале · ' + m.total)}
+      <small
+        className={
+          low || !m.allowed || m.available === 0 || (now && m.availableNow === 0)
+            ? 'qty-blocked'
+            : 'qty-available'
+        }
+      >
+        {m.reason ||
+          (timed
+            ? 'Свободно ' + m.available + ' из ' + m.total
+            : now
+              ? 'Сейчас свободно ' + m.availableNow + ' из ' + m.total
+              : 'В рентале · ' + m.total)}
       </small>
       {low && (
         <small className="qty-blocked">

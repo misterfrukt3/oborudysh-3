@@ -51,6 +51,7 @@ export type Model = {
   guideUrl?: string
   total: number
   available: number
+  availableNow?: number
   allowed: boolean
   reason: string
 }
