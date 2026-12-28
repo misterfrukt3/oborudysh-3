@@ -273,6 +273,96 @@ async def test_concurrent_retry_and_replay_after_new_session(client):
     assert card["version"] == first["version"] and card["data"]["first"] == FORM["first"]
 
 
+async def test_disputed_form_and_decision_survive_server_restarts(tmp_path):
+    """Start a new server and login again for every handoff. Only the SQLite file survives."""
+
+    def restart():
+        app = create_app(tmp_path / "dispute.sqlite", demo=True, background=False)
+        return TestClient(TestServer(app))
+
+    initial = {
+        **FORM,
+        "last": "Смирнова",
+        "first": "Анна",
+        "unit": ["Фотоотдел"],
+        "note": "Сверьте отдел",
+    }
+    corrected = {**initial, "unit": ["Фотоотдел", "Видеоотдел"]}
+    submit_key, decision_key = str(uuid4()), str(uuid4())
+    async with restart() as client:
+        anna = await login(client, "anna")
+        match = await accept_rules(anna)
+        assert match["stage"] == "match"
+        await anna.write(
+            REGISTER, {"action": "branch", "scenario": "wrong", "version": match["me"]["version"]}
+        )
+        dispute = await anna.get("/bootstrap")
+        command = {
+            "action": "submit",
+            "scenario": "wrong",
+            "version": dispute["me"]["version"],
+            "data": initial,
+        }
+        receipt = await anna.write(REGISTER, command, key=submit_key)
+        path = f"/applications/{receipt['number']}"
+        actions = path + "/actions"
+
+    async with restart() as client:
+        anna = await login(client, "anna")
+        assert await anna.write(REGISTER, command, key=submit_key) == receipt
+        senior = await login(client, "senior")
+        assert [x["number"] for x in (await senior.get("/applications"))["items"]] == [
+            receipt["number"]
+        ]
+        card = await senior.get(path)
+        assert card["status"] == "pending" and card["version"] == receipt["version"]
+        await senior.write(
+            actions,
+            {
+                "action": "return",
+                "reason": "Проверь отдел",
+                "fields": ["unit"],
+                "version": card["version"],
+            },
+        )
+
+    async with restart() as client:
+        anna = await login(client, "anna")
+        card = await anna.get(path)
+        assert card["status"] == "correction"
+        assert "Проверь отдел" in json.dumps(card, ensure_ascii=False)
+        await anna.write(actions, {"action": "resubmit", "version": card["version"], "data": corrected})
+
+    async with restart() as client:
+        senior = await login(client, "senior")
+        pending = await senior.get(path)
+        assert pending["status"] == "pending" and pending["data"]["unit"] == corrected["unit"]
+        decision = {
+            **DECISION,
+            "level": "Активист",
+            "version": pending["version"],
+            "reviewToken": pending["matches"]["reviewToken"],
+        }
+        outcome = await senior.write(actions, decision, key=decision_key)
+        approved = await senior.get(path)
+
+    async with restart() as client:
+        senior = await login(client, "senior")
+        assert await senior.write(actions, decision, key=decision_key) == outcome
+        after = await senior.get(path)
+        assert after["status"] == "approved" and after["version"] == approved["version"]
+        assert after["history"] == approved["history"]
+        anna = await login(client, "anna")
+        restored = await anna.get("/bootstrap")
+        assert restored["stage"] == "member" and restored["me"]["profile"]["level"] == "Активист"
+        assert restored["me"]["profile"]["unit"] == corrected["unit"]
+        assert not restored["rights"]["special"]
+        outsider = await login(client, "member")
+        await outsider.get(path, 404)
+        await outsider.get(f"/operations/{submit_key}", 404)
+        await outsider.get(f"/operations/{decision_key}", 404)
+
+
 async def test_revocation_also_covers_open_card_and_previous_key(client):
     author, path = await submit_manual(client)
     senior, second = await login(client, "senior"), await login(client, "second")

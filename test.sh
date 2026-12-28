@@ -5,8 +5,8 @@ umask 077
 source tools/env.sh
 mode="${1:-all}"
 case "$mode" in
-  all|server|browser|foundation|independent|telegram-ui|guide|pilot|rental|operations|communication|training|resilience) ;;
-  *) echo "Режимы — all, server, browser, foundation, independent, telegram-ui, guide, pilot, rental, operations, communication, training, resilience"; exit 2 ;;
+  all|server|browser|layout|foundation|independent|telegram-ui|guide|pilot|rental|operations|communication|training|resilience) ;;
+  *) echo "Режимы — all, server, browser, layout, foundation, independent, telegram-ui, guide, pilot, rental, operations, communication, training, resilience"; exit 2 ;;
 esac
 [[ -x .venv/bin/python && -x node_modules/.bin/playwright ]] || ./setup.sh
 # A full run always uses all engines and fresh loopback servers.
@@ -88,7 +88,9 @@ case "$mode" in
     ob3_run_pilot_tests
     node tests/compact-ui.mjs
     node tests/staff-archive-ui.mjs
-    ob3_check_guides ;;
+    ob3_check_guides
+    .venv/bin/python -m tools.browser_suite layout-ui ;;
+  layout) .venv/bin/python -m tools.browser_suite layout-ui ;;
   server) ob3_run_server_tests ;;
   foundation) ob3_run_foundation_tests ;;
   independent) .venv/bin/python -m tools.browser_suite independent-ui ;;
