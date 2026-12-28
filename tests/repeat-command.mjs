@@ -9,14 +9,14 @@ export async function repeatCommand(
   button,
   endpoint,
   done,
-  { after = false, delay = 0, hold = 0 } = {},
+  { after = false, delay = 0, hold = 0, method = 'POST' } = {},
 ) {
   const url = new URL('/api/v3/' + endpoint, page.url())
   assert.equal(url.hostname, '127.0.0.1')
   const gate = Promise.withResolvers()
   const touch = page.viewportSize().width < 600
   const requests = []
-  const isWrite = (request) => request.method() === 'POST' && request.url() === url.href
+  const isWrite = (request) => request.method() === method && request.url() === url.href
   const handler = async (r) => {
     if (isWrite(r.request())) {
       requests.push(r.request())

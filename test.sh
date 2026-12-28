@@ -49,6 +49,7 @@ function ob3_run_operations_tests() {
   node tests/stock-ui.mjs
   node tests/tasks-ui.mjs
   node tests/work-ui.mjs
+  .venv/bin/python -m tools.browser_suite work-settings-ui
   node tests/handoff-ui.mjs
 }
 function ob3_run_training_tests() {

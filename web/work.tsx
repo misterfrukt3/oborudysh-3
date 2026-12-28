@@ -596,17 +596,49 @@ function Problem({ item: x, retry }: { item: CaseDetail; retry: () => void }) {
 }
 function Settings({ initial, retry }: { initial: Config; retry: () => void }) {
   const { send, busy } = useApp()
-  const [limit, setLimit] = useState(initial.maximum)
-  const [places, setPlaces] = useState(initial.places)
-  const update = (i: number, key: string, value: string) =>
-    setPlaces((list) => list.map((p, j) => (i === j ? { ...p, [key]: value } : p)))
+  const [edit, setEdit] = useState<{ base: Config; value: Config }>()
+  const changed =
+    !!edit &&
+    (edit.base.maximum !== edit.value.maximum ||
+      edit.base.places.length !== edit.value.places.length ||
+      edit.value.places.some(
+        ({ place, instruction }, i) =>
+          place.trim() !== edit.base.places[i].place ||
+          instruction.trim() !== edit.base.places[i].instruction,
+      ))
+  // Keep the draft tied to the version the staff member actually saw.
+  const current = changed || edit?.base.version === initial.version ? edit : undefined
+  const base = current?.base ?? initial
+  const value = current?.value ?? initial
+  const { maximum: limit, places } = value
+  const stale = base.version !== initial.version
+  const update = (patch: Partial<Config>) => setEdit({ base, value: { ...value, ...patch } })
+  const setPlaces = (next: Config['places']) => update({ places: next })
+  const changePlace = (i: number, patch: Partial<Config['places'][number]>) =>
+    setPlaces(places.map((p, j) => (i === j ? { ...p, ...patch } : p)))
   return (
-    <div className="stack">
+    <div className="stack" data-step="work-settings" data-unsaved={changed || undefined} inert={busy}>
       <PageTitle title="Условия сдачи" back />
+      {stale && (
+        <Notice>
+          <strong>Условия уже изменились</strong>
+          <p>Твои правки остались в форме. Сравни их с действующими условиями перед повторным вводом.</p>
+          <p>Снимков за одну сдачу сейчас · {initial.maximum}</p>
+          {initial.places.map((p) => (
+            <div className="subcard stack tight" key={p.place}>
+              <b>{p.place}</b>
+              {p.instruction && <p>{p.instruction}</p>}
+            </div>
+          ))}
+          <Button kind="secondary" onClick={() => setEdit(undefined)}>
+            Отбросить мои правки
+          </Button>
+        </Notice>
+      )}
       <div className="panel stack">
         <label className="field">
           Снимков за одну сдачу
-          <select value={limit} onChange={(e) => setLimit(+e.target.value)}>
+          <select value={limit} onChange={(e) => update({ maximum: +e.target.value })}>
             {Array.from({ length: 10 }, (_, i) => (
               <option key={i}>{i + 1}</option>
             ))}
@@ -618,9 +650,17 @@ function Settings({ initial, retry }: { initial: Config; retry: () => void }) {
         <div className="panel stack tight" key={i}>
           <label className="field">
             Место {i + 1}
-            <input maxLength={120} value={p.place} onChange={(e) => update(i, 'place', e.target.value)} />
+            <input
+              maxLength={120}
+              value={p.place}
+              onChange={(e) => changePlace(i, { place: e.target.value })}
+            />
           </label>
-          <Note label="Инструкция" value={p.instruction} onChange={(s) => update(i, 'instruction', s)} />
+          <Note
+            label="Инструкция"
+            value={p.instruction}
+            onChange={(s) => changePlace(i, { instruction: s })}
+          />
           <Button
             kind="danger"
             disabled={places.length === 1}
@@ -638,16 +678,9 @@ function Settings({ initial, retry }: { initial: Config; retry: () => void }) {
         Ещё место
       </Button>
       <Button
-        disabled={busy || places.some((p) => !p.place.trim())}
+        disabled={busy || stale || !changed || places.some((p) => !p.place.trim())}
         onClick={async () => {
-          if (
-            await send(
-              '/work/settings',
-              { version: initial.version, maximum: limit, places },
-              { message: 'Условия сохранены', method: 'PUT' },
-            )
-          )
-            retry()
+          if (await send('/work/settings', value, { message: 'Условия сохранены', method: 'PUT' })) retry()
         }}
       >
         Сохранить
@@ -687,7 +720,7 @@ export default function Work() {
           retry={invalidate}
         />
       ) : route === 'work-settings' ? (
-        <Settings key={(data as Config).version} initial={data as Config} retry={invalidate} />
+        <Settings initial={data as Config} retry={invalidate} />
       ) : (
         <Session
           notice={notice}

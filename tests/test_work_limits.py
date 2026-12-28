@@ -12,6 +12,23 @@ NOTE = "🎥" * 248 + "\n  Я"
 COMMENT = "🎥" * 198 + "\n  Я"
 
 
+async def test_conditions_put_after_lost_reply_has_one_version_and_one_audit_event(w):
+    path = "/work/settings"
+    initial = await w.senior.get(path)
+    body = {**initial, "places": [{"place": "Зал 3", "instruction": "Оставь на стойке"}]}
+    log = "SELECT count(*) FROM audit WHERE event='Изменены условия самостоятельной сдачи'"
+    before = await w.scalar(log)
+    key = uuid4().hex
+    receipt = await w.senior.cmd(path, body, method="PUT", key=key)
+    assert receipt["version"] == initial["version"] + 1
+    later = await w.actor("senior")
+    assert await later.cmd(path, body, method="PUT", key=key) == receipt
+    await later.cmd(path, {**body, "maximum": 2}, 409, method="PUT", key=key)
+    await (await w.actor("second")).cmd(path, body, 409, method="PUT")
+    assert await later.get(path) == {**body, "version": receipt["version"]}
+    assert await w.scalar(log) == before + 1
+
+
 async def test_settings_validate_original_input_before_stripping_and_keep_old_values(w):
     path = "/work/settings"
     initial = await w.senior.get(path)
