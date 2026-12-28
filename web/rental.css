@@ -403,7 +403,8 @@
   border-bottom: 1px solid var(--edge);
 }
 .gear-line > .mini-model,
-.gear-line > .stack {
+.gear-line > .stack,
+.gear-line > [role='status'] {
   grid-column: span 2;
 }
 .gear-line[data-short='true'] {

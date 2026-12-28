@@ -49,8 +49,12 @@ const text = (name) => page.getByText(name, { exact: true }).first().waitFor()
 const pick = (day) => page.locator('[data-day="2027-01-' + day + '"]').press('Enter')
 const fit = async () => {
   const wide = await page
-    .locator('.rent-month,.calendar-grid,.gear-line,.rent-counter,.work')
-    .evaluateAll((nodes) => nodes.filter((n) => n.scrollWidth > n.clientWidth + 2).map((n) => n.className))
+    .locator('.rent-month,.calendar-grid,.gear-line,.rent-counter,.work,.cols')
+    .evaluateAll((nodes) =>
+      nodes
+        .filter((n) => n.scrollWidth > n.clientWidth + 2)
+        .map((n) => [n.className, n.scrollWidth, n.clientWidth]),
+    )
   assert.deepEqual(wide, [])
 }
 try {
@@ -99,6 +103,7 @@ try {
     assert(!preview.postDataJSON().start)
     await text(invalid)
     await text('Проверяем количество…')
+    await fit()
     assert(await button('Увеличить · ' + camera).isDisabled())
     assert.equal(await page.getByText(/^Свободно \d+ из /).count(), 0)
   } finally {
@@ -123,6 +128,7 @@ try {
   await page.route(planPath, offline)
   await end.fill('17:45')
   await text('Количество не проверено.')
+  await fit()
   assert.equal(await page.getByText(/^Свободно \d+ из /).count(), 0)
   assert(await proceed.isDisabled())
   assert.equal(await qty.inputValue(), '2')

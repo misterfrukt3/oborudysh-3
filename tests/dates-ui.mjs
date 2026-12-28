@@ -76,7 +76,7 @@ async function check(width) {
     const overflow = await p.evaluate(() =>
       [
         ...document.querySelectorAll(
-          'body,.work,.cols,.calendar-grid,.exact-time,.date-input,.exact-time input',
+          'body,.work,.cols,.calendar-grid,.exact-time,.date-input,.exact-time input,.gear-line,.rent-counter',
         ),
       ]
         .filter((x) => x.clientWidth && x.scrollWidth > x.clientWidth + 2)
