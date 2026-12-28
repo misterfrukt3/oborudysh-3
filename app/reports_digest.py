@@ -92,11 +92,7 @@ def line(c, row, key, group, text, uid=None, **kw):
 
 
 def team(c):
-    return {
-        r[0]: p
-        for r in c.all("SELECT user_id FROM grants WHERE staff!='none' ORDER BY user_id")
-        if (p := access.rights(c, c.user(r[0])))["admin"]
-    }
+    return {uid: p for uid in access.staff_ids(c) if (p := access.rights(c, c.user(uid)))["admin"]}
 
 
 def after_approval(c, row):

@@ -513,3 +513,161 @@ async def test_invalid_selector_cannot_replace_or_promote_an_active_role(phone, 
     assert not (await original.get())["rights"]["admin"]
     assert (await original.get())["phoneRole"] == "trainee"
     assert not (await phone.parent.get())["rights"]["member"]
+
+
+async def verified_owner(t):
+    registration = await submit(t.parent, "Олег")
+    await local_review(t, registration["number"])
+    await t.roles.grant(t.store, registration["number"])
+    original = await t.parent.get()
+    assert original["phoneRole"] == "self" and original["stage"] == "member"
+    assert original["me"]["profile"]["level"] == DECISION["level"]
+    return original
+
+
+def personal_order(original, model="1"):
+    now = datetime.fromisoformat(original["now"]).astimezone(timezone(timedelta(hours=3)))
+    day = now.date() + timedelta(days=2 if now.weekday() == 5 else 1)
+    return {
+        "kind": "equipment",
+        "title": "Съёмка со своей анкетой",
+        "org": "Media BMSTU",
+        "items": {model: 1},
+        "start": f"{day}T14:00:00+03:00",
+        "end": f"{day}T16:00:00+03:00",
+    }
+
+
+async def test_personal_roles_need_both_host_permission_and_approved_registration(phone):
+    p = phone.parent
+    await p.write(SWITCH, {"actor": "me-senior"}, expected=404)
+    await phone.roles.enable(phone.store, USER["id"])
+    await p.write(SWITCH, {"actor": "me-member"}, expected=403)
+    mine = await submit(p, "Олег")
+    await p.write(SWITCH, {"actor": "me-senior"}, expected=403)
+    await local_review(phone, mine["number"])
+    other = {**USER, "id": USER["id"] + 3, "username": "demo_visiting"}
+    assert await phone.store.call(admit, other, "manual")
+    guest = await login(phone, other)
+    another = await submit(guest, "Алёна")
+    await local_review(phone, another["number"])
+    assert (await guest.get())["rights"]["member"]
+    assert "phoneRole" not in await guest.get("/changes")
+    await guest.write(SWITCH, {"actor": "me-senior"}, expected=404)
+    senior = await p.select("me-senior")
+    await guest.child(senior.headers[TRAINING]).get("/applications", 401)
+    await guest.get("/applications", 403)
+
+
+@pytest.mark.parametrize(
+    "alias,level,staff",
+    [
+        ("me-trainee", "Стажёр", "none"),
+        ("me-member", "Активист", "none"),
+        ("me-manual", "СО/ССФ", "none"),
+        ("me-head", None, "none"),
+        ("me-admin", None, "admin"),
+        ("me-tech", None, "admin"),
+        ("me-senior", None, "senior"),
+        ("me-senior-tech", None, "senior"),
+    ],
+)
+async def test_personal_role_keeps_identity_and_own_booking_in_one_window(phone, alias, level, staff):
+    p = phone.parent
+    original = await verified_owner(phone)
+    second = await login(phone)
+    order = personal_order(original)
+    receipt = await p.write("/rental/bookings", order)
+    path = f"/rental/booking/{receipt['number']}"
+    actor = await p.select(alias)
+    boot = await actor.get()
+    me, rights = boot["me"], boot["rights"]
+    assert boot["demo"] is False and "training" not in boot
+    assert boot["stage"] == "member" and rights["member"]
+    for key in ("id", "username", "firstName", "verified", "registeredAt", "photo"):
+        assert me[key] == original["me"][key]
+    profile = original["me"]["profile"]
+    assert {k: v for k, v in me["profile"].items() if k != "level"} == {
+        k: v for k, v in profile.items() if k != "level"
+    }
+    if level:
+        assert me["label"] == level
+    assert me["staff"] == staff
+    assert me["head"] is (alias == "me-head")
+    assert me["mediaTech"] is (alias in ("me-tech", "me-senior-tech"))
+    assert rights["admin"] is (staff != "none")
+    assert rights["senior"] is (staff == "senior")
+    assert rights["special"] is (alias in ("me-head", "me-tech", "me-senior-tech"))
+    changes = await actor.get("/changes")
+    assert changes["phoneRole"] == alias and changes["uid"] == me["id"]
+    assert changes["senior"] is rights["senior"]
+    await actor.get("/people", 200 if rights["admin"] else 403)
+    await actor.get("/applications", 200 if rights["senior"] else 403)
+    await actor.get("/training", 404)
+    await actor.get("/sim", 404)
+    card = await actor.get(path)
+    assert card["title"] == order["title"] and card["canCancel"]
+    assert ("staff" in card) is rights["admin"]
+    plan = await actor.write(
+        "/planning",
+        {"kind": "equipment", "view": "cart", "items": {"1": 1, "4": 1, "15": 1, "16": 1}},
+    )
+    allowed = {m["id"]: m["allowed"] for m in plan["models"]}
+    assert allowed[15] is rights["special"] and allowed[16] is rights["senior"]
+    if level:
+        assert allowed[1] is (level != "СО/ССФ")
+        assert allowed[4] is (level == "Активист")
+    for plain in (p, second):
+        baseline = await plain.get()
+        assert baseline["phoneRole"] == "self"
+        assert baseline["me"] == original["me"] and baseline["rights"] == original["rights"]
+        await plain.get("/applications", 403)
+        assert "staff" not in await plain.get(path)
+    await p.select("self")
+    await actor.get(path, 401)
+    assert (await p.get())["me"] == original["me"]
+
+
+async def test_role_can_book_for_self_only_while_active_then_switch_both_ways(phone):
+    original = await verified_owner(phone)
+    p = phone.parent
+    body = personal_order(original, "15")
+    await p.write("/rental/bookings", body, expected=403)
+    senior = await p.select("me-senior")
+    await senior.write("/rental/bookings", body, expected=403)
+    tech = await p.select("me-tech")
+    await senior.get("/applications", 401)
+    booking = await tech.write("/rental/bookings", body)
+    path = f"/rental/booking/{booking['number']}"
+    assert (await p.get(path))["title"] == body["title"]
+    assert (await p.get())["rights"] == original["rights"]
+    fictional = await p.select("member")
+    await tech.get(path, 401)
+    await fictional.get(path, 404)
+    assert (await fictional.get("/rental"))["total"] == 0
+    head = await p.select("me-head")
+    await fictional.get("/rental", 401)
+    assert (await head.get(path))["canCancel"]
+    await p.select("self")
+    await head.get(path, 401)
+    assert (await p.get("/rental"))["total"] == 1
+    assert (await p.get())["me"] == original["me"]
+
+
+async def test_personal_senior_decision_persists_but_the_grant_does_not(phone):
+    original = await verified_owner(phone)
+    p = phone.parent
+    other = {**USER, "id": USER["id"] + 4, "username": "demo_visitor"}
+    assert await phone.store.call(admit, other, "manual")
+    guest = await login(phone, other)
+    pending = await submit(guest, "Роман")
+    path = f"/applications/{pending['number']}"
+    await p.get(path, 404)
+    senior = await p.select("me-senior")
+    await approve(senior, pending["number"])
+    assert (await guest.get())["stage"] == "member"
+    await p.select("self")
+    await senior.get(path, 401)
+    await p.get(path, 404)
+    assert (await p.get())["me"] == original["me"]
+    assert not phone.gateway.bot.messages

@@ -195,6 +195,8 @@ async function openPicker(p) {
   await tap(p, p.locator(switcher))
   const dialog = p.locator(picker)
   await dialog.waitFor()
+  const more = button(p, 'Сценарии с другими людьми')
+  if (await more.isVisible()) await tap(p, more)
   const rows = dialog.locator('button[data-actor]')
   await rows.first().waitFor()
   const ids = await rows.evaluateAll((items) => items.map((item) => item.dataset.actor))

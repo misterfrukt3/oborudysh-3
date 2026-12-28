@@ -80,7 +80,8 @@ def people(c):
          ORDER BY u.verified DESC,u.id""",
         senior,
     ):
-        result.append(item(c, r, senior))
+        user = c.me if c.preview_user and r["id"] == c.uid else r
+        result.append(item(c, user, senior))
     return {"items": result}
 
 

@@ -40,6 +40,17 @@ def needs_rules(c: Context, uid):
     return bool(c.one(_PENDING_RULE.format(uid="?"), uid))
 
 
+def staff_ids(c: Context):
+    """Candidates for interactive team views. Delivery still uses persistent grants."""
+    ids = {row[0] for row in c.all("SELECT user_id FROM grants WHERE staff!='none'")}
+    if c.preview_user is not None:
+        if c.me["staff"] == "none":
+            ids.discard(c.uid)
+        else:
+            ids.add(c.uid)
+    return sorted(ids)
+
+
 def staff_profiles(c: Context, ids):
     """Read current rights and names for a page of assignments in the same snapshot."""
     if not ids:
@@ -54,13 +65,16 @@ def staff_profiles(c: Context, ids):
         c.now,
         json.dumps(sorted(ids)),
     )
-    return {
-        u["id"]: (
-            u,
-            _rights(c, u, set(json.loads(u["scopes"])), maintenance_now, u["pending"])["admin"],
-        )
-        for u in rows
-    }
+    result = {}
+    for u in rows:
+        if c.preview_user and u["id"] == c.uid:
+            u = {
+                k: c.me[k] if k in ("staff", "head", "media_tech", "profile") else u[k]
+                for k in u.keys()
+            }
+        active = _rights(c, u, set(json.loads(u["scopes"])), maintenance_now, u["pending"])["admin"]
+        result[u["id"]] = (u, active)
+    return result
 
 
 def restrictions(c: Context, uid):

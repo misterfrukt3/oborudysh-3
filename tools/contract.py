@@ -52,7 +52,18 @@ def json_type(schema):
     return {"content": {"application/json": {"schema": schema}}}
 
 
-ROLE = enum("self", *json.loads((OUTPUT.parents[1] / "fixtures" / "actors.json").read_text()))
+ROLE = enum(
+    "self",
+    "me-trainee",
+    "me-manual",
+    "me-member",
+    "me-head",
+    "me-admin",
+    "me-senior",
+    "me-tech",
+    "me-senior-tech",
+    *json.loads((OUTPUT.parents[1] / "fixtures" / "actors.json").read_text()),
+)
 schemas = {
     "PhoneRole": object_("actor", actor=enum(*ROLE["enum"], "expired"), found=B),
     "RoleSession": object_(
@@ -1031,8 +1042,10 @@ post(
     "PhoneRole",
     "Без заголовка X-Training-Session. Вход проверяется по личному сеансу. self возвращает личный профиль. "
     "expired проверяет отказ во входе. Указать found=true можно только у missing. "
+    "Роли me-* действуют в своём профиле до смены роли или завершения сеанса. "
+    "me-tech и me-senior-tech включают Media Tech у админа и старшего админа. "
     "При смене роли предыдущий ключ этого окна теряет силу. "
-    "Для работы в учебной базе передавай ключ в X-Training-Session вместе с личным сеансом на каждом запросе, кроме session и test-roles.",
+    "Для примерки и работы в учебной базе передавай ключ в X-Training-Session вместе с личным сеансом на каждом запросе, кроме session и test-roles.",
     "RoleSession",
 )
 for name in ("bootstrap", "registration"):

@@ -1,12 +1,13 @@
-"""One explicitly selected test-bot guest may rehearse with fictitious accounts.
+"""One approved test-bot owner can try roles or switch to fictional accounts.
 
-The Telegram identity authorizes every request. A second, short-lived handle
-only selects a role inside a separate SQLite store. It has no Telegram adapter.
+The real test session authenticates every request. A temporary role overlays
+the caller's rights for one request. Fictional people use a separate store.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
 import re
@@ -16,10 +17,32 @@ from contextlib import suppress
 from pathlib import Path
 
 from . import access, auth, registration, safety
-from .common import Problem, bad, digest, hidden, only, packed
+from .common import Problem, bad, deny, digest, hidden, only, packed
 from .store import Store
 
 HEADER = "X-Training-Session"
+
+# No user ID, department, role flags or permissions are accepted from the client.
+LEVELS = {"me-trainee": "Стажёр", "me-manual": "СО/ССФ", "me-member": "Активист"}
+STAFF = {
+    "me-admin": ("admin", False),
+    "me-senior": ("senior", False),
+    "me-tech": ("admin", True),
+    "me-senior-tech": ("senior", True),
+}
+PREVIEWS = (*LEVELS, "me-head", *STAFF)
+
+
+def preview(c, role):
+    # Signed-in Context objects live for a single transaction. Never edit grants
+    # or the registered profile, even transiently, to calculate test permissions.
+    if c.demo or role not in PREVIEWS or not access.rights(c)["member"]:
+        deny()
+    staff, tech = STAFF.get(role, ("none", False))
+    view = dict(c.me, staff=staff, head=role == "me-head", media_tech=tech)
+    if role in LEVELS:
+        view["profile"] = packed({**json.loads(view["profile"]), "level": LEVELS[role]})
+    c.me = c.preview_user = view
 
 
 def invited(c, tid):
@@ -57,7 +80,9 @@ def authenticate_owner(c, grant, token, transport, csrf, method, personal):
     ):
         return None
     if personal:
-        return {**registration.bootstrap(c), "phoneRole": "self"}
+        if personal in PREVIEWS:
+            preview(c, personal)
+        return {**registration.bootstrap(c), "phoneRole": personal if personal in PREVIEWS else "self"}
     return True
 
 
@@ -145,6 +170,9 @@ class PhoneRoles:
         self.room = None
         self.task = None
         self.owner = None
+        # Indexed by a digest of the parent session. Different WebViews can
+        # use different roles and a restart discards all temporary access.
+        self.previews = {}
         if self.file.exists() and not self.file.is_symlink():
             try:
                 entry = json.loads(self.file.read_bytes())
@@ -188,6 +216,7 @@ class PhoneRoles:
             self.owner = entry
 
     async def shutdown(self):
+        self.previews.clear()
         if self.task:
             self.task.cancel()
             with suppress(asyncio.CancelledError):
@@ -218,29 +247,45 @@ class PhoneRoles:
         alias = body.get("actor")
         found = body.get("found", False)
         if not isinstance(alias, str) or (
-            alias not in auth.ACTORS and alias not in ("self", "expired")
+            alias not in auth.ACTORS and alias not in ("self", "expired", *PREVIEWS)
         ):
             hidden()
         if type(found) is not bool or (found and alias != "missing"):
             bad()
         async with self.lock:
-            granted = await self.check(store, params, personal=alias == "self")
+            own_profile = alias == "self" or alias in PREVIEWS
+            granted = await self.check(store, params, personal=alias if own_profile else False)
             if not granted:
                 hidden()
             binding = "phone:" + token
-            if alias == "self":
+            key = digest(binding)
+            if own_profile:
                 if self.room:
                     await self.room.call(forget, binding)
-                return {"boot": granted, "session": ""}
+                self.previews.pop(key, None)
+                handle = ""
+                if alias in PREVIEWS:
+                    handle = secrets.token_urlsafe(32)
+                    if len(self.previews) >= 128:
+                        del self.previews[next(iter(self.previews))]
+                    self.previews[key] = (digest(handle), alias)
+                return {"boot": granted, "session": handle}
             if not self.room:
                 from .http import worker
 
                 path = self.directory / (self.owner["room"] + ".sqlite")
                 self.room = open_room(path, store.clock)
                 self.task = asyncio.create_task(worker(self.room))
-            return await self.room.call(select_fixture, alias, found, binding, self.secret)
+            result = await self.room.call(select_fixture, alias, found, binding, self.secret)
+            self.previews.pop(key, None)
+            return result
 
     async def resolve(self, store, params, handle):
-        if not handle or not self.room or not await self.check(store, params):
-            raise Problem(401, "ROLE_SESSION", "Тестовая роль недоступна. Вернись в свой профиль.")
-        return self.room, (handle, "phone", "phone:" + params[0], *params[3:])
+        binding = "phone:" + params[0]
+        if handle and await self.check(store, params):
+            selected = self.previews.get(digest(binding))
+            if selected and hmac.compare_digest(selected[0], digest(handle)):
+                return store, (*params, selected[1])
+            if not selected and self.room:
+                return self.room, (handle, "phone", binding, *params[3:])
+        raise Problem(401, "ROLE_SESSION", "Тестовая роль недоступна. Вернись в свой профиль.")

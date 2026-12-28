@@ -178,6 +178,7 @@ class Context:
         self.settings_version = s["version"]
         self.uid = None
         self.me = None
+        self.preview_user = None
 
     def sql(self, sql, *params):
         return self.db.execute(sql, params)
@@ -189,6 +190,8 @@ class Context:
         return self.sql(sql, *params).fetchall()
 
     def user(self, uid):
+        if self.preview_user is not None and uid == self.preview_user["id"]:
+            return self.preview_user
         return self.one(
             """SELECT u.*,g.staff,g.head,g.media_tech,g.actor,g.since,g.reason
            FROM users u JOIN grants g ON u.id=g.user_id WHERE u.id=?""",

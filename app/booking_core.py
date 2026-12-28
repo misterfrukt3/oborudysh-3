@@ -3,7 +3,7 @@
 import json
 import re
 
-from .access import maintenance, rights
+from .access import maintenance, rights, staff_ids
 from .common import conflict, deny, hidden, packed
 
 
@@ -64,9 +64,7 @@ def profile_name(u):
 
 def team(c):
     return [
-        {"id": r[0], "name": name(c, r[0])}
-        for r in c.all("SELECT user_id FROM grants WHERE staff!='none' ORDER BY user_id")
-        if rights(c, c.user(r[0]))["admin"]
+        {"id": uid, "name": name(c, uid)} for uid in staff_ids(c) if rights(c, c.user(uid))["admin"]
     ]
 
 

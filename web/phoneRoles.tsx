@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ArrowLeftRight, CalendarClock, Check, ChevronRight, FlaskConical, UserRound } from 'lucide-react'
 import { Modal, useApp } from './ui'
 import './phoneRoles.css'
@@ -21,12 +21,29 @@ const profiles: Record<string, [string, string]> = {
   missing: ['Яна', 'Нет имени пользователя'],
   expired: ['Просроченный вход', 'Проверить срок подписи'],
 }
+const levels = [
+  ['me-trainee', 'Стажёр'],
+  ['me-manual', 'ССФ'],
+  ['me-member', 'Активист'],
+  ['me-head', 'Глава'],
+]
+const staff = [
+  ['me-admin', 'Админ'],
+  ['me-senior', 'Старший админ'],
+]
+function myRole(alias: string) {
+  if (alias === 'me-tech') return 'Админ Media Tech'
+  if (alias === 'me-senior-tech') return 'Старший админ Media Tech'
+  return [...levels, ...staff].find(([name]) => name === alias)?.[1]
+}
+
 export function PhoneFrame({ children }: { children: ReactNode }) {
   const { b, busy, openRoles } = useApp()
   const alias = b.phoneRole
   if (!alias) return <>{children}</>
-  const [name, label] = profiles[alias]
-  const personal = alias === 'self'
+  const mine = myRole(alias)
+  const [name, label] = profiles[alias] || profiles.self
+  const personal = alias === 'self' || !!mine
   const currentRole = b.rights.senior
     ? 'Старший'
     : b.rights.admin
@@ -49,7 +66,7 @@ export function PhoneFrame({ children }: { children: ReactNode }) {
       >
         {personal ? <UserRound size={17} /> : <FlaskConical size={17} />}
         <span id="active-phone-profile">
-          {name}
+          {mine || name}
           {!personal && ' · ' + currentRole}
         </span>
         <strong>Сменить роль</strong>
@@ -71,6 +88,88 @@ export function PhoneRoles({
   previous?: PreviousRole
 }) {
   const { b, busy, route, switchRole } = useApp()
+  const [characters, setCharacters] = useState(false)
+  const alias = b.phoneRole!
+  const trying = myRole(alias)
+  const mainProfile = !b.training && b.rights.member && (alias === 'self' || trying)
+  const groupButtons = (title: string, rows: string[][]) => (
+    <section>
+      <h3>{title}</h3>
+      <div className="try-grid">
+        {rows.map(([id, name]) => {
+          const selected =
+            id === alias ||
+            (id === 'me-admin' && alias === 'me-tech') ||
+            (id === 'me-senior' && alias === 'me-senior-tech')
+          return (
+            <button
+              key={id}
+              type="button"
+              disabled={busy}
+              data-actor={id}
+              aria-pressed={selected}
+              onClick={() => (selected ? close() : void switchRole(id))}
+            >
+              {name}
+            </button>
+          )
+        })}
+      </div>
+    </section>
+  )
+  if (mainProfile && !characters) {
+    const senior = b.rights.senior
+    const tech = b.me.mediaTech
+    const adminType = senior ? 'me-senior' : 'me-admin'
+    const techType = senior ? 'me-senior-tech' : 'me-tech'
+    const current = b.rights.admin
+      ? (senior ? 'Старший админ' : 'Админ') + (tech ? ' Media Tech' : '')
+      : b.me.label === 'СО/ССФ'
+        ? 'ССФ'
+        : b.me.label
+    return (
+      <Modal title="Тестовые роли" close={close}>
+        <div className="role-options" aria-busy={busy}>
+          {error && <div role="alert">{error}</div>}
+          <div className="try-owner">
+            <UserRound size={19} />
+            <strong>
+              {b.me.profile?.first} · {trying || current}
+            </strong>
+          </div>
+          {groupButtons('Допуск', levels)}
+          {groupButtons('Админы', staff)}
+          {b.rights.admin && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={tech}
+              disabled={busy}
+              className="try-tech"
+              onClick={() => void switchRole(tech ? adminType : techType)}
+            >
+              Media Tech <span aria-hidden="true" />
+            </button>
+          )}
+          <p>Меняются права в этом окне. Твои заявки и действия в тестовом боте сохраняются.</p>
+          {trying && (
+            <button
+              className="button secondary"
+              type="button"
+              data-actor="self"
+              disabled={busy}
+              onClick={() => void switchRole('self')}
+            >
+              Вернуть мои права
+            </button>
+          )}
+          <button type="button" className="try-others" disabled={busy} onClick={() => setCharacters(true)}>
+            Сценарии с другими людьми <ChevronRight size={17} />
+          </button>
+        </div>
+      </Modal>
+    )
+  }
   const item = (id: string) => {
     const [name, role] = profiles[id]
     const current = b.phoneRole === id
@@ -106,6 +205,16 @@ export function PhoneRoles({
     <Modal title="Тестовые роли" close={close}>
       <div className="role-options" aria-busy={busy}>
         {error && <div role="alert">{error}</div>}
+        {mainProfile && (
+          <button
+            type="button"
+            className="role-shortcut"
+            disabled={busy}
+            onClick={() => setCharacters(false)}
+          >
+            К моим ролям <ChevronRight size={18} />
+          </button>
+        )}
         <div className="role-list">{item('self')}</div>
         {previous && (
           <button
@@ -119,7 +228,7 @@ export function PhoneRoles({
           </button>
         )}
         <p>У учебных профилей общие заявки. Личная анкета и брони хранятся отдельно.</p>
-        {b.phoneRole !== 'self' && !b.rights.senior && (booking || review) && (
+        {b.training && !b.rights.senior && (booking || review) && (
           <button
             type="button"
             disabled={busy}

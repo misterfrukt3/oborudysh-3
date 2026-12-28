@@ -1,0 +1,204 @@
+/** Try each access level on a single invited account and its own studio application. */
+import assert from 'node:assert/strict'
+import { chromium, webkit } from 'playwright'
+import {
+  origin,
+  engine,
+  phone,
+  tap,
+  screen,
+  title,
+  seen,
+  button,
+  switcher,
+  picker,
+  geometry,
+  noStaffTools,
+  startRegistration,
+} from './phone-bridge.mjs'
+
+const roles = [
+  { actor: 'me-trainee', name: 'Стажёр', level: 'Стажёр' },
+  { actor: 'me-manual', name: 'ССФ', level: 'СО/ССФ' },
+  { actor: 'me-member', name: 'Активист', level: 'Активист' },
+  { actor: 'me-head', name: 'Глава', head: true },
+  { actor: 'me-admin', name: 'Админ', staff: 'admin' },
+  { actor: 'me-senior', name: 'Старший админ', staff: 'senior' },
+]
+const eventName = 'Запись подкаста в личной брони'
+const bookingTitle = 'Студия 628 №1'
+
+async function confirmOwner(tab) {
+  const { p } = tab
+  await startRegistration(p, 'match')
+  const [response] = await Promise.all([
+    p.waitForResponse(
+      async (r) => r.url() === origin + '/api/v3/bootstrap' && r.ok() && (await r.json()).me.verified,
+    ),
+    tap(p, 'Подтвердить и войти'),
+  ])
+  await screen(p, 'home')
+  const boot = await response.json()
+  assert.equal(boot.phoneRole, 'self')
+  assert.equal(boot.me.id, tab.uid)
+  assert.equal(boot.demo, false)
+  assert.equal(boot.me.profile.level, 'Стажёр')
+  await noStaffTools(p)
+  return boot
+}
+
+async function createBooking(tab) {
+  const { p } = tab
+  await tap(p, p.locator('.launch-628'))
+  await title(p, 'Студия 628')
+  await tap(p, 'Завтра')
+  await p
+    .getByRole('button', { name: /Студия 628 · свободно/ })
+    .first()
+    .waitFor()
+  await p.getByLabel('Время · Начало', { exact: true }).fill('14:15')
+  await p.getByLabel('Время · Конец', { exact: true }).fill('15:15')
+  await tap(p, 'Далее')
+  await title(p, 'Бронь студии 628')
+  await p.locator('#field-title').fill(eventName)
+  await p.locator('#field-org').selectOption({ label: 'Media BMSTU' })
+  await tap(p, 'Отправить заявку')
+  await title(p, bookingTitle)
+  await seen(p, 'Ожидает согласования')
+  await noStaffTools(p)
+  assert.equal(tab.writes(), 1)
+}
+
+async function changeRole(tab, role) {
+  const { p } = tab
+  await geometry(p)
+  await tap(p, p.locator(switcher))
+  const dialog = p.locator(picker)
+  await dialog.waitFor()
+  const personal = dialog.locator('button[data-actor^="me-"]')
+  await personal.first().waitFor()
+  const rows = await personal.evaluateAll((items) =>
+    items.map((item) => ({ actor: item.dataset.actor, text: item.innerText })),
+  )
+  assert.deepEqual(
+    rows.map((row) => row.actor),
+    roles.map((item) => item.actor),
+  )
+  for (const [i, row] of rows.entries()) assert(row.text.includes(roles[i].name), row.actor)
+  const before = await p.locator('[data-phone-role]').getAttribute('data-phone-role')
+  const tech = dialog.getByRole('switch', { name: 'Media Tech' })
+  const wasAdmin = ['me-admin', 'me-tech', 'me-senior', 'me-senior-tech'].includes(before)
+  assert.equal(await tech.count(), wasAdmin ? 1 : 0)
+  if (wasAdmin) assert.equal(await tech.getAttribute('aria-checked'), String(before.includes('tech')))
+  if ((before === 'self' || before === 'me-tech') && !role.mediaTech)
+    await p.screenshot({
+      path: 'docs/результаты/роли/' + engine + '-access-' + before + '.png',
+      animations: 'disabled',
+    })
+  assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  const [reply] = await Promise.all([
+    p.waitForResponse((r) => r.url() === origin + '/api/v3/test-roles' && r.request().method() === 'POST'),
+    tap(p, role.useSwitch ? tech : dialog.locator('button[data-actor="' + role.actor + '"]')),
+  ])
+  assert.equal(reply.status(), 200, role.actor)
+  const { boot } = await reply.json()
+  assert.equal(boot.phoneRole, role.actor)
+  await dialog.waitFor({ state: 'hidden' })
+  await p.locator('[data-phone-role="' + role.actor + '"]').waitFor()
+  await geometry(p)
+  await tab.check()
+  return boot
+}
+
+async function verifyProfile(p, original, boot, role) {
+  const { actor, head = false, staff = 'none', level } = role
+  const admin = staff !== 'none'
+  assert.equal(boot.demo, false, actor)
+  assert.equal(boot.stage, 'member')
+  assert.equal(boot.me.id, original.me.id)
+  assert.equal(boot.me.username, original.me.username)
+  assert.equal(boot.me.verified, true)
+  const { level: current, ...identity } = boot.me.profile
+  const { level: initial, ...expected } = original.me.profile
+  assert.deepEqual(identity, expected, 'При смене роли изменились данные личной анкеты')
+  if (level) assert.equal(current, level, actor)
+  assert.equal(boot.me.head, head, actor)
+  assert.equal(boot.me.staff, staff, actor)
+  assert.equal(boot.me.mediaTech, !!role.mediaTech, actor)
+  assert.equal(boot.rights.admin, admin, actor)
+  assert.equal(boot.rights.senior, staff === 'senior', actor)
+  assert.equal(boot.rights.special, head || !!role.mediaTech, actor)
+  if (actor === 'self') {
+    assert.equal(current, initial)
+    assert.deepEqual(boot.rights, original.rights)
+  }
+  await tap(p, 'Профиль · ' + expected.first)
+  await title(p, 'Мой доступ')
+  await seen(p, '@' + original.me.username)
+  await seen(p, head || role.mediaTech ? 'Доступ открыт' : 'Доступ закрыт')
+  if (level || head) await seen(p, head ? 'Глава' : level)
+  if (admin) {
+    await tap(p, 'Админка')
+    await title(p, 'Админка')
+    await seen(p, 'Все заявки')
+    assert.equal(await p.getByText('Проверка анкет', { exact: true }).count(), staff === 'senior' ? 1 : 0)
+  } else await noStaffTools(p)
+}
+
+async function verifyBooking(tab, admin) {
+  const { p } = tab
+  await tap(p, 'Мои брони')
+  await title(p, 'Мои брони')
+  const [reply] = await Promise.all([
+    p.waitForResponse(
+      (r) => r.url() === origin + '/api/v3/rental/booking/1' && r.request().method() === 'GET',
+    ),
+    tap(p, p.getByRole('button').filter({ hasText: eventName })),
+  ])
+  assert.equal(reply.status(), 200)
+  const card = await reply.json()
+  assert.equal(card.mine, true)
+  assert.equal(card.title, eventName)
+  assert.equal(card.status, 'pending')
+  assert.equal(!!card.staff, admin)
+  await title(p, bookingTitle)
+  await seen(p, eventName)
+  if (admin) {
+    assert.equal(card.staff.owner.id, tab.uid)
+    await title(p, 'Работа команды')
+  } else await noStaffTools(p)
+  assert.equal(tab.writes(), 1)
+  await tab.check()
+}
+
+const browser = await { chromium, webkit }[engine].launch()
+try {
+  const tab = await phone(browser, 'owner', 320, 'dark')
+  const original = await confirmOwner(tab)
+  await createBooking(tab)
+  for (const role of [...roles, { actor: 'self' }]) {
+    const boot = await changeRole(tab, role)
+    await verifyProfile(tab.p, original, boot, role)
+    await verifyBooking(tab, boot.rights.admin)
+    console.log(engine, role.actor, '· свой профиль и своя бронь · OK')
+    if (boot.rights.admin) {
+      const techRole = {
+        actor: boot.rights.senior ? 'me-senior-tech' : 'me-tech',
+        staff: boot.me.staff,
+        useSwitch: true,
+        mediaTech: true,
+      }
+      const techBoot = await changeRole(tab, techRole)
+      await title(tab.p, bookingTitle)
+      await verifyProfile(tab.p, original, techBoot, techRole)
+      if (boot.rights.senior) {
+        const plain = await changeRole(tab, { ...role, useSwitch: true })
+        assert(!plain.me.mediaTech && !plain.rights.special && plain.rights.senior)
+      }
+    }
+  }
+  assert.equal(await button(tab.p, 'Админка').count(), 0)
+  console.log(engine, '· шесть ролей на одном профиле, своя бронь 628 и возврат исходных прав · OK')
+} finally {
+  await browser.close()
+}

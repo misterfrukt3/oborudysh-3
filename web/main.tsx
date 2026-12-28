@@ -721,7 +721,8 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
           : sameRoom && b.phoneRole === alias
             ? previous
             : undefined
-      installRole(chosen, target, priorRole)
+      const keepBooking = !b.training && !chosen.boot.training && /^booking\/[1-9]\d*$/.test(route)
+      installRole(chosen, target || (keepBooking ? route : undefined), priorRole)
     } catch (e) {
       gate.current = false
       setBusy(false)

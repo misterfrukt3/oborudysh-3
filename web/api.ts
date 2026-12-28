@@ -197,7 +197,7 @@ export async function personalSession(): Promise<RoleSession> {
 export function activatePhone({ boot, session }: RoleSession) {
   auth = { ...auth, account: boot.me.id, training: session || undefined }
   actor = session ? boot.phoneRole! : ''
-  demo = localClient || !!session
+  demo = localClient || !!(session && boot.training)
   selectStorage(session ? boot.training?.generation : undefined, actor)
   pending.clear()
 }

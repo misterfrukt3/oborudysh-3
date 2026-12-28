@@ -139,10 +139,18 @@ def command(c, method, path, b):
     hidden()
 
 
-def execute(c: Context, token, transport, csrf, method, path, body, key):
+def execute(c: Context, token, transport, csrf, method, path, body, key, role=None):
     auth.authenticate(c, token, transport, csrf if method != "GET" or transport != "memory" else None)
+    if role:
+        from .phone import preview
+
+        preview(c, role)
+        if method != "GET" and path.split("/")[:2] == ["people", str(c.uid)]:
+            raise Problem(403, "PREVIEW", "Верни свои права перед изменением своей учётной записи.")
     if method == "GET":
         data = read(c, path)
+        if role and path in ("bootstrap", "changes"):
+            data["phoneRole"] = role
         if transport == "phone" and path in ("bootstrap", "changes"):
             data["phoneRole"] = next(
                 name for name, actor in auth.ACTORS.items() if actor["id"] == c.me["telegram_id"]
