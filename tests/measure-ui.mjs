@@ -108,7 +108,7 @@ function probe() {
       return (
         !!main.querySelector('.rent-page') &&
         Array.from(main.querySelectorAll('h2')).some((h) => h.textContent === title) &&
-        (!submit || main.textContent.includes('Ожидает согласования'))
+        (!submit || main.querySelector('.bk-detail-head')?.textContent.includes('На проверке'))
       )
     }
     function frame() {
@@ -298,7 +298,8 @@ async function trial(browser, config) {
     data.archiveRestored = true
     await hit('Главная', { screen: 'home' })
     await hit(page.locator('.launch-626'))
-    await hit(page.locator('[data-day="2027-01-26"]'))
+    await hit('Следующая неделя')
+    await hit(page.locator('[data-studio-day="2027-01-26"]'))
     await hit(button(/Студия 626 · свободно 09:00/))
     await page.getByLabel('Время · Конец').fill('15:00')
     await hit('Далее')
