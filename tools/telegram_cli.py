@@ -159,13 +159,15 @@ def show_status(info):
 
 
 def switch_live(info):
-    print("Для обновления введи действующий токен этого же бота.")
-    print("После проверки прежний адрес закроется. Анкеты сохранятся. Пустой ввод отменит обновление.")
+    reconnect = info.get("build") == BUILD
+    print("Для смены адреса введи действующий токен этого же бота.")
+    print("После проверки прежний адрес и неиспользованные приглашения перестанут действовать.")
+    print("Анкеты сохранятся. Пустой ввод отменит операцию.")
     token = read_token()
     if not token:
         print("Стенд и приглашения оставлены без изменений.")
         return None
-    print("Проверяю подключение перед сменой версии…", flush=True)
+    print("Проверяю подключение перед сменой адреса…", flush=True)
     asyncio.run(check_switch(token, info["name"]))
     stopped(expected=info)
     next_stand = ensure()
@@ -174,7 +176,10 @@ def switch_live(info):
     result = rpc("activate", name=info["name"], token=token)
     if not result.get("error"):
         print("Запущена версия", BUILD)
-        show_status(result)
+        if reconnect:
+            print("Адрес изменился. Через минуту проверь ./telegram.sh check.")
+        else:
+            show_status(result)
         print("Если уже входил, открой приложение из обновлённого меню или отправь /start боту.")
     return result
 
@@ -248,7 +253,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument(
         "action",
-        choices=["start", "status", "check", "stop", "open", "invite", "roles"],
+        choices=["start", "status", "check", "stop", "open", "invite", "roles", "reconnect"],
         default="open",
         nargs="?",
     )
@@ -276,6 +281,25 @@ def main():
         p.error("Лишний аргумент.")
     if args.action == "check":
         return check_online(status())
+    if args.action == "reconnect":
+        current = status()
+        if (
+            not current
+            or not current.get("live")
+            or current.get("build") != BUILD
+            or current.get("fault")
+        ):
+            raise SystemExit(
+                "Нужен работающий тестовый бот текущей версии. Проверь ./telegram.sh status."
+            )
+        if not sys.stdin.isatty():
+            raise SystemExit("Для скрытого ввода запусти ./telegram.sh reconnect в Терминале Mac.")
+        # Reuse the checked switch, even for this build. Never issue another
+        # invite command or display the temporary links returned on activation.
+        answer = switch_live(current)
+        if answer and answer.get("error"):
+            raise SystemExit(answer["error"])
+        return
     if args.action == "stop":
         stopped()
         print("Тестовый туннель остановлен.")

@@ -78,6 +78,7 @@ def setup_cli(tmp_path, monkeypatch):
             factory=factory,
             bot=fake,
             key=key,
+            old=old,
             now=now,
             updated=updated,
             prompt=prompt,
@@ -232,3 +233,55 @@ def test_local_role_control_ignores_invalid_application_numbers(setup_cli, monke
         cli.main()
     control.assert_not_called()
     cli.getpass.getpass.assert_not_called()
+
+
+def test_reconnect_current_version_without_disclosing_links(setup_cli, monkeypatch, capsys):
+    s = setup_cli
+    s.now["build"] = s.old["build"] = cli.BUILD
+    monkeypatch.setattr(cli.sys, "argv", ["telegram_cli", "reconnect"])
+    cli.main()
+    s.bot.get_me.assert_awaited_once()
+    s.bot.get_webhook_info.assert_awaited_once()
+    s.bot.session.close.assert_awaited_once()
+    assert s.history == ["stop", "migrate", "activate"]
+    out = capsys.readouterr().out
+    assert "./telegram.sh check" in out
+    assert all(x not in out for x in (s.key, "https://", "local-match", "local-manual", "local-nick"))
+    verify(s.path, len(migrations()), sessions=0, initial=3)
+
+
+@pytest.mark.parametrize(
+    "reason", ["missing", "idle", "legacy", "fault", "no_tty", "cancel", "different", "replaced"]
+)
+def test_reconnect_does_not_change_other_stands(setup_cli, monkeypatch, reason):
+    s = setup_cli
+    monkeypatch.setattr(cli.sys, "argv", ["telegram_cli", "reconnect"])
+    if reason != "legacy":
+        s.now["build"] = cli.BUILD
+    if reason == "missing":
+        s.now.clear()
+    elif reason == "idle":
+        s.now["live"] = False
+    elif reason == "fault":
+        s.now["fault"] = "busy"
+    elif reason == "no_tty":
+        monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False)
+    elif reason == "cancel":
+        s.prompt.return_value = ""
+    elif reason == "different":
+        s.bot.id += 1
+    elif reason == "replaced":
+        s.bot.get_webhook_info.side_effect = lambda: (
+            s.now.update(origin="https://changed.invalid") or SimpleNamespace(url="")
+        )
+    if reason == "cancel":
+        cli.main()
+    else:
+        with pytest.raises(SystemExit):
+            cli.main()
+    if reason not in ("cancel", "different", "replaced"):
+        s.prompt.assert_not_called()
+    if reason not in ("different", "replaced"):
+        s.factory.assert_not_called()
+    assert not s.history and not snapshots(s.path)
+    verify(s.path, 3, sessions=1, initial=3)
