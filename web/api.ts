@@ -300,18 +300,22 @@ export async function command(
   body: object,
   method = 'POST',
   keepalive = false,
+  track?: (key: string) => void,
 ): Promise<Receipt> {
   const account = auth
   const raw = JSON.stringify([auth.account, method, path, body])
   // pagehide sends must reach fetch synchronously. A normal write waits for a stable
   // fingerprint first, so that a lost response and a reload preserve its operation key.
-  const durable = !keepalive && !!crypto.subtle
+  // The cart journals the key with its mutable local copy. Its next edit can
+  // have a different body, so recovery by a fingerprint would miss that write.
+  const durable = !keepalive && !track && !!crypto.subtle
   const signature = durable ? await fingerprint(raw) : raw
   if (auth !== account) throw new ApiError(401, 'SESSION', 'Сеанс изменился.')
   const slot = durable ? retryPrefix() + signature : ''
   const previous = slot ? lookup(slot) : undefined
   const key = pending.get(signature) || previous?.key || uid()
   pending.set(signature, key)
+  track?.(key)
   const kind = path === '/rental/bookings' ? String((body as { kind?: string }).kind) : 'action'
   if (slot) remember(slot, { key, kind, draft: kind === 'action' ? undefined : await draftStamp(kind) })
   const remove = () => {
@@ -344,7 +348,7 @@ export async function command(
     return result
   } catch (e) {
     const err = asError(e)
-    if (err.status >= 400 && err.status < 500 && err.status !== 401) remove()
+    if (track || (err.status >= 400 && err.status < 500 && err.status !== 401)) remove()
     throw err
   }
 }

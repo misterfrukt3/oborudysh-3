@@ -19,6 +19,17 @@ export type Cart = Period & {
   linked?: number | null
   kit?: number | null
 }
+// A time range or a catalog permission filter alone isn't an application.
+// Never discard entered event details or an explicit link to a studio.
+export const cartDraft = (cart?: Cart | null): Cart | null =>
+  cart &&
+  (Object.keys(cart.items || {}).length ||
+    cart.linked ||
+    cart.title?.trim() ||
+    cart.note?.trim() ||
+    cart.purpose)
+    ? cart
+    : null
 export type CartSnapshot = { version: number; data: Cart | null; updated: string | null; expires?: string }
 export type Model = {
   id: number

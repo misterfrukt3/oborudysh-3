@@ -16,6 +16,7 @@ import {
   type Booking as BookingData,
   type Brief,
   type CartSnapshot,
+  cartDraft,
   type Counters,
   type Kind,
   type Period,
@@ -492,13 +493,20 @@ function ComposeCopy({ r, close, path }: { r: Booking; close: () => void; path: 
   const { send, go, b, busy } = useApp()
   const { data: d, error, retry } = useLoad<CartSnapshot>('/rental/draft', b.revision)
   const [warning, warn] = useState('')
+  const existing = cartDraft(d?.data)
+  const [source] = useState(r.version)
+  const [target, pin] = useState<number>()
+  useEffect(() => {
+    if (d && target === undefined) pin(d.version)
+  }, [d?.version, target])
+  const changed = source !== r.version || (target !== undefined && target !== d?.version)
   const repeat = r.kind === 'equipment'
   const write = async (keep: boolean) => {
-    if (!d) return
+    if (!d || changed) return
     const cart = repeat
       ? { ...initialCart(), items: r.items }
       : {
-          ...(keep && d.data ? d.data : initialCart()),
+          ...(keep && existing ? existing : initialCart()),
           title: r.title,
           org: r.org,
           start: r.start,
@@ -519,21 +527,32 @@ function ComposeCopy({ r, close, path }: { r: Booking; close: () => void; path: 
     <Modal title={repeat ? 'Повторить состав?' : 'Подготовить корзину?'} close={() => !busy && close()}>
       {!d ? (
         <Loading error={error} retry={retry} />
+      ) : changed ? (
+        <>
+          <Notice tone="error">Заявка или корзина изменилась. Проверь данные и открой выбор заново.</Notice>
+          <Button kind="secondary" onClick={close}>
+            Не менять
+          </Button>
+        </>
       ) : (
         <>
-          {d.data && <Notice>Уже есть черновик. Выбери, что с ним сделать.</Notice>}
+          {existing && <Notice>Уже есть черновик. Выбери, что с ним сделать.</Notice>}
           <p>
             {repeat
               ? 'Скопируем только модели и количество. Условия и номера останутся в прежней заявке.'
               : 'Перенесём название, организацию и время студии. Оборудование резервируется отдельно при отправке.'}
           </p>
-          {!repeat && d.data && (
+          {!repeat && existing && (
             <Button disabled={busy} onClick={() => void write(true)}>
               Сохранить текущий состав
             </Button>
           )}
-          <Button disabled={busy} kind={d.data ? 'secondary' : 'primary'} onClick={() => void write(false)}>
-            {d.data ? 'Заменить черновик' : 'Продолжить'}
+          <Button
+            disabled={busy}
+            kind={existing ? 'secondary' : 'primary'}
+            onClick={() => void write(false)}
+          >
+            {existing ? 'Заменить черновик' : 'Продолжить'}
           </Button>
           <Button disabled={busy} kind="plain" onClick={close}>
             Не менять

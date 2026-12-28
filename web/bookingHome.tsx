@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowUpRight,
   CalendarRange,
@@ -12,6 +12,7 @@ import { Button, Modal, Notice, Tag, useApp, useLoad, date } from './ui'
 import {
   type Brief,
   type CartSnapshot,
+  cartDraft,
   type Counters,
   type Visit,
   kinds,
@@ -73,14 +74,22 @@ export function SummaryCard({ row: r, unread = 0 }: { row: Brief; unread?: numbe
 }
 
 export function BookingSummary() {
-  const { go, b, busy, send } = useApp()
-  const [confirm, show] = useState(false)
+  const { go, b, busy, send, toast } = useApp()
+  const [confirm, show] = useState<number | null>(null)
   const { data, error } = useLoad<{ items: Brief[]; total: number; draft: CartSnapshot; board?: number }>(
     '/rental',
     b.revision,
   )
   const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
-  const d = data?.draft.data
+  const d = cartDraft(data?.draft.data)
+  const amount = qty(d?.items || {})
+  const version = data?.draft.version
+  useEffect(() => {
+    if (confirm !== null && version !== confirm) {
+      show(null)
+      if (d) toast('Черновик изменился. Проверь состав перед удалением.')
+    }
+  }, [version, confirm])
   return (
     <>
       {error && <Notice tone="error">{error}</Notice>}
@@ -93,23 +102,23 @@ export function BookingSummary() {
               type="button"
               className="round"
               aria-label="Удалить черновик"
-              onClick={() => show(true)}
+              onClick={() => show(data.draft.version)}
             >
               <Trash2 size={19} />
             </button>
           </div>
           <h2>{d.title || 'Корзина'}</h2>
           <p>
-            {period(d)} · {qty(d.items)} шт.
+            {period(d)} · {amount ? amount + ' шт.' : 'Осталось выбрать технику'}
           </p>
           <small>Изменён {date(data.draft.updated)}</small>
           <Button onClick={() => go('gear-cart')} arrow>
             Продолжить
           </Button>
-          {confirm && (
-            <Modal title="Удалить черновик?" close={() => !busy && show(false)}>
+          {confirm !== null && confirm === version && (
+            <Modal title="Удалить черновик?" close={() => !busy && show(null)}>
               <p>Состав, время и детали будут удалены на всех устройствах.</p>
-              <Button kind="secondary" disabled={busy} onClick={() => show(false)}>
+              <Button kind="secondary" disabled={busy} onClick={() => show(null)}>
                 Оставить
               </Button>
               <Button
@@ -119,11 +128,11 @@ export function BookingSummary() {
                   if (
                     await send(
                       '/rental/draft',
-                      { version: data.draft.version, data: null },
+                      { version: confirm, data: null },
                       { method: 'PUT', message: 'Черновик удалён' },
                     )
                   )
-                    show(false)
+                    show(null)
                 }}
               >
                 Удалить

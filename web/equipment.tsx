@@ -5,6 +5,7 @@ import {
   type Booking,
   type Cart,
   type CartSnapshot,
+  cartDraft,
   type Kit,
   type Model,
   type Period,
@@ -358,11 +359,15 @@ function GearForm({
         ? 'Правка заявки №' + original.displayNo
         : state.state === 'saving'
           ? 'Сохраняем состав…'
-          : state.state === 'saved'
-            ? 'Черновик сохранён'
-            : server.updated
-              ? 'Изменён ' + date(server.updated)
-              : 'Без резерва до отправки'}
+          : !cartDraft(d)
+            ? d.start || d.end
+              ? 'Срок останется в этой вкладке. Добавь технику, чтобы сохранить черновик.'
+              : 'Без резерва до отправки'
+            : state.state === 'saved'
+              ? 'Черновик сохранён'
+              : server.updated
+                ? 'Изменён ' + date(server.updated)
+                : 'Без резерва до отправки'}
     </small>
   )
   const cartCta = (

@@ -244,6 +244,26 @@ async def test_offers_transfer_and_contact(env):
     assert set((await see(m, r))["reconfirm"]) == {"opener", "receiver"}
 
 
+async def test_cart_delete_replay_cannot_clear_a_newer_shoot_or_restore_a_deleted_cart(env):
+    first, second = await env.actor("member"), await env.actor("member")
+    path = "/rental/draft"
+    cart = {"version": 0, "data": {"items": {"1": 1}}}
+    saved = await first.cmd(path, cart, method="PUT")
+    key = uuid4().hex
+    deletion = {"version": saved["version"], "data": None}
+    receipt = await second.cmd(path, deletion, key=key, method="PUT")
+    assert receipt["version"] == saved["version"] + 1
+    await first.cmd(path, {**cart, "version": saved["version"]}, 409, method="PUT")
+    assert (await first.get(path))["data"] is None
+    newer = {"version": receipt["version"], "data": {"items": {"2": 1}, "title": "Интервью"}}
+    created = await first.cmd(path, newer, method="PUT")
+    assert await first.cmd(path, deletion, key=key, method="PUT") == receipt
+    await second.cmd(path, deletion, 409, method="PUT")
+    snapshot = await second.get(path)
+    assert snapshot["version"] == created["version"] and snapshot["data"] == newer["data"]
+    assert (await first.get("/rental"))["draft"] == snapshot
+
+
 async def test_levels_draft_tombstone_kit_owner_and_emoji_limit(env):
     m, a, h = await asyncio.gather(*(env.actor(x) for x in ("member", "admin", "head")))
     await reserve(a, order(items={"15": 1}, responsible=True), 403)

@@ -305,7 +305,42 @@ async function scenario(browser, engine, width, theme) {
     assert.equal(studioWrites, 1, 'Ровно одна отправка итогового интервала')
     await check(p, '13-studio-card', true)
     await hit(p, 'Подобрать оборудование')
+    if (tag === 'webkit-1366-dark' || tag === 'chromium-320-light') {
+      // Changing the destination while a copy dialog is open invalidates the first choice.
+      await locate(p, 'Продолжить').waitFor()
+      const other = await page('member#model/1')
+      const writeOther = async (name) => {
+        const [response] = await Promise.all([
+          other.waitForResponse(
+            (r) => r.url().endsWith('/api/v3/rental/draft') && r.request().method() === 'PUT',
+          ),
+          locate(other, name).press('Enter'),
+        ])
+        assert.equal(response.status(), 200)
+        return response.request().postDataJSON().data
+      }
+      assert.deepEqual((await writeOther('Добавить в корзину · Sony α7 IV')).items, { 1: 1 })
+      await p.bringToFront()
+      await seen(p, 'Заявка или корзина изменилась. Проверь данные и открой выбор заново.')
+      assert.equal(await locate(p, 'Продолжить').count(), 0)
+      assert.equal(await locate(p, 'Заменить черновик').count(), 0)
+      await hit(p, 'Не менять')
+      await other.bringToFront()
+      await hit(other, 'Корзина · 1')
+      assert.equal(await writeOther('Уменьшить · Sony α7 IV'), null)
+      await p.bringToFront()
+      await hit(p, 'Подобрать оборудование')
+    }
+    const linkedDraft = p.waitForResponse(
+      (r) => r.url().endsWith('/api/v3/rental/draft') && r.request().method() === 'PUT',
+    )
     await hit(p, 'Продолжить')
+    const copy = await linkedDraft
+    assert.equal(copy.status(), 200)
+    const linked = copy.request().postDataJSON().data
+    assert(linked.linked)
+    assert.deepEqual(linked.items, {})
+    assert.equal(linked.title, 'Разговор с гостем')
     await title(p, 'Техника')
     await p.locator('.model-tile').first().waitFor()
     await p
