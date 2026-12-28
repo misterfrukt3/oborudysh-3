@@ -69,7 +69,7 @@ for (const [engine, browserType, width, scheme] of [
     await p.getByRole('heading', { name: 'Подтвердить профиль' }).waitFor()
     await p.waitForFunction(() => document.querySelector('#image').naturalWidth === 1366)
     assert.deepEqual(errors, [])
-    console.log('✓', engine, '· 14 ролей, 52 снимка и оба локальных маршрута')
+    console.log('✓', engine, '· 14 тестовых аккаунтов, 52 снимка и оба локальных маршрута')
   } finally {
     await browser.close()
   }

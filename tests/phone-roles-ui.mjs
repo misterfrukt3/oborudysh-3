@@ -70,7 +70,7 @@ async function exerciseRoles(owner) {
     assert((await p.locator(switcher).innerText()).includes(label), id)
     if (id === 'tech') await saveView(p, 'tech')
   }
-  console.log(engine, '· восемь ролей и проверка срока входа · OK')
+  console.log(engine, '· смена учебных профилей, доступ Media Tech и проверка срока входа · OK')
   for (const id of ['auto', 'nick', 'duplicate', 'new']) {
     await choose(owner, id, 'intro')
     await startRegistration(p, id === 'auto' ? 'match' : 'manual')
