@@ -235,14 +235,19 @@ export function Profile() {
             <ThemeSwitch />
             {b.rights.admin && (
               <label className="field">
-                Стартовый экран
+                {b.phoneRole?.startsWith('me-') ? 'Стартовый экран на время примерки' : 'Стартовый экран'}
                 <select
                   value={b.me.start}
                   onChange={(e) =>
                     void send(
                       '/me/preferences',
                       { version: b.me.version, start: e.target.value },
-                      { method: 'PUT', message: 'Стартовый экран сохранён' },
+                      {
+                        method: 'PUT',
+                        message: b.phoneRole?.startsWith('me-')
+                          ? 'До смены роли'
+                          : 'Стартовый экран сохранён',
+                      },
                     )
                   }
                 >

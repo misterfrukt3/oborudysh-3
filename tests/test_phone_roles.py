@@ -10,7 +10,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from test_gateway import HEADERS, NOW, ORIGIN, USER, FakeBot, tg_login
 from test_independent_access import DECISION, FORM, REGISTER, accept_rules
 
-from app import auth
+from app import auth, people
 from app.common import Problem
 from app.http import STORE, create_app
 from app.phone import PhoneRoles
@@ -30,12 +30,12 @@ class Session:
     def child(self, token):
         return Session(self.client, {**self.headers, TRAINING: token})
 
-    async def request(self, path, body=None, *, expected=200, key=None):
+    async def request(self, path, body=None, *, expected=200, key=None, method=None):
         headers = self.headers.copy()
         if body is not None:
             headers["Idempotency-Key"] = key or uuid4().hex
         async with self.client.request(
-            "GET" if body is None else "POST",
+            method or ("GET" if body is None else "POST"),
             API + path,
             headers=headers,
             json=body,
@@ -671,3 +671,59 @@ async def test_personal_senior_decision_persists_but_the_grant_does_not(phone):
     await p.get(path, 404)
     assert (await p.get())["me"] == original["me"]
     assert not phone.gateway.bot.messages
+
+
+@pytest.mark.parametrize("view_blocked", [False, True])
+async def test_restoring_owner_does_not_restore_an_old_preview(phone, view_blocked):
+    original = await verified_owner(phone)
+    uid = original["me"]["id"]
+    session = await phone.parent.select("me-senior")
+    await session.get("/applications")
+
+    def change(c, action):
+        c.signed_in(c.one("SELECT user_id FROM grants WHERE staff='senior'")[0])
+        return people.manage(
+            c, uid, {"version": c.user(uid)["version"], "action": action, "reason": "Проверка доступа"}
+        )
+
+    await phone.store.call(change, "archive")
+    if view_blocked:
+        await session.get("/changes", 401)
+    await phone.store.call(change, "restore")
+    await session.get("/applications", 401)
+    await phone.parent.get("/applications", 403)
+    fresh = await phone.parent.select("me-senior")
+    await fresh.get("/applications")
+    await session.get("/applications", 401)
+
+
+async def test_me_role_start_is_temporary_and_retry_does_not_change_it(phone):
+    original = await verified_owner(phone)
+    me = original["me"]
+    other = await login(phone)
+    role = await phone.parent.select("me-senior")
+    first = uuid4().hex
+
+    async def choose(page, key=None):
+        return await role.request(
+            "/me/preferences", {"version": me["version"], "start": page}, method="PUT", key=key
+        )
+
+    receipt = await choose("settings", first)
+    assert (await role.get())["me"]["start"] == "settings"
+    await choose("queue")
+    assert await choose("settings", first) == receipt
+    assert (await role.get())["me"]["start"] == "queue"
+    assert (await other.get())["me"]["start"] == me["start"]
+    await role.write(
+        f"/people/{me['id']}/actions",
+        {"action": "rights", "staff": "senior", "version": me["version"]},
+        expected=403,
+    )
+    await phone.parent.select("self")
+    saved = await phone.store.snapshot(
+        lambda c: tuple(c.one("SELECT start_page,version FROM users WHERE id=?", me["id"]))
+    )
+    assert saved == (me["start"], me["version"])
+    resumed = await phone.parent.select("me-senior")
+    assert (await resumed.get())["me"]["start"] == me["start"]

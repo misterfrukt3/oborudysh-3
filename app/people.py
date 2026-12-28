@@ -39,6 +39,9 @@ def preferences(c, b):
     require_version(b, c.me["version"])
     if b.get("start") not in starts(c):
         deny()
+    if c.preview_user is not None:
+        # Keep a rehearsal's choice in the temporary role, never in users.
+        return {"version": c.me["version"]}
     c.sql("UPDATE users SET start_page=?,version=version+1 WHERE id=?", b["start"], c.uid)
     c.changed()
     return {"version": c.me["version"] + 1}

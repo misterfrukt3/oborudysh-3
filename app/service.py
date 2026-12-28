@@ -142,15 +142,13 @@ def command(c, method, path, b):
 def execute(c: Context, token, transport, csrf, method, path, body, key, role=None):
     auth.authenticate(c, token, transport, csrf if method != "GET" or transport != "memory" else None)
     if role:
-        from .phone import preview
-
-        preview(c, role)
+        role.apply(c)
         if method != "GET" and path.split("/")[:2] == ["people", str(c.uid)]:
             raise Problem(403, "PREVIEW", "Верни свои права перед изменением своей учётной записи.")
     if method == "GET":
         data = read(c, path)
         if role and path in ("bootstrap", "changes"):
-            data["phoneRole"] = role
+            data["phoneRole"] = role.alias
         if transport == "phone" and path in ("bootstrap", "changes"):
             data["phoneRole"] = next(
                 name for name, actor in auth.ACTORS.items() if actor["id"] == c.me["telegram_id"]
@@ -186,4 +184,7 @@ def execute(c: Context, token, transport, csrf, method, path, body, key, role=No
         packed(result),
         c.now,
     )
+    if role and path == "me/preferences":
+        # A replay returns above. It must not replace a more recent selection.
+        role.start = body["start"]
     return result

@@ -92,7 +92,7 @@ async function changeRole(tab, role) {
   if (wasAdmin) assert.equal(await tech.getAttribute('aria-checked'), String(before.includes('tech')))
   if ((before === 'self' || before === 'me-tech') && !role.mediaTech)
     await p.screenshot({
-      path: 'docs/результаты/роли/' + engine + '-access-' + before + '.png',
+      path: 'docs/результаты/роли/' + engine + '-access-' + before + '-' + p.viewportSize().width + '.png',
       animations: 'disabled',
     })
   assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
@@ -171,6 +171,39 @@ async function verifyBooking(tab, admin) {
   await tab.check()
 }
 
+async function previewSettings(original) {
+  const tab = await phone(browser, 'owner', 390, 'light', true)
+  const { p } = tab
+  await screen(p, 'home')
+  const role = roles.find((r) => r.actor === 'me-senior')
+  const boot = await changeRole(tab, role)
+  assert.equal(boot.me.id, original.me.id)
+  await tap(p, 'Профиль · ' + original.me.profile.first)
+  const select = p.getByLabel('Стартовый экран на время примерки')
+  const [saved] = await Promise.all([
+    p.waitForResponse(
+      async (r) =>
+        r.url() === origin + '/api/v3/bootstrap' && r.ok() && (await r.json()).me.start === 'queue',
+    ),
+    select.selectOption('queue'),
+  ])
+  assert.equal((await saved.json()).phoneRole, 'me-senior')
+  assert.equal(await select.inputValue(), 'queue')
+  await p.setViewportSize({ width: 1366, height: 840 })
+  const restored = await changeRole(tab, { actor: 'self' })
+  assert.equal(restored.me.start, original.me.start)
+  await noStaffTools(p)
+  const fresh = await changeRole(tab, role)
+  assert.equal(fresh.me.start, original.me.start)
+  await title(p, 'Админка')
+  await p.reload()
+  await screen(p, 'home')
+  await p.locator('[data-phone-role="self"]').waitFor()
+  await noStaffTools(p)
+  await tab.check(2)
+  console.log(engine, '· светлая тема, временная стартовая страница, ПК и сброс при перезагрузке · OK')
+}
+
 const browser = await { chromium, webkit }[engine].launch()
 try {
   const tab = await phone(browser, 'owner', 320, 'dark')
@@ -198,6 +231,7 @@ try {
     }
   }
   assert.equal(await button(tab.p, 'Админка').count(), 0)
+  await previewSettings(original)
   console.log(engine, '· шесть ролей на одном профиле, своя бронь 628 и возврат исходных прав · OK')
 } finally {
   await browser.close()

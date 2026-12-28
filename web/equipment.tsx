@@ -290,13 +290,16 @@ function GearForm({
       {error && <Notice tone="error">{error}</Notice>}
     </>
   )
+  // A background check of exactly the same basket must not swallow a tap.
+  // The write validates availability again inside the booking transaction.
+  const checkingSelection = query.pending && !query.rechecking
   const commit = async () => {
     if (guard.current || busy || locked || state.state === 'conflict') return
     if (stale) {
       warn('Сначала сравни изменения. Твоя правка ещё не отправлена.')
       return
     }
-    if (!validTime || !amount || bad || query.pending || query.error || data?.error) {
+    if (!validTime || !amount || bad || checkingSelection || query.error || data?.error) {
       warn('Проверь время и наличие техники в корзине.')
       return
     }
@@ -834,7 +837,8 @@ function GearForm({
                   !amount ||
                   bad ||
                   !!data.error ||
-                  query.pending ||
+                  checkingSelection ||
+                  !!query.error ||
                   !validTime ||
                   state.state === 'conflict'
                 }

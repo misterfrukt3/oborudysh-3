@@ -14,6 +14,7 @@ import re
 import secrets
 import tempfile
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import access, auth, registration, safety
@@ -43,6 +44,23 @@ def preview(c, role):
     if role in LEVELS:
         view["profile"] = packed({**json.loads(view["profile"]), "level": LEVELS[role]})
     c.me = c.preview_user = view
+
+
+@dataclass(slots=True)
+class Preview:
+    handle_hash: str
+    alias: str
+    user_version: int
+    start: str | None = None
+
+    def apply(self, c):
+        # Recheck the version inside the read/write transaction itself. Archiving,
+        # restoring and changing grants all advance the real account version.
+        if self.user_version != c.me["version"] or not access.rights(c)["member"]:
+            raise Problem(401, "ROLE_SESSION", "Доступ изменился. Вернись в свой профиль.")
+        preview(c, self.alias)
+        if self.start is not None:
+            c.me["start_page"] = self.start
 
 
 def invited(c, tid):
@@ -172,7 +190,7 @@ class PhoneRoles:
         self.owner = None
         # Indexed by a digest of the parent session. Different WebViews can
         # use different roles and a restart discards all temporary access.
-        self.previews = {}
+        self.previews: dict[str, Preview] = {}
         if self.file.exists() and not self.file.is_symlink():
             try:
                 entry = json.loads(self.file.read_bytes())
@@ -237,6 +255,8 @@ class PhoneRoles:
             return None
         owner = self.owner
         permitted = await store.snapshot(authenticate_owner, owner, *params[:4], personal)
+        if not permitted:
+            self.previews.pop(digest("phone:" + params[0]), None)
         return permitted if self.owner is owner else None
 
     async def switch(self, store, params):
@@ -268,7 +288,7 @@ class PhoneRoles:
                     handle = secrets.token_urlsafe(32)
                     if len(self.previews) >= 128:
                         del self.previews[next(iter(self.previews))]
-                    self.previews[key] = (digest(handle), alias)
+                    self.previews[key] = Preview(digest(handle), alias, granted["me"]["version"])
                 return {"boot": granted, "session": handle}
             if not self.room:
                 from .http import worker
@@ -284,8 +304,8 @@ class PhoneRoles:
         binding = "phone:" + params[0]
         if handle and await self.check(store, params):
             selected = self.previews.get(digest(binding))
-            if selected and hmac.compare_digest(selected[0], digest(handle)):
-                return store, (*params, selected[1])
+            if selected and hmac.compare_digest(selected.handle_hash, digest(handle)):
+                return store, (*params, selected)
             if not selected and self.room:
                 return self.room, (handle, "phone", binding, *params[3:])
         raise Problem(401, "ROLE_SESSION", "Тестовая роль недоступна. Вернись в свой профиль.")
