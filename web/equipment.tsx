@@ -275,6 +275,7 @@ function GearForm({
     else navigate('gear-details')
   }
   const tile = (m: Model, hint?: CompatibilityHint) => {
+    const photo = modelPhoto(m)
     const count = d.items[m.id] || 0
     const quick = !count && !(m.allowed && !m.available && validTime)
     const quantity = (
@@ -291,7 +292,13 @@ function GearForm({
         <div className="gear-picture">
           <button className="model-open" aria-label={'Открыть · ' + m.name} onClick={() => open(m)}>
             <span className="model-art">
-              <img alt="" loading="lazy" decoding="async" src={modelPhoto(m)} />
+              <img
+                alt=""
+                loading="lazy"
+                decoding="async"
+                src={photo}
+                title={photo.startsWith('/art/equipment-') ? 'Иллюстрация' : undefined}
+              />
               {!!count && (
                 <span className="gear-picked">
                   <Check size={16} aria-hidden="true" />
@@ -878,6 +885,9 @@ function GearForm({
               <div className="panel stack gear-product-main">
                 <div className="model-art big">
                   <img alt="" src={modelPhoto(active)} />
+                  {modelPhoto(active).startsWith('/art/equipment-') && (
+                    <span className="art-note">Иллюстрация</span>
+                  )}
                 </div>
                 <h2>{active.name}</h2>
                 <p className="gear-product-caption">

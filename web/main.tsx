@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { flushSync } from 'react-dom'
 import { PhoneFrame, PhoneRoles, PhoneSwitch, type PreviousRole } from './phoneRoles'
 import { saveBeforeSwitch } from './tabStorage'
+import { settingsPath } from './settingsRoutes'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowRight,
@@ -58,7 +59,7 @@ const taskPath =
   /^(day(\/\d{4}-\d\d-\d\d(\/(\d+|issue|receive))?)?|tasks(\/\d{4}-\d\d-\d\d)?|desk|week|state|orders(\/(first|repeat|check|priority|unclaimed|pending|correction|approved))?|search(\/person\/\d+)?|board)$/
 const reportPath = /^(reports|scores|digest|deliveries|reminders|inbox)$/
 const rentPath =
-  /^(catalog|gear-time|gear-cart|gear-details|kits|model\/\d+|studio\/(626|628)(\/details)?|mine|archive|booking\/\d+|amend\/\d+(?:\/time)?|schedule)$/
+  /^(catalog|gear-time|gear-cart|gear-details|kits|model\/\d+|studio\/(626|628)(\/details)?|mine|archive|booking\/\d+|amend\/\d+(?:\/time)?|schedule(\/(equipment|626|628))?)$/
 const publicTalk = /^(ask|talk(\/(mine|\d+))?)$/
 const staffArea =
   /^(queue|review|people|settings|sync|schedule|training|admin|inventory|reports|scores|tasks|orders|desk|day|deliveries|reminders|digest|week|state|search|problems|work-settings|broadcasts)(\/|$)/
@@ -397,7 +398,12 @@ function safeRoute(b: Boot, want: string): string {
     return b.stage === 'waiting' && want === 'correct' && a?.status !== 'approved' ? 'correct' : 'entry'
   if (want === 'training') return b.training && demo && !reviewer && b.rights.senior ? 'training' : 'home'
   if (!want || want === 'entry') return b.me.start
-  if (/^(schedule|work-settings|broadcasts|reports|scores|deliveries|reminders)$/.test(want))
+  if (
+    settingsPath(want) ||
+    /^(schedule(\/(equipment|626|628))?|work-settings|broadcasts|reports|scores|deliveries|reminders)$/.test(
+      want,
+    )
+  )
     return b.rights.senior ? want : 'home'
   if (
     b.rights.admin &&
@@ -421,10 +427,7 @@ function safeRoute(b: Boot, want: string): string {
     return want
   if (want === 'application/' + a?.number && a) return 'status'
   if ((want === 'admin' || /^people(\/\d+)?$/.test(want)) && b.rights.admin) return want
-  if (
-    /^(queue(\/(registration|change))?|review\/\d+|settings|settings\/sync|sync|sync\/check)$/.test(want) &&
-    b.rights.senior
-  )
+  if (/^(queue(\/(registration|change))?|review\/\d+|sync|sync\/check)$/.test(want) && b.rights.senior)
     return want
   return 'home'
 }
@@ -437,8 +440,12 @@ function parent(r: string) {
   if (r.startsWith('inventory/')) return r.slice(0, r.lastIndexOf('/'))
   if (r === 'gear-details') return 'gear-cart'
   if (/^(gear-|model\/|kits)/.test(r)) return 'catalog'
+  if (r.startsWith('settings/rules/')) return 'settings/rules'
+  if (r === 'settings/rules') return 'admin'
+  if (r === 'settings/sync') return 'sync'
+  if (r.startsWith('settings/') || r.startsWith('schedule/')) return 'settings'
   if (staffArea.test(r) && !/^(settings|sync|people|review|admin)/.test(r)) return 'admin'
-  if (r === 'settings/sync' || r === 'sync/check') return 'sync'
+  if (r === 'sync/check') return 'sync'
   if (r.startsWith('review/')) return 'queue'
   if (r.startsWith('people/')) return 'people'
   if (['people', 'queue', 'sync', 'sync/check', 'settings'].includes(r)) return 'admin'
@@ -829,7 +836,11 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
         void send('/registration/actions', { action: 'back', version: b.me.version }, { then: 'entry' })
       else tg?.close?.()
     } else if (route === 'home') tg?.close?.()
-    else go(trail.current.pop() || parent(route), true)
+    else {
+      // Only go() consumes the parent, once navigation has actually succeeded.
+      // Cancelling a discard prompt must keep the original return destination.
+      go(trail.current.at(-1) || parent(route), true)
+    }
   }
   useEffect(() => {
     if (isLanding) return
@@ -922,6 +933,8 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
             r.revision !== b.revision ||
             day(r.now) !== day(b.now) ||
             r.stage !== b.stage ||
+            // A scheduled registration pause keeps the applicant on the same form.
+            (b.stage === 'waiting' && local(r.now) !== local(b.now)) ||
             r.mode !== b.config.service.mode ||
             offline ||
             (b.application?.status === 'pending' &&

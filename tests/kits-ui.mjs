@@ -79,6 +79,10 @@ async function moreKits(p) {
 async function previewDates(who, width) {
   const p = await open(who, width)
   const dlg = modal(p)
+  const interview = card(p, 'Интервью')
+  assert.equal(await interview.locator('.kit-art img').count(), 3)
+  assert.match(await interview.locator('.kit-summary').innerText(), /\d+ поз\. · \d+ шт\./)
+  await interview.getByText('Нужны даты', { exact: true }).waitFor()
   const writes = []
   p.on('request', (r) => {
     if (r.method() === 'PUT' || (r.method() === 'POST' && r.url().endsWith('/rental/bookings')))
@@ -211,7 +215,7 @@ async function memberFlow() {
   await button(dlg, 'Удалить набор').click()
   await sent(p, 'Удалить')
   await card(p, 'На выезде').waitFor({ state: 'hidden' })
-  await button(p, 'Общие').click()
+  await button(p, 'Media BMSTU').click()
   await card(p, 'Интервью').click()
   assert.equal(await field(dlg, 'Количество · Sony α7 IV').inputValue(), '1')
   await button(dlg, 'Добавить к текущему').click()

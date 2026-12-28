@@ -994,7 +994,7 @@ export function KitList({
           Мои наборы
         </button>
         <button aria-pressed={!own} onClick={() => toggle(false)}>
-          Общие<span aria-hidden="true"> · Media BMSTU</span>
+          Media BMSTU
         </button>
       </div>
       <div className="gear-kit-tools">
@@ -1024,6 +1024,11 @@ export function KitList({
         )}
       </div>
       {previewPeriod && <small>Даты в корзине изменятся только после добавления набора.</small>}
+      {!own && visible.length > 0 && (
+        <p className="gear-kit-hint">
+          Примеры для разных съёмок. Перед отправкой можно поменять модели и количество.
+        </p>
+      )}
       {!visible.length && (
         <section className="panel stack gear-kit-empty">
           <span className="glyph">
@@ -1040,28 +1045,41 @@ export function KitList({
       )}
       {own && !visible.length && (
         <p className="gear-kit-hint">
-          Личные наборы видны только тебе. Готовый комплект можно сохранить и из корзины.
+          Личные наборы видны только тебе. Состав можно сохранить и из корзины.
         </p>
       )}
       <div className="kit-grid" aria-busy={props.pending}>
         {visible.map((k) => (
           <button key={k.id} className="panel stack kit-card" onClick={() => show(k)}>
-            <div className="row">
-              <h2>{k.name}</h2>
-              <ChevronRight />
-            </div>
-            {k.description && <p>{k.description}</p>}
             <div className="kit-art">
               {Object.keys(k.items)
-                .slice(0, 4)
-                .map((id) => (
-                  <img key={id} alt="" src={modelPhoto(byId.get(id))} />
-                ))}
+                .slice(0, 3)
+                .map((id) => {
+                  const photo = modelPhoto(byId.get(id))
+                  return (
+                    <span key={id}>
+                      <img
+                        alt=""
+                        src={photo}
+                        title={photo.startsWith('/art/equipment-') ? 'Иллюстрация' : undefined}
+                      />
+                    </span>
+                  )
+                })}
             </div>
-            <div className="tags">
-              <Tag>{qty(k.items)} шт.</Tag>
+            <div className="row">
+              <h2>{k.name}</h2>
+              <ChevronRight size={20} />
+            </div>
+            {k.description && <p>{k.description}</p>}
+            <div className="kit-summary">
+              <span>
+                {Object.keys(k.items).length} поз. · {qty(k.items)} шт.
+              </span>
               {k.shared && !k.published && <Tag>Черновик</Tag>}
-              {timed && (
+              {!timed ? (
+                <small>Нужны даты</small>
+              ) : (
                 <small>
                   {props.pending
                     ? 'Проверяем наличие…'

@@ -183,10 +183,11 @@ function Blocks({ room, s, reload }: { room: Room; s: Schedule; reload: () => vo
 }
 
 function Edit({ initial, s, reload }: { initial: Schedule; s: Schedule; reload: () => void }) {
-  const { send, busy, b } = useApp()
+  const { send, busy, b, route } = useApp()
+  const requested = route.split('/')[1]
   const [cfg, save] = useState(initial.data)
   const [version, setVersion] = useState(initial.version)
-  const [k, select] = useState<Kind>('equipment')
+  const [k, select] = useState<Kind>(requested === '626' || requested === '628' ? requested : 'equipment')
   const [dirty, mark] = useState(false),
     [error, warn] = useState('')
   const [exception, setDay] = useState(day(b.now))
@@ -381,12 +382,16 @@ function Edit({ initial, s, reload }: { initial: Schedule; s: Schedule; reload: 
 }
 
 export default function RentalSettings() {
-  const { b } = useApp()
+  const { b, route } = useApp()
   const { data, error, retry } = useLoad<Schedule>('/rental/config', b.revision)
   return (
     <div className="wide stack">
       <PageTitle title="График и студии" back />
-      {data ? <Edit initial={data} s={data} reload={retry} /> : <Loading error={error} retry={retry} />}
+      {data ? (
+        <Edit key={route} initial={data} s={data} reload={retry} />
+      ) : (
+        <Loading error={error} retry={retry} />
+      )}
     </div>
   )
 }

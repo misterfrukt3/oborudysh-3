@@ -1,49 +1,112 @@
-@media (min-width: 831px) {
-  .settings-227 .config-menu .section-options button {
-    text-align: left;
-    min-height: 46px;
+.work .wide.settings-227 {
+  max-width: calc(960px + 2 * var(--page-x));
+}
+.settings-grid,
+.settings-primary,
+.settings-secondary {
+  display: grid;
+  align-items: start;
+  min-width: 0;
+  gap: 16px;
+}
+.settings-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.settings-switch {
+  display: grid;
+  max-width: 300px;
+  grid-template-columns: 1fr 1fr;
+  border-radius: 26px;
+  gap: 4px;
+  padding: 4px;
+  background: var(--soft);
+}
+.settings-switch button {
+  text-align: center;
+  min-height: 44px;
+  border-radius: 22px;
+  color: var(--muted);
+  font-weight: 680;
+}
+.settings-switch button[aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--accent);
+  box-shadow: 0 2px 6px #1609310d;
+}
+.work .panel.settings-list {
+  padding: 4px 16px;
+}
+.settings-list button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 50px;
+  padding: 8px 0;
+  gap: 8px;
+  text-align: left;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.settings-list button + button {
+  border-top: 1px solid var(--edge);
+}
+.settings-list button:focus-visible {
+  border-radius: 10px;
+  outline-offset: 0;
+}
+.settings-list button svg {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.settings-list small {
+  display: block;
+  color: var(--accent);
+  font-weight: 610;
+  margin-top: 2px;
+}
+@media (hover: hover) {
+  .settings-list button:hover b,
+  .settings-switch button:hover {
+    color: var(--accent);
   }
 }
 @media (max-width: 830px) {
   .work .settings-227,
-  .settings-227 .config {
-    gap: 12px;
+  .settings-grid,
+  .settings-primary,
+  .settings-secondary {
+    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-switch {
+    max-width: none;
+  }
+  .work .settings-227 > .page-title {
+    gap: 2px;
+    margin-bottom: -5px;
   }
   .work .settings-227 h1 {
     font-size: 26px;
   }
-  .settings-227 .config-menu {
-    padding: 4px;
-    background: var(--soft);
-    border: 0;
-    box-shadow: none;
-  }
-  .settings-227 .config-menu .section-options button {
-    border-radius: 22px;
-    padding: 8px 10px;
-    color: var(--muted);
-  }
-  .settings-227 .config-menu .section-options button[aria-pressed='true'],
-  .settings-227 .config-menu .section-toggle {
-    color: var(--accent);
-    background: var(--paper);
-  }
-  .settings-227 .config > section {
+  .settings-227 .settings-edit > section {
     gap: 12px;
   }
-  .settings-227 .config .sticky-action {
+  .settings-227 .settings-edit .sticky-action {
     bottom: 0;
     margin-bottom: 0;
     padding: 6px 0;
   }
-  .settings-227 .config .sticky-action .button {
+  .settings-227 .settings-edit .sticky-action .button {
     min-height: 46px;
     padding-block: 9px;
     font-size: 15px;
   }
 }
 @media (max-height: 510px) and (max-width: 830px) {
-  .settings-227 .config .sticky-action {
+  .settings-227 .settings-edit .sticky-action {
     position: static;
   }
 }

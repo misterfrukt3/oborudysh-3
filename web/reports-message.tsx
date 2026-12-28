@@ -275,7 +275,7 @@ export function Inbox() {
   const q = useLoad<{ messages: Sent[] }>('/reports/inbox', b.revision)
   return (
     <Screen
-      title="Уведомления"
+      title="Напоминания о встречах"
       actions={
         b.rights.admin ? (
           <button type="button" className="textlink" onClick={() => go('digest')}>

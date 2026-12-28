@@ -57,16 +57,16 @@ export const titles: Record<string, string> = {
   home: 'Главная',
   profile: 'Профиль',
   admin: 'Админка',
-  people: 'Пользователи',
+  people: 'Участники',
   queue: 'Проверка анкет',
   settings: 'Настройки',
   sync: 'Сверка с таблицей',
   notification: 'Уведомления',
-  tasks: 'Задачи админов',
-  day: 'План на день',
+  tasks: 'Мои задачи',
+  day: 'Расписание · День',
   orders: 'Все заявки',
   'talk/inbox': 'Обращения',
-  week: 'Неделя',
+  week: 'Расписание · Неделя',
   state: 'Состояние техники',
 }
 export const scopes: Record<string, string> = {
@@ -661,7 +661,10 @@ const viewed = new Map<string, { revision: number; data: unknown }>()
 let lastScope = ''
 export function useLoad<T>(path: string | null, rev: number | string) {
   const { b } = useApp()
-  const scope = JSON.stringify([b.me.id, b.stage, b.rights, b.training?.generation])
+  // A registration pause blocks submission, not an active applicant's own draft.
+  // Keep the editor mounted while the submit action changes state.
+  const rights = path?.startsWith('/registration/drafts/') ? { ...b.rights, register: undefined } : b.rights
+  const scope = JSON.stringify([b.me.id, b.stage, rights, b.training?.generation])
   const [state, set] = useState<{ path: string; scope: string; data?: T; error?: string }>({
     path: '',
     scope: '',

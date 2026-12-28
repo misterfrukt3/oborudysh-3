@@ -3,7 +3,8 @@ import { ChevronRight, Plus, Trash2 } from 'lucide-react'
 import type { Config, Contact, Mode, Person, Rule, Settings as Schema } from './types'
 import { Log } from './people'
 import { Choices, Field } from './forms'
-import { SectionNav } from './sectionNav'
+import SettingsMenu from './settingsMenu'
+import { settingsSections, type SettingsSection } from './settingsRoutes'
 import {
   Button,
   date,
@@ -20,34 +21,15 @@ import {
 } from './ui'
 import './settings227.css'
 
-const sections = [
-  'Режим работы',
-  'Регистрация',
-  'Правила',
-  'Контакты',
-  'Проверка анкет',
-  'Сверка с таблицей',
-  'Ограничения',
-  'Помощь',
-  'История',
-]
-function Rules({ list }: { list: Rule[] }) {
+function Rules({ list, selected }: { list: Rule[]; selected: string }) {
   const { send } = useApp()
-  const [selected, setSelected] = useState('equipment')
   const [editing, set] = useState<Rule>()
   const [error, setError] = useState('')
   const versions = list.filter((d) => d.id === selected)
   const doc = versions[0]
-  if (!doc) return null
+  if (!doc) return <Notice tone="error">У этого раздела пока нет правил.</Notice>
   return (
     <div className="stack">
-      <div className="tab-strip">
-        {['equipment', '626', '628'].map((key, i) => (
-          <button type="button" key={key} aria-pressed={selected === key} onClick={() => setSelected(key)}>
-            {['Техника', '626', '628'][i]}
-          </button>
-        ))}
-      </div>
       <h3>
         {doc.title} · редакция {doc.version}
       </h3>
@@ -260,12 +242,13 @@ function ModeEditor({
 
 function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
   const { b, send, route, busy, switchRole } = useApp()
-  const [i, section] = useState(route === 'settings/sync' ? 5 : 0)
+  const [, section, resource] = route.split('/')
+  const title = section === 'rules' ? 'Правила' : settingsSections[section as SettingsSection]
   const [cfg, set] = useState<Config>(s.data),
     [version, saveVersion] = useState(s.version)
   const [error, setError] = useState(''),
     [dirty, mark] = useState(false)
-  const people = useLoad<{ items: Person[] }>('/people', b.revision)
+  const people = useLoad<{ items: Person[] }>(section === 'sync' ? '/people' : null, b.revision)
   const update = (patch: Partial<Config>) => {
     set({ ...cfg, ...patch })
     mark(true)
@@ -316,19 +299,9 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
   )
   const reviewers = people.data?.items.filter((p) => p.staff === 'senior') || []
   return (
-    <div className="config" data-unsaved={dirty || undefined} inert={busy}>
-      <SectionNav
-        className="panel config-menu"
-        label="Разделы настроек"
-        active={String(i)}
-        options={sections.map((title, k) => ({ key: String(k), title }))}
-        onSelect={(key) => {
-          section(Number(key))
-          document.querySelector('.work')?.scrollTo(0, 0)
-        }}
-      />
+    <div className="settings-edit" data-unsaved={dirty || undefined} inert={busy}>
       <section className="panel stack">
-        <h2>{sections[i]}</h2>
+        <h2>{title}</h2>
         {version !== s.version && (
           <Notice tone="error">
             Настройки обновил другой сотрудник. Новая версия доступна после перезагрузки.
@@ -340,26 +313,27 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
             </Button>
           </Notice>
         )}
-        {i === 0 && (
+        {section === 'service' && (
           <>
             <ModeEditor
               m={cfg.modes.service}
-              label="Всё приложение"
+              label="Режим работы"
               admin
               change={(v) => update({ modes: { ...cfg.modes, service: v } })}
             />
-            <ModeEditor
-              m={cfg.modes.registration}
-              label="Регистрация"
-              change={(v) => update({ modes: { ...cfg.modes, registration: v } })}
-            />
             <small>
-              Пауза новых броней сохраняет доступ к профилю. Бронирование на этом стенде закрыто.
+              Во время паузы можно открыть профиль и уже созданные брони. В режиме «Только администрация» в
+              приложение могут войти только админы.
             </small>
           </>
         )}
-        {i === 1 && (
+        {section === 'registration' && (
           <>
+            <ModeEditor
+              m={cfg.modes.registration}
+              label="Приём анкет"
+              change={(v) => update({ modes: { ...cfg.modes, registration: v } })}
+            />
             <Lines
               value={cfg.organizations}
               onChange={(organizations) => update({ organizations })}
@@ -402,8 +376,8 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
             </label>
           </>
         )}
-        {i === 2 && <Rules list={s.documents} />}
-        {i === 3 && (
+        {section === 'rules' && <Rules list={s.documents} selected={resource} />}
+        {section === 'contacts' && (
           <>
             <p>
               Один список для регистрации и проверки профиля. При пустом списке покажем резервный контакт.
@@ -427,7 +401,7 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
             <ContactEditor person={cfg.fallback} change={(fallback) => update({ fallback })} />
           </>
         )}
-        {i === 4 && (
+        {section === 'review' && (
           <>
             <Lines
               label="Шаблоны для исправления и отказа"
@@ -448,7 +422,7 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
             </label>
           </>
         )}
-        {i === 5 && (
+        {section === 'sync' && (
           <>
             <p>
               Одна тестовая таблица для всех организаций. Настрой соответствие её столбцов полям профиля.
@@ -519,7 +493,7 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
             </div>
           </>
         )}
-        {i === 6 && (
+        {section === 'limits' && (
           <>
             <Lines
               label="Причины ограничения"
@@ -533,7 +507,7 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
             />
           </>
         )}
-        {i === 7 && (
+        {section === 'help' && (
           <>
             {cfg.help.map((item, j) => (
               <div className="subcard stack tight" key={j}>
@@ -568,8 +542,8 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
             </Button>
           </>
         )}
-        {i === 8 && <Log items={s.history} />}
-        {(dirty || ![2, 8].includes(i)) && (
+        {section === 'history' && <Log items={s.history} />}
+        {section !== 'rules' && section !== 'history' && (
           <form
             className="sticky-action stack tight"
             onSubmit={(e) => {
@@ -586,13 +560,18 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
   )
 }
 export default function Settings() {
-  const { b } = useApp()
+  const { b, route } = useApp()
+  const menu = route === 'settings' || route === 'settings/rules'
   const info = useLoad<Schema>('/settings', b.revision)
   return (
-    <div className="wide stack settings-227">
+    <div className={(menu ? 'wide' : 'narrow') + ' stack settings-227'}>
       <PageTitle title="Настройки" back />
       {info.data ? (
-        <Edit schema={info.data} refetch={info.retry} />
+        menu ? (
+          <SettingsMenu schema={info.data} />
+        ) : (
+          <Edit key={route} schema={info.data} refetch={info.retry} />
+        )
       ) : (
         <Loading error={info.error} retry={info.retry} />
       )}

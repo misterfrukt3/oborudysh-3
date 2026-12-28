@@ -3,9 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Check, CloudCheck, CloudOff, RotateCcw } from 'lucide-react'
 import { asError, command, demo, tg } from './api'
-import type { Application, Diff, Draft, Errors, PersonData, PublicConfig } from './types'
+import type { Application, Diff, Draft, Errors, Mode, PersonData, PublicConfig } from './types'
 import {
   affiliations,
+  date,
   DiffRows,
   focusField,
   labels,
@@ -395,6 +396,17 @@ function useDraft({ scenario, change, initial, application }: EditProps, server:
   return { data, set, save, state, clear, reset, conflict, markConflict, version, active }
 }
 
+export function RegistrationPause({ mode }: { mode: Mode }) {
+  return (
+    <Notice>
+      <strong>Регистрация приостановлена</strong>
+      {mode.reason && <p>{mode.reason}</p>}
+      <p>{mode.until ? 'Планируем открыть ' + date(mode.until, true) : 'Дата открытия пока неизвестна.'}</p>
+      <p>Черновик можно редактировать. Отправить анкету повторно получится после паузы.</p>
+    </Notice>
+  )
+}
+
 export function Editor({
   scenario,
   change = false,
@@ -445,6 +457,8 @@ function EditorForm(props: EditProps & { server: Draft }) {
   const rebased = compared !== undefined && compared === b.me.profileVersion
   const switching = server.baseVersion !== (a?.version ?? (change ? b.me.profileVersion : 0))
   const [lock, setLock] = useState(false)
+  const paused = a?.kind === 'registration' && !b.rights.register
+  const submitDisabled = paused || lock || busy || switching || state === 'conflict'
   const c = b.config
   const normalizedData = normalized(d, change)
   const validation = (v: PersonData) => validate(normalized(v, change), c, change, a, v.explanation)
@@ -504,7 +518,7 @@ function EditorForm(props: EditProps & { server: Draft }) {
     )
   }
   const submit = async () => {
-    if (lock || busy || switching || state === 'conflict') return
+    if (submitDisabled) return
     const issues = validation(d)
     if (change && !Object.keys(changeList).length && !Object.keys(issues).length)
       issues.form = 'Укажи, какие данные должны измениться.'
@@ -734,8 +748,9 @@ function EditorForm(props: EditProps & { server: Draft }) {
           )}
         </div>
       )}
+      {paused && <RegistrationPause mode={c.registration} />}
       <div className="sticky-action">
-        <Submit disabled={state === 'conflict' || lock || switching}>
+        <Submit disabled={submitDisabled}>
           {a ? 'Отправить повторно' : change ? 'Отправить изменения' : 'Отправить на проверку'}
         </Submit>
       </div>

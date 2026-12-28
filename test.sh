@@ -36,6 +36,7 @@ function ob3_run_foundation_tests() {
   .venv/bin/python -m tools.browser_suite affiliations-ui
   .venv/bin/python -m tools.browser_suite manual-profile-ui
   .venv/bin/python -m tools.browser_suite draft-review-ui
+  .venv/bin/python -m tools.browser_suite settings-ui
   ob3_run_bridge_tests
 }
 function ob3_run_rental_tests() {

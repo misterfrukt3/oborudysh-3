@@ -1625,12 +1625,6 @@ nav button[aria-current='page'] {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
-.config {
-  display: grid;
-  grid-template-columns: 270px minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
-}
 .dates {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(134px, 1fr));
@@ -1647,23 +1641,6 @@ nav button[aria-current='page'] {
   min-width: 0;
   width: 100%;
 }
-.config-menu {
-  position: sticky;
-  top: 15px;
-  display: grid;
-  gap: 6px;
-  padding: 12px;
-}
-.config-menu button {
-  min-height: 46px;
-  padding: 10px 15px;
-  border-radius: 15px;
-  font-weight: 650;
-}
-.config-menu button[aria-pressed='true'] {
-  color: var(--accent);
-  background: var(--soft);
-}
 @media (hover: hover) {
   .button.primary:hover,
   .white:hover {
@@ -1673,8 +1650,7 @@ nav button[aria-current='page'] {
   .list-item:hover,
   .contact:hover,
   .simple:hover,
-  .textlink:hover,
-  .config-menu button:hover {
+  .textlink:hover {
     color: var(--accent);
   }
   .list-item:not([aria-current='true']):hover,
@@ -1699,8 +1675,7 @@ nav button[aria-current='page'] {
     --r: 21px;
     --pad: clamp(15px, 4.4vw, 25px);
   }
-  .cols,
-  .config {
+  .cols {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--gap);
   }
@@ -1762,18 +1737,6 @@ nav button[aria-current='page'] {
   .selected > .list-pane,
   .split:not(.selected) > .detail-scroll {
     display: none;
-  }
-  .config-menu {
-    position: static;
-    display: flex;
-    flex-wrap: wrap;
-    padding: 6px;
-    gap: 4px;
-  }
-  .config-menu button {
-    font-size: 13px;
-    padding: 8px 10px;
-    min-height: 44px;
   }
   .landing-hero {
     padding: 26px;

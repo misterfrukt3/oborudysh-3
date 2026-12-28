@@ -31,7 +31,7 @@ import {
   useApp,
   date,
 } from './ui'
-import { Editor, compare } from './forms'
+import { Editor, RegistrationPause, compare } from './forms'
 import { demo, reviewer } from './api'
 
 export function Username() {
@@ -200,6 +200,7 @@ export function Status({ application: a }: { application: Application }) {
           <p>{a.review.fields.map((k) => labels[k]).join(', ')}</p>
         </Notice>
       )}
+      {!change && !approved && !b.rights.register && <RegistrationPause mode={b.config.registration} />}
       {change && !approved && !pending && <p>Прежний профиль и права сохранились.</p>}
       <div className="times">
         <span>

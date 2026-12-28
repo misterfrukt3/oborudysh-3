@@ -1,5 +1,5 @@
 @media (max-width: 830px) {
-  .section-nav-227:is(.config-menu, .inv-tabs) {
+  .section-nav-227.inv-tabs {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 44px;
     align-items: start;
@@ -36,7 +36,7 @@
 .section-nav-227 .section-options button:focus-visible {
   outline-offset: -3px;
 }
-.section-nav-227:is(.config-menu, .inv-tabs, .people-tags) .section-toggle {
+.section-nav-227:is(.inv-tabs, .people-tags) .section-toggle {
   display: grid;
   place-items: center;
   width: 44px;
@@ -48,10 +48,10 @@
 }
 
 @media (min-width: 831px) {
-  .section-nav-227:is(.config-menu, .inv-tabs) .section-options {
+  .section-nav-227.inv-tabs .section-options {
     display: contents;
   }
-  .section-nav-227:is(.config-menu, .inv-tabs) .section-toggle {
+  .section-nav-227.inv-tabs .section-toggle {
     display: none;
   }
 }

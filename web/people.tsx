@@ -43,12 +43,10 @@ const actions: Record<string, string> = {
   restore: 'Восстановить',
 }
 const terms: Record<number, string> = { 24: '24 часа', 72: '3 дня', 168: 'Неделя', 720: '30 дней' }
+const staffLabel = (staff: Staff, mediaTech: boolean) =>
+  staffName[staff] + (staff !== 'none' && mediaTech ? ' Media Tech' : '')
 const grants = (d: Record<string, unknown>) =>
-  [
-    d.head ? 'Глава' : '',
-    d.staff && d.staff !== 'none' ? staffName[d.staff as Staff] : '',
-    d.mediaTech ? 'Админ Media Tech' : '',
-  ]
+  [d.head ? 'Глава' : '', d.staff && d.staff !== 'none' ? staffLabel(d.staff as Staff, !!d.mediaTech) : '']
     .filter(Boolean)
     .join(' · ') || 'Без дополнительных прав'
 const types: Record<string, string> = {
@@ -398,7 +396,7 @@ function ExactMatch({
 }: {
   row: Matches['items'][number]
   person: Person
-  bind: () => void
+  bind?: () => void
 }) {
   const { data, diff } = row
   const missing = affiliations
@@ -422,7 +420,7 @@ function ExactMatch({
       {(row.eligible || !!Object.keys(diff).length) && (
         <DiffRows diff={diff} before="Профиль" after="Таблица" />
       )}
-      {row.eligible && (person.issue || person.source !== 'sheet') && (
+      {bind && row.eligible && (person.issue || person.source !== 'sheet') && (
         <Button kind="secondary" onClick={bind}>
           Привязать запись
         </Button>
@@ -436,14 +434,18 @@ function Details({ id }: { id: number }) {
   const { data: u, error, retry } = useLoad<Person>('/people/' + id, b.revision)
   const [mode, setMode] = useState<Mode>()
   if (!u) return <Loading error={error} retry={retry} />
-  const action = (key: string, kind = 'secondary') => (
-    <Button
-      kind={kind}
-      onClick={() => setMode({ name: key, token: key === 'manual' ? u.sync?.manualToken : undefined })}
-    >
-      {actions[key]}
-    </Button>
-  )
+  const previewSelf = b.phoneRole?.startsWith('me-') && b.me.id === u.id
+  const responsibilities =
+    previewSelf && u.impact?.check ? { ...u, impact: { ...u.impact, check: null } } : u
+  const action = (key: string, kind = 'secondary') =>
+    !previewSelf && (
+      <Button
+        kind={kind}
+        onClick={() => setMode({ name: key, token: key === 'manual' ? u.sync?.manualToken : undefined })}
+      >
+        {actions[key]}
+      </Button>
+    )
   const senior = b.rights.senior
   const check = async () => {
     const r = await send('/people/' + u.id + '/actions', { version: u.version, action: 'sync' })
@@ -467,8 +469,7 @@ function Details({ id }: { id: number }) {
             Брони и встречи участника
           </Button>
           <div className="tags">
-            <Tag>{staffName[u.staff]}</Tag>
-            {u.mediaTech && <Tag>Админ Media Tech</Tag>}
+            <Tag>{staffLabel(u.staff, u.mediaTech)}</Tag>
           </div>
           <small>
             Регистрация · {date(u.registeredAt, true)}
@@ -479,7 +480,13 @@ function Details({ id }: { id: number }) {
       )}
       {senior && (
         <>
-          <Responsibilities u={u} />
+          {previewSelf && (
+            <Notice>
+              В режиме примерки своя карточка доступна только для просмотра. Для выхода выбери «Вернуть мои
+              права» в меню ролей.
+            </Notice>
+          )}
+          <Responsibilities u={responsibilities} />
           {u.applications.length > 0 && (
             <div className="toolbar">
               {u.applications.map((a) => (
@@ -496,7 +503,7 @@ function Details({ id }: { id: number }) {
             <>
               {u.verified && (
                 <>
-                  {u.staff !== 'none' && (
+                  {!previewSelf && u.staff !== 'none' && (
                     <div className="subcard">
                       <b>Назначение</b>
                       <p>
@@ -513,10 +520,12 @@ function Details({ id }: { id: number }) {
                       {u.lastSync ? 'Проверено ' + date(u.lastSync) : 'Сверка ещё не проводилась'}
                     </small>
                     {u.issueText && <Notice tone="error">{u.issueText}</Notice>}
-                    <Button kind="secondary" onClick={() => void check()}>
-                      <RefreshCw />
-                      Перепроверить профиль
-                    </Button>
+                    {!previewSelf && (
+                      <Button kind="secondary" onClick={() => void check()}>
+                        <RefreshCw />
+                        Перепроверить профиль
+                      </Button>
+                    )}
                     {u.sync?.error && <Notice>{u.sync.error}</Notice>}
                     {u.sync?.items
                       .filter((x) => x.exact)
@@ -525,7 +534,7 @@ function Details({ id }: { id: number }) {
                           key={r.key}
                           row={r}
                           person={u}
-                          bind={() => setMode({ name: 'bind', token: r.token })}
+                          bind={previewSelf ? undefined : () => setMode({ name: 'bind', token: r.token })}
                         />
                       ))}
                     {(u.source === 'sheet' || (u.source === 'manual' && u.issue)) &&
@@ -547,14 +556,16 @@ function Details({ id }: { id: number }) {
                         Math.ceil((Date.parse(r.until) - Date.parse(b.now)) / 60000) +
                         ' мин'}
                   </small>
-                  <div className="toolbar">
-                    <Button kind="plain" onClick={() => setMode({ name: 'restrict', restriction: r })}>
-                      Изменить
-                    </Button>
-                    <Button kind="secondary" onClick={() => setMode({ name: 'lift', restriction: r })}>
-                      Снять
-                    </Button>
-                  </div>
+                  {!previewSelf && (
+                    <div className="toolbar">
+                      <Button kind="plain" onClick={() => setMode({ name: 'restrict', restriction: r })}>
+                        Изменить
+                      </Button>
+                      <Button kind="secondary" onClick={() => setMode({ name: 'lift', restriction: r })}>
+                        Снять
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ))}
               {action('restrict', 'danger')}
@@ -562,7 +573,7 @@ function Details({ id }: { id: number }) {
             </>
           )}
           <Log items={u.history} />
-          {mode && <Manage person={u} mode={mode} close={() => setMode(undefined)} />}
+          {!previewSelf && mode && <Manage person={u} mode={mode} close={() => setMode(undefined)} />}
         </>
       )}
     </div>
@@ -579,10 +590,7 @@ type Participant = Person & {
 function directoryLabel(u: Participant) {
   const org =
     u.profile?.unit?.join(', ') || u.profile?.faculty || u.profile?.squad || u.profile?.org?.join(', ')
-  const role =
-    u.staff === 'none'
-      ? levelName(u.label || 'На проверке')
-      : (u.staff === 'senior' ? 'Старший админ' : 'Админ') + (u.mediaTech ? ' Media Tech' : '')
+  const role = u.staff === 'none' ? levelName(u.label || 'На проверке') : staffLabel(u.staff, u.mediaTech)
   return [org, role, u.restricted ? 'Доступ ограничен' : '', u.overdue ? 'Возврат просрочен' : '']
     .filter(Boolean)
     .join(' · ')

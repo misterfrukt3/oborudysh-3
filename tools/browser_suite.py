@@ -73,6 +73,7 @@ async def run(name):
             "affiliations-ui",
             "manual-profile-ui",
             "draft-review-ui",
+            "settings-ui",
             "work-settings-ui",
             "dashboard-ui",
             "cart-preview-ui",
@@ -94,13 +95,14 @@ async def run(name):
             for engine in ("chromium", "webkit"):
                 now = parse_day("2027-01-25" if name == "dates-ui" else "2027-01-18") + 9 * 3600
                 control = None
-                if name == "time-rollover-ui":
+                if name in {"time-rollover-ui", "draft-review-ui"}:
                     # The time source is private to this process and browser test.
                     # Neither the public API nor the host clock has a test override.
                     control = directory / f"{engine}.clock"
                     control.touch(exist_ok=False)
                     env["TEST_CLOCK"] = str(control)
-                    now += 6 * 3600
+                    if name == "time-rollover-ui":
+                        now += 6 * 3600
                     os.utime(control, (now, now))
 
                 def clock(marker=control, fixed=now):
@@ -208,6 +210,7 @@ if __name__ == "__main__":
             "affiliations-ui",
             "manual-profile-ui",
             "draft-review-ui",
+            "settings-ui",
             "work-settings-ui",
             "dashboard-ui",
             "cart-preview-ui",

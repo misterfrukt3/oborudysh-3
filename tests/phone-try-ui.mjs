@@ -183,6 +183,75 @@ async function verifyBooking(tab, admin) {
   await tab.check()
 }
 
+async function verifyParticipants(tab, boot) {
+  const { p } = tab
+  const role = 'Старший админ Media Tech'
+  const writes = []
+  const track = (request) => {
+    if (request.method() === 'POST' && request.url().startsWith(origin + '/api/v3/people/'))
+      writes.push(request.url())
+  }
+  p.on('request', track)
+  await tap(p, 'Участники')
+  await title(p, 'Участники')
+  const rows = p.locator('.directory-227 button.list-item')
+  const own = rows.filter({ hasText: boot.me.profile.last + ' ' + boot.me.profile.first })
+  await own.getByText(role, { exact: false }).waitFor()
+  await tap(p, own)
+  await screen(p, 'people/' + tab.uid)
+  await title(p, 'Карточка участника')
+  const card = p.locator('.directory-227 .detail')
+  const tags = card.locator(':scope > .tags > .tag')
+  assert.deepEqual(await tags.allTextContents(), [role])
+  await card.getByText('Вернуть мои права', { exact: false }).waitFor()
+  await button(card, 'Брони и встречи участника').waitFor()
+  const controls = [
+    'Изменить административные права',
+    'Перепроверить профиль',
+    'Ограничить доступ',
+    'В архив',
+  ]
+  for (const name of [
+    ...controls,
+    'Изменить уровень',
+    'Подтвердить вручную',
+    'Привязать запись',
+    'Отметить проверку',
+    'Изменить',
+    'Снять',
+    'Восстановить',
+  ])
+    assert.equal(
+      await card.getByRole('button', { name, exact: true, includeHidden: true }).count(),
+      0,
+      name,
+    )
+  await tap(p, card.locator('summary').filter({ hasText: 'История изменений' }))
+  await card.getByText('Профиль подтверждён по Telegram ID', { exact: true }).waitFor()
+  await tap(p, 'Назад')
+  await tap(p, rows.filter({ hasText: 'Ветрова Ирина' }))
+  await title(p, 'Карточка участника')
+  assert.deepEqual(await tags.allTextContents(), ['Старший админ'])
+  assert.equal(await card.getByText('Вернуть мои права', { exact: false }).count(), 0)
+  for (const name of [...controls, 'Изменить уровень']) await button(card, name).waitFor()
+  await tap(p, 'Изменить административные права')
+  const dialog = p.getByRole('dialog', { name: 'Изменить административные права' })
+  const after = dialog.locator('.subcard').filter({ hasText: 'После изменения' }).locator('p').first()
+  await tap(p, dialog.getByRole('checkbox', { name: 'Media Tech' }))
+  assert.equal(await after.textContent(), role)
+  await tap(p, dialog.getByRole('checkbox', { name: 'Глава' }))
+  assert.equal(await after.textContent(), 'Глава · ' + role)
+  await dialog.getByLabel('Полномочия').selectOption('admin')
+  assert.equal(await after.textContent(), 'Глава · Админ Media Tech')
+  await tap(p, 'Отмена')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await tags.allTextContents(), ['Старший админ'])
+  p.off('request', track)
+  assert.deepEqual(writes, [], 'Просмотр карточек и отмена прав не должны изменять профили')
+  await tab.check()
+  console.log(engine, '· своя карточка при примерке, чужие права и предпросмотр Media Tech · OK')
+}
+
 async function previewSettings(original) {
   const tab = await phone(browser, 'owner', 390, 'light', true)
   const { p } = tab
@@ -247,6 +316,7 @@ try {
       await title(tab.p, bookingTitle)
       await verifyProfile(tab.p, original, techBoot, techRole)
       if (boot.rights.senior) {
+        await verifyParticipants(tab, techBoot)
         const plain = await changeRole(tab, { ...role, useSwitch: true })
         assert(!plain.me.mediaTech && !plain.rights.special && plain.rights.senior)
       }
