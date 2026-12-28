@@ -280,13 +280,21 @@ async function scenario(browser, engine, width, theme) {
     await p.locator('#field-title').fill('Разговор с гостем')
     await p.locator('#field-org').selectOption({ label: 'Media BMSTU' })
     await hit(p, 'Белый фон')
-    await hit(p, p.locator('button.secondary').filter({ hasText: 'Изменить время' }).last())
+    const changeTime = p.getByRole('button', { name: 'Изменить время', exact: true })
+    assert.equal(await changeTime.count(), 1, 'Под отправкой нужна одна кнопка изменения времени')
+    assert.equal(
+      await changeTime.evaluate((el) => el.previousElementSibling?.textContent?.trim()),
+      'Отправить заявку',
+    )
+    await hit(p, changeTime)
     await title(p, 'Студия 626')
     await p.getByLabel('Время · Конец').fill('15:00')
     await hit(p, 'Далее')
     await title(p, 'Бронь студии 626')
     assert.equal(await p.locator('#field-title').inputValue(), 'Разговор с гостем')
     assert.equal(await locate(p, 'Белый фон').getAttribute('aria-pressed'), 'true')
+    assert.equal(await p.locator('#field-org').inputValue(), 'Media BMSTU')
+    assert.equal(await changeTime.count(), 1)
     await seen(p, 'Москва · 6 ч')
     await check(p, '12-details', true)
     assert.equal(studioWrites, 0, 'Выбор и изменение интервала не резервируют студию')

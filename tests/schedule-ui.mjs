@@ -184,7 +184,7 @@ async function checkUntouchedRoom(room, editor, version) {
 }
 
 async function correctRoom(room) {
-  await hit(room, button(room, 'Изменить время').last())
+  await hit(room, button(room, 'Изменить время'))
   await room.locator('#field-start input:focus').waitFor()
   const fresh = 'Студия 626 · свободно 11:10 – 19:00'
   await button(room, fresh).waitFor()

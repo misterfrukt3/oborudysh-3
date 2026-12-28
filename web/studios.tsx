@@ -495,7 +495,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
             </section>
             <div className="panel stack" id="field-period">
               <h2>Проверь время</h2>
-              <ReviewPeriod value={d} choose={editTime} />
+              <ReviewPeriod value={d} />
               {original && <ReviewChange original={original} value={d} added={!!changed} />}
               {query.error && hint && hint !== query.error && <Notice tone="error">{hint}</Notice>}
               <PlanNotices

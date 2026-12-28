@@ -535,7 +535,7 @@ export function ReviewPeriod({
   label = 'Изменить время',
 }: {
   value: Period
-  choose: () => void
+  choose?: () => void
   label?: string
 }) {
   const length = periodLength(value)
@@ -546,9 +546,11 @@ export function ReviewPeriod({
         <b>{period(value)}</b>
         {length && <small>Москва · {length}</small>}
       </div>
-      <button type="button" className="textlink" onClick={choose}>
-        {label}
-      </button>
+      {choose && (
+        <button type="button" className="textlink" onClick={choose}>
+          {label}
+        </button>
+      )}
     </div>
   )
 }
