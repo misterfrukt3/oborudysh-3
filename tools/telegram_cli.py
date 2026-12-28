@@ -4,8 +4,10 @@ import argparse
 import asyncio
 import fcntl
 import getpass
+import http.client
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -177,14 +179,82 @@ def switch_live(info):
     return result
 
 
+def check_online(info):
+    """Check the existing test address without starting a tunnel or issuing invitations."""
+    from app.stand import URL
+
+    if not info or not info.get("ready") or not info.get("live") or info.get("fault"):
+        raise SystemExit("Тестовый бот или туннель не готов. Проверь ./telegram.sh status.")
+    if info.get("build") != BUILD:
+        raise SystemExit("На стенде другая версия. Проверь ./telegram.sh status.")
+    if info.get("retrying") or info.get("pending", {}).get("menus"):
+        raise SystemExit(
+            "Подключение бота или обновление меню ещё не завершено. Повтори проверку позже."
+        )
+    origin = info.get("origin") or ""
+    if not URL.fullmatch(origin):
+        raise SystemExit("Не удалось определить адрес тестового туннеля.")
+    root = ROOT / "dist-pilot"
+    try:
+        index = (root / "index.html").read_bytes()
+        src = re.search(rb'src="(/assets/index-[\w-]+\.js)"', index)
+        if not src:
+            raise ValueError
+        path = src[1].decode("ascii")
+        bundle = (root / path.lstrip("/")).read_bytes()
+    except (OSError, ValueError):
+        raise SystemExit("Не найдена сборка приложения. Проверь dist-pilot.") from None
+
+    # Only public GETs to the registered HTTPS host. No cookies, bot credentials,
+    # redirects or signed Telegram data. Never print the URL or exception text.
+    conn = http.client.HTTPSConnection(origin.removeprefix("https://"), timeout=8)
+
+    def get(route, limit=65536, expected=200):
+        conn.request("GET", route)
+        response = conn.getresponse()
+        if response.status != expected:
+            raise SystemExit(f"Стенд вернул HTTP {response.status}. Проверь ./telegram.sh status.")
+        data = response.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError
+        return data
+
+    try:
+        if json.loads(get("/health", 1024)) != {"ready": True, "test": True}:
+            raise ValueError
+        html = get("/")
+        if ('data-mode="telegram" data-bot="' + info["name"] + '"').encode() not in html:
+            raise ValueError
+        if src[0] not in html or get(path, len(bundle)) != bundle:
+            raise ValueError
+        get("/api/v3/bootstrap", expected=401)
+    except socket.gaierror:
+        raise SystemExit(
+            "DNS ещё не видит адрес. Подожди минуту и повтори ./telegram.sh check."
+        ) from None
+    except (http.client.HTTPException, OSError):
+        raise SystemExit("Нет ответа по HTTPS. Проверь сеть и ./telegram.sh status.") from None
+    except ValueError:
+        raise SystemExit("Стенд ответил, но приложение не совпало с локальной сборкой.") from None
+    finally:
+        conn.close()
+    print(f"Тестовый адрес работает. Версия {BUILD}. Данные без входа закрыты.")
+    print("Если в Telegram ошибка 1033, выйди из чата бота, зайди снова и нажми «Оборудыш».")
+
+
 def main():
     os.chdir(ROOT)
     os.umask(0o077)
     p = argparse.ArgumentParser()
     p.add_argument(
-        "action", choices=["start", "status", "stop", "open", "invite"], default="open", nargs="?"
+        "action",
+        choices=["start", "status", "check", "stop", "open", "invite"],
+        default="open",
+        nargs="?",
     )
     args = p.parse_args()
+    if args.action == "check":
+        return check_online(status())
     if args.action == "stop":
         stopped()
         print("Тестовый туннель остановлен.")
