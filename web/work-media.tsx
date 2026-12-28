@@ -1,3 +1,4 @@
+import { tabStorage } from './tabStorage'
 import { useEffect, useRef, useState } from 'react'
 import { Camera, Images, RefreshCw, Trash2 } from 'lucide-react'
 import { command, asError } from './api'
@@ -63,10 +64,10 @@ async function shrink(file: File) {
 function cache(key: string, images?: string[]) {
   try {
     if (images !== undefined) {
-      if (images.length) sessionStorage.setItem(key, JSON.stringify(images))
-      else sessionStorage.removeItem(key)
+      if (images.length) tabStorage.setItem(key, JSON.stringify(images))
+      else tabStorage.removeItem(key)
     }
-    return JSON.parse(sessionStorage.getItem(key) || '[]') as string[]
+    return JSON.parse(tabStorage.getItem(key) || '[]') as string[]
   } catch {
     return []
   }
@@ -110,11 +111,13 @@ export function usePictures(card: Card, purpose: string) {
       for (const file of files) {
         setProgress('Готовим снимки…')
         queue = [...queue, await shrink(file)]
+        if (!active.current) return
         remember(queue)
       }
       while (queue.length && active.current) {
         setProgress('Загружаем · ' + (ready.length + 1) + ' из ' + (ready.length + queue.length))
         const receipt = await command(path, { version: card.version, purpose, image: queue[0] })
+        if (!active.current) return
         if (!receipt.number) throw Error('Снимок не подтверждён. Повтори отправку.')
         if (!ready.includes(receipt.number)) ready = [...ready, receipt.number]
         setIds(ready)
@@ -130,7 +133,7 @@ export function usePictures(card: Card, purpose: string) {
   }
   const disabled = busy || !!progress
   const field = (
-    <div className="wk-photos stack tight">
+    <div className="wk-photos stack tight" data-pending={!!progress}>
       <div className="row wrap">
         <strong>Фотографии</strong>
         <small>

@@ -140,9 +140,14 @@ def command(c, method, path, b):
 
 
 def execute(c: Context, token, transport, csrf, method, path, body, key):
-    auth.authenticate(c, token, transport, csrf if method != "GET" or transport == "cookie" else None)
+    auth.authenticate(c, token, transport, csrf if method != "GET" or transport != "memory" else None)
     if method == "GET":
-        return read(c, path)
+        data = read(c, path)
+        if transport == "phone" and path in ("bootstrap", "changes"):
+            data["phoneRole"] = next(
+                name for name, actor in auth.ACTORS.items() if actor["id"] == c.me["telegram_id"]
+            )
+        return data
     if path == "tasks/query" and method == "POST":
         return extension("tasks").query(c, body)
     if path == "planning" and method == "POST":

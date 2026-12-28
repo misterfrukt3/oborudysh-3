@@ -164,7 +164,7 @@ export function History({ a, head }: { a: Application; head?: boolean }) {
   )
 }
 export function Status({ application: a }: { application: Application }) {
-  const { b, go, openHelp, refresh } = useApp()
+  const { b, go, openHelp, refresh, switchRole } = useApp()
   const change = a.kind === 'change'
   const pending = a.status === 'pending'
   const approved = a.status === 'approved'
@@ -277,7 +277,12 @@ export function Status({ application: a }: { application: Application }) {
           Перейти в профиль
         </Button>
       )}
-      {demo && pending && (
+      {b.phoneRole && demo && pending && (
+        <Button kind="secondary" onClick={() => void switchRole('senior', 'review/' + a.number)}>
+          Открыть у старшего
+        </Button>
+      )}
+      {!b.phoneRole && demo && pending && (
         <a target="_blank" rel="noopener" className="test-link" href={'/?as=senior#review/' + a.number}>
           <ExternalLink size={16} />
           Тест · открыть у старшего
@@ -452,7 +457,7 @@ export function Entry() {
                   <RefreshCw />
                   Обновить
                 </Button>
-                {demo && !reviewer && (
+                {demo && !reviewer && !b.phoneRole && (
                   <a className="test-link" href="/">
                     Выбрать другой тестовый аккаунт
                     <ArrowRight size={17} />

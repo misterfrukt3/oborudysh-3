@@ -617,7 +617,7 @@ export function HelpDialog({ close }: { close: () => void }) {
       {demo && (
         <p className="muted">Контакты вымышленные. Нажатие копирует ник, сообщения не отправляются.</p>
       )}
-      {demo && !reviewer && (
+      {demo && !reviewer && !b.phoneRole && (
         <a href="/" className="textlink">
           К тестовым аккаунтам
         </a>

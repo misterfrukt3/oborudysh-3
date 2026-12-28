@@ -103,6 +103,42 @@ async def run(name):
                 if status:
                     return status
             return 0
+        if name == "phone-roles-ui":
+            from app.phone import PhoneRoles
+            from app.schedule import parse_day
+            from tools import backup
+
+            now = parse_day("2027-01-18") + 9 * 3600
+            tls = ephemeral_tls(directory)
+            for engine in ("chromium", "webkit"):
+                room = directory / engine
+                room.mkdir()
+                backup.VAR = room
+                phone = PhoneRoles(room)
+                g = Gateway(
+                    bot=SimpleNamespace(token=secrets.token_urlsafe(34), id=930000000099),
+                    bot_name="test_placeholder_bot",
+                    live=True,
+                )
+                site = create_app(
+                    room / "test.sqlite", gateway=g, phone=phone, clock=lambda: now, background=False
+                )
+                store = site[STORE]
+                await store.call(activate, g.bot.id)
+                g.origin = (await start(site, ssl=tls)).rstrip("/")
+                accounts = {}
+                owner = 930000000001
+                for i, label in enumerate(["owner", "guest"]):
+                    u = {"id": owner + i, "username": "demo_guest_" + str(i), "first_name": "Гость"}
+                    await store.call(admit, u, "match" if label == "owner" else "manual")
+                    accounts[label] = auth.sign_fixture(g.bot.token, u, now)
+                await phone.enable(store, owner)
+                env.update(TEST_ORIGIN=g.origin, FIXTURE_INIT=json.dumps(accounts), TEST_ENGINE=engine)
+                command = await asyncio.create_subprocess_exec("node", f"tests/{name}.mjs", env=env)
+                status = await command.wait()
+                if status:
+                    return status
+            return 0
         if name == "guide":
             env["BASE_URL"] = await start(create_app(db, demo=True))
         elif name == "independent-ui":
@@ -146,6 +182,7 @@ if __name__ == "__main__":
         choices=[
             "independent-ui",
             "telegram-ui",
+            "phone-roles-ui",
             "guide",
             "kits-ui",
             "clock-ui",

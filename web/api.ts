@@ -1,3 +1,4 @@
+import { selectStorage, tabStorage } from './tabStorage'
 import type { Boot, Receipt } from './types'
 
 type Bridge = {
@@ -23,8 +24,9 @@ declare global {
 }
 export const tg = window.Telegram?.WebApp
 export const reviewer = document.documentElement.dataset.mode === 'reviewer'
-export const demo = reviewer || document.documentElement.dataset.mode === 'local'
-export const actor = reviewer ? 'senior' : demo ? new URLSearchParams(location.search).get('as') || '' : ''
+export const localClient = reviewer || document.documentElement.dataset.mode === 'local'
+export let demo = localClient
+export let actor = reviewer ? 'senior' : demo ? new URLSearchParams(location.search).get('as') || '' : ''
 export const prefix = '/api/v3'
 // Generate a fresh deep link from an allow-listed object only. Do not copy launch
 // arguments, an actor, cookies, initData, client filters or the private tunnel origin.
@@ -35,11 +37,12 @@ export function objectLink(route: string): string {
     )
   )
     return ''
+  if (auth.training) return ''
   if (demo) return location.origin + '/#' + route
   const bot = document.documentElement.dataset.bot || ''
   return /^[a-zA-Z0-9_]{5,32}$/.test(bot) ? 'https://t.me/' + bot + '?start=' + route.replace('/', '_') : ''
 }
-let auth: { csrf: string; token?: string; account?: number } = { csrf: '' }
+let auth: { csrf: string; token?: string; account?: number; training?: string } = { csrf: '' }
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -62,11 +65,14 @@ async function request<T>(
   body?: unknown,
   key?: string,
   keepalive = false,
+  personal = false,
 ): Promise<T> {
+  const issued = auth
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (key) headers['Idempotency-Key'] = key
   if (auth.csrf) headers['X-CSRF-Token'] = auth.csrf
+  if (auth.training && !personal) headers['X-Training-Session'] = auth.training
   if (auth.token) headers.Authorization = 'Bearer ' + auth.token
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), 12000)
@@ -82,6 +88,7 @@ async function request<T>(
       redirect: 'error',
     })
     const payload = await res.json()
+    if (issued !== auth) throw new ApiError(409, 'REPLACED', 'Сеанс изменился.')
     if (!res.ok) {
       const err = new ApiError(
         res.status,
@@ -90,7 +97,7 @@ async function request<T>(
         payload.fields,
         payload.request_id,
       )
-      if ((err.status === 401 && err.code === 'SESSION') || err.code === 'CSRF')
+      if ((err.status === 401 && ['SESSION', 'ROLE_SESSION'].includes(err.code)) || err.code === 'CSRF')
         window.dispatchEvent(new CustomEvent('expired'))
       throw err
     }
@@ -169,14 +176,45 @@ function canUseCookie() {
   }).catch(() => false))
 }
 
+export type RoleSession = { boot: Boot; session: string }
+
+// The parent Telegram session stays intact. A role handle never authenticates
+// by itself, never reaches URL or storage, and is omitted on the control route.
+export function choosePhoneRole(alias: string, found = false) {
+  return request<RoleSession>(
+    prefix + '/test-roles',
+    'POST',
+    { actor: alias, found },
+    undefined,
+    false,
+    true,
+  )
+}
+export async function personalSession(): Promise<RoleSession> {
+  const boot = await request<Boot>(prefix + '/bootstrap', 'GET', undefined, undefined, false, true)
+  return { boot, session: '' }
+}
+export function activatePhone({ boot, session }: RoleSession) {
+  auth = { ...auth, account: boot.me.id, training: session || undefined }
+  actor = session ? boot.phoneRole! : ''
+  demo = localClient || !!session
+  selectStorage(session ? boot.training?.generation : undefined, actor)
+  pending.clear()
+}
+
 export async function connect(found = false, retry = false): Promise<Boot> {
+  if (auth.training) {
+    const next = await choosePhoneRole(actor, found)
+    activatePhone(next)
+    return next.boot
+  }
   let initData = tg?.initData
-  if (demo && !initData && actor) {
-    if (found) sessionStorage.setItem('test.username', '1')
+  if (localClient && !initData && actor) {
+    if (found) tabStorage.setItem('test.username', '1')
     const launch = await request<{ initData: string }>('/local/launch', 'POST', {
       actor: actor === 'expired' ? 'anna' : actor,
       expired: actor === 'expired' && !retry,
-      found: actor === 'missing' && sessionStorage.getItem('test.username') === '1',
+      found: actor === 'missing' && tabStorage.getItem('test.username') === '1',
     })
     initData = launch.initData
   }
@@ -187,15 +225,15 @@ export async function connect(found = false, retry = false): Promise<Boot> {
     if (auth.account !== boot.me.id) throw new ApiError(401, 'SESSION', 'Сеанс изменился.')
     if (boot.training && demo && !reviewer) {
       try {
-        const previous = sessionStorage.getItem('ob3.generation')
+        const previous = tabStorage.getItem('ob3.generation')
         if (previous && previous !== boot.training.generation) {
-          for (const k of Object.keys(sessionStorage)) {
+          for (const k of tabStorage.keys()) {
             if (/^(ob3\.|test\.username|work[.-]|draft-|studio-draft-|booking-edit-|gear-draft-)/.test(k))
-              sessionStorage.removeItem(k)
+              tabStorage.removeItem(k)
           }
           pending.clear()
         }
-        sessionStorage.setItem('ob3.generation', boot.training.generation)
+        tabStorage.setItem('ob3.generation', boot.training.generation)
       } catch {
         /* Storage may be disabled in a private WebView. */
       }
@@ -227,7 +265,7 @@ const fingerprint = async (raw: string) =>
 type Attempt = { key: string; kind: string; draft?: string }
 function lookup(slot: string): Attempt | undefined {
   try {
-    const item = JSON.parse(sessionStorage.getItem(slot) || 'null')
+    const item = JSON.parse(tabStorage.getItem(slot) || 'null')
     if (
       item &&
       typeof item.key === 'string' &&
@@ -242,8 +280,8 @@ function lookup(slot: string): Attempt | undefined {
 function remember(slot: string, item?: Attempt) {
   if (!slot) return
   try {
-    if (item) sessionStorage.setItem(slot, JSON.stringify(item))
-    else sessionStorage.removeItem(slot)
+    if (item) tabStorage.setItem(slot, JSON.stringify(item))
+    else tabStorage.removeItem(slot)
   } catch {
     /* keep in-memory receipt */
   }
@@ -253,7 +291,7 @@ const draftName = (kind: string) =>
   kind === 'equipment' ? 'gear-draft-' + auth.account : 'studio-draft-' + auth.account + '-0-0'
 async function draftStamp(kind: string) {
   try {
-    return await fingerprint(sessionStorage.getItem(draftName(kind)) || '')
+    return await fingerprint(tabStorage.getItem(draftName(kind)) || '')
   } catch {
     return undefined
   }
@@ -262,7 +300,7 @@ export async function confirmedAfterReload(route: string) {
   let slots: string[]
   const account = auth
   try {
-    slots = Object.keys(sessionStorage).filter((k) => k.startsWith(retryPrefix()))
+    slots = tabStorage.keys().filter((k) => k.startsWith(retryPrefix()))
   } catch {
     return ''
   }
@@ -281,7 +319,7 @@ export async function confirmedAfterReload(route: string) {
       remember(slot)
       if (attempt.draft && attempt.draft === (await draftStamp(attempt.kind))) {
         try {
-          sessionStorage.removeItem(draftName(attempt.kind))
+          tabStorage.removeItem(draftName(attempt.kind))
         } catch {
           /* draft unchanged */
         }
@@ -317,8 +355,13 @@ export async function command(
   pending.set(signature, key)
   track?.(key)
   const kind = path === '/rental/bookings' ? String((body as { kind?: string }).kind) : 'action'
-  if (slot) remember(slot, { key, kind, draft: kind === 'action' ? undefined : await draftStamp(kind) })
+  if (slot) {
+    const draft = kind === 'action' ? undefined : await draftStamp(kind)
+    if (auth !== account) throw new ApiError(401, 'SESSION', 'Сеанс изменился.')
+    remember(slot, { key, kind, draft })
+  }
   const remove = () => {
+    if (auth !== account) return
     pending.delete(signature)
     if (slot && lookup(slot)?.key === key) remember(slot)
   }

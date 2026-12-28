@@ -1,0 +1,119 @@
+.phone-frame {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-top: var(--safe-top);
+  background: var(--soft);
+}
+.phone-page {
+  --safe-top: 0px;
+  min-height: 0;
+  background: var(--bg);
+}
+.role-bar,
+.role-shortcut {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--accent);
+}
+.role-bar {
+  margin: 0 auto;
+  padding: 5px var(--pad);
+  width: var(--content);
+}
+.role-bar svg,
+.role-bar strong,
+.role-options svg {
+  flex-shrink: 0;
+}
+.role-bar span {
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--ink);
+}
+.role-shortcut {
+  background: var(--soft);
+  border-radius: 14px;
+  padding: 12px;
+}
+.role-shortcut svg:last-child {
+  margin-left: auto;
+}
+dialog[aria-label='Тестовые роли'] .modal-body {
+  gap: 0;
+  padding-block: 0 var(--pad);
+}
+dialog[aria-label='Тестовые роли'] .modal-body > .row {
+  position: sticky;
+  z-index: 1;
+  background: var(--paper);
+  top: 0;
+  padding-block: 10px;
+}
+.role-options {
+  display: grid;
+  gap: 14px;
+}
+.role-options p,
+.role-options small {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.role-options h3 {
+  margin: 0 0 7px 3px;
+  font-size: 15px;
+}
+.role-list {
+  border: 1px solid var(--edge);
+  border-radius: 17px;
+  overflow: hidden;
+}
+.role-list button {
+  display: grid;
+  grid-template-columns: 35px minmax(0, 1fr) 19px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  padding: 9px 12px;
+}
+.role-list button + button {
+  border-top: 1px solid var(--edge);
+}
+.role-list button[aria-pressed='true'],
+.role-list button:active,
+.role-initial {
+  background: var(--soft);
+  color: var(--accent);
+}
+.role-list button:focus-visible {
+  outline-offset: -3px;
+}
+.role-list button[aria-pressed='true'] .role-initial {
+  background: var(--paper);
+}
+.role-list small {
+  display: block;
+}
+.role-initial {
+  border-radius: 50%;
+  font-size: 15px;
+  font-weight: 700;
+  height: 35px;
+  display: grid;
+  place-items: center;
+}
+.role-options [role='alert'] {
+  color: var(--red);
+  background: var(--pink);
+  border-radius: 14px;
+  padding: 12px;
+  font-size: 14px;
+}

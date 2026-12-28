@@ -1,3 +1,4 @@
+import { beforeRoleSwitch, tabKey, tabStorage } from './tabStorage'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Check, CloudCheck, CloudOff, RotateCcw } from 'lucide-react'
@@ -231,8 +232,8 @@ function backup(id: string, value?: Backup) {
     return
   }
   try {
-    if (value) sessionStorage.setItem(id, JSON.stringify(value))
-    else sessionStorage.removeItem(id)
+    if (value) tabStorage.setItem(id, JSON.stringify(value))
+    else tabStorage.removeItem(id)
   } catch {
     // The server draft is independent of browser storage.
   }
@@ -242,14 +243,14 @@ const draftKey = (data: PersonData | null) => JSON.stringify(data, Object.keys(d
 type EditProps = { scenario: string; change: boolean; application?: Application; initial: PersonData }
 function readBackup(id: string): Backup | null {
   try {
-    return localDemo ? JSON.parse(sessionStorage.getItem(id) || 'null') : pageDrafts.get(id) || null
+    return localDemo ? JSON.parse(tabStorage.getItem(id) || 'null') : pageDrafts.get(id) || null
   } catch {
     return null
   }
 }
 function useDraft({ scenario, change, initial, application }: EditProps, server: Draft) {
-  const { b } = useApp()
-  const prefix = 'draft-' + b.me.id + '-' + scenario + '-'
+  const { b, switchRole, route } = useApp()
+  const prefix = tabKey('draft-' + b.me.id + '-' + scenario + '-')
   const id = prefix + server.baseVersion
   const previous =
     server.baseVersion > 0 && (scenario === 'profile' || !!application?.review)
@@ -360,9 +361,15 @@ function useDraft({ scenario, change, initial, application }: EditProps, server:
     const resume = () => {
       void save()
     }
+    const stop = beforeRoleSwitch(async () => {
+      await save()
+      if (dirty.current && !conflict.current)
+        throw new Error('Не удалось сохранить анкету. Проверь связь и повтори.')
+    })
     window.addEventListener('pagehide', hide)
     window.addEventListener('online', resume)
     return () => {
+      stop()
       active.current = false
       window.removeEventListener('pagehide', hide)
       window.removeEventListener('online', resume)
@@ -375,7 +382,8 @@ function useDraft({ scenario, change, initial, application }: EditProps, server:
   }, [data])
   const reset = () => {
     clear()
-    window.location.reload()
+    if (b.phoneRole) void switchRole(b.phoneRole, route)
+    else window.location.reload()
   }
   return { data, set, save, state, clear, reset, conflict, markConflict, version, active }
 }

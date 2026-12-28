@@ -1,3 +1,4 @@
+import { tabStorage } from './tabStorage'
 import samples from '../fixtures/talk_samples.json'
 import { useState } from 'react'
 import { Camera, Cable, BatteryCharging, Lightbulb, Image, Mic2, Clapperboard, Check } from 'lucide-react'
@@ -102,15 +103,15 @@ export const delivery: Record<string, string> = {
 }
 export function readLocal<T>(key: string, fallback: T): T {
   try {
-    return JSON.parse(sessionStorage.getItem('ob3.talk.' + key) || 'null') ?? fallback
+    return JSON.parse(tabStorage.getItem('ob3.talk.' + key) || 'null') ?? fallback
   } catch {
     return fallback
   }
 }
 export function local(key: string, v: unknown) {
   try {
-    if (v === null) sessionStorage.removeItem('ob3.talk.' + key)
-    else sessionStorage.setItem('ob3.talk.' + key, JSON.stringify(v))
+    if (v === null) tabStorage.removeItem('ob3.talk.' + key)
+    else tabStorage.setItem('ob3.talk.' + key, JSON.stringify(v))
   } catch {
     /* optional in restricted WebViews */
   }

@@ -80,11 +80,18 @@ def test_openapi_bytes_routes_and_components():
                 assert not rules
             headers = {p["name"] for p in params if p["in"] == "header" and p["required"]}
             assert ("Origin" in headers) == (method != "get")
-            keyed = method != "get" and auth_required and path not in ("/planning", "/tasks/query")
+            keyed = (
+                method != "get"
+                and auth_required
+                and path not in ("/planning", "/tasks/query", "/test-roles")
+            )
             assert ("Idempotency-Key" in headers) == keyed
             assert op["x-idempotency"] == (
                 "reset" if path == "/training/reset" else "receipt" if keyed else "none"
             )
+    assert SPEC["components"]["securitySchemes"]["training"]["name"] == "X-Training-Session"
+    assert PATHS["/test-roles"]["post"]["security"] == contract.WRITE_AUTH
+    assert "trainee" in SCHEMAS["PhoneRole"]["properties"]["actor"]["enum"]
     # Capture both reads and commands. An accidentally dropped extension or page fails even
     # when the generated JSON was committed alongside the generator.
     by_module = Counter(k.split("/")[1] for k, v in PATHS.items() for _ in v)

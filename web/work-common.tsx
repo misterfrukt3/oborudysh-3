@@ -1,3 +1,4 @@
+import { tabStorage } from './tabStorage'
 import { useEffect, useState } from 'react'
 import type { Kind } from './bookingTypes'
 import { useApp } from './ui'
@@ -164,7 +165,7 @@ export function useDraft<T>(card: Card, slot: string, initial: T) {
   const key = ['work', b.me.id, card.number, card.version, slot].join('.')
   const [value, setValue] = useState<T>(() => {
     try {
-      const v = sessionStorage.getItem(key)
+      const v = tabStorage.getItem(key)
       return v ? (JSON.parse(v) as T) : initial
     } catch {
       return initial
@@ -172,7 +173,7 @@ export function useDraft<T>(card: Card, slot: string, initial: T) {
   })
   useEffect(() => {
     try {
-      sessionStorage.setItem(key, JSON.stringify(value))
+      tabStorage.setItem(key, JSON.stringify(value))
     } catch {
       /* Ввод остаётся в памяти вкладки. */
     }

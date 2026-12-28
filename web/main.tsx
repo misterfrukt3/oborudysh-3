@@ -1,4 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { PhoneFrame, PhoneRoles, type PreviousRole } from './phoneRoles'
+import { saveBeforeSwitch } from './tabStorage'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowRight,
@@ -14,6 +17,11 @@ import {
 } from 'lucide-react'
 import {
   actor,
+  localClient,
+  choosePhoneRole,
+  activatePhone,
+  personalSession,
+  type RoleSession,
   asError,
   command,
   connect,
@@ -420,10 +428,19 @@ const hash = () =>
     .replace(/^#\/?/, '')
     .split(/[?&]/, 1)[0]
     .replace(/^tgWebApp.*$/, '')
+let roleEpoch = 0
 function put(r: string, replace = false) {
   const target = location.pathname + location.search + (r && r !== 'entry' ? '#' + r : '')
-  if (target !== location.pathname + location.search + location.hash)
-    history[replace ? 'replaceState' : 'pushState']({ ob: true }, '', target)
+  if (
+    target !== location.pathname + location.search + location.hash ||
+    (replace &&
+      (history.state?.epoch !== roleEpoch || !!history.state?.training !== (!localClient && demo)))
+  )
+    history[replace ? 'replaceState' : 'pushState'](
+      { ob: true, epoch: roleEpoch, training: !localClient && demo },
+      '',
+      target,
+    )
 }
 
 function Member({ s }: { s: Shell }) {
@@ -500,11 +517,13 @@ function Member({ s }: { s: Shell }) {
   )
 }
 
-function App() {
+function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole }) {
   const themes = useTheme()
-  const [b, setBoot] = useState<Boot | null>(null),
+  const [b, setBoot] = useState<Boot | null>(initial || null),
     [want, setRoute] = useState(hash)
   const [busy, setBusy] = useState(false),
+    [picker, showPicker] = useState(false),
+    [roleError, roleWarning] = useState(''),
     [help, showHelp] = useState(false),
     [expired, expire] = useState(false)
   const [error, setError] = useState<ApiError>(),
@@ -526,9 +545,9 @@ function App() {
   const isLanding = demo && !actor && !tg?.initData
   const gate = useRef(false),
     timer = useRef(0),
-    hasSession = useRef(false),
+    hasSession = useRef(!!initial),
     ticket = useRef(0),
-    bootRef = useRef<Boot | null>(null)
+    bootRef = useRef<Boot | null>(initial || null)
   const anchor = useRef(new Map<string, number>())
   const toast = useCallback((text: string) => {
     setHint(text)
@@ -548,6 +567,7 @@ function App() {
   const apply = useCallback(
     (data: Boot) => {
       lastChecked.current = data.now
+      if (!data.phoneRole) showPicker(false)
       setOffline(false)
       setError(undefined)
       expire(false)
@@ -590,6 +610,9 @@ function App() {
       try {
         ++ticket.current
         const data = await connect(found, retry)
+        // Reload drops the in-memory role. Never interpret the previous room's
+        // object number or retry slot in the personal database.
+        if (history.state?.training && !demo) put(safeRoute(data, 'home'), true)
         const wanted = hash()
         const restored = data.stage === 'member' ? await confirmedAfterReload(wanted) : ''
         const target = restored && hash() === wanted ? restored : hash()
@@ -671,7 +694,52 @@ function App() {
       gate.current = false
     }
   }
+  const openRoles = () => {
+    if (!b?.phoneRole || gate.current) return
+    if (document.querySelector('[data-pending=true]')) return toast('Дождись завершения операции.')
+    if (document.querySelector('[data-unsaved=true]'))
+      return toast('Перед сменой роли сохрани или отмени изменения.')
+    roleWarning('')
+    showPicker(true)
+  }
+  const switchRole = async (alias: string, target?: string) => {
+    if (gate.current || !b?.phoneRole) return
+    gate.current = true
+    ++ticket.current
+    setBusy(true)
+    roleWarning('')
+    try {
+      await saveBeforeSwitch()
+      const chosen = await choosePhoneRole(alias)
+      const sameRoom = b.training && b.training.generation === chosen.boot.training?.generation
+      const previous =
+        sameRoom && b.phoneRole !== alias && b.phoneRole !== 'self'
+          ? {
+              alias: b.phoneRole,
+              route: /^(booking|chat|review|work|talk)\/[1-9]\d*$/.test(route) ? route : undefined,
+            }
+          : undefined
+      installRole(chosen, target, previous)
+    } catch (e) {
+      gate.current = false
+      setBusy(false)
+      const error = asError(e)
+      if (error.code === 'EXPIRED_INIT') {
+        roleWarning('Проверка пройдена. Сервер отклонил просроченный вход. Текущая роль сохранена.')
+      } else {
+        const message = e instanceof Error ? e.message : error.message
+        if (!picker) toast(message)
+        else roleWarning(message)
+        if (error.status === 404) void refresh()
+      }
+      document.querySelector('dialog[open]')?.scrollTo(0, 0)
+    }
+  }
   const back = () => {
+    if (picker) {
+      if (!gate.current) showPicker(false)
+      return
+    }
     if (help) {
       showHelp(false)
       return
@@ -698,6 +766,17 @@ function App() {
     const pop = () => {
       const v = bootRef.current
       if (!v) return
+      if (
+        history.state?.ob &&
+        (history.state.epoch !== roleEpoch || !!history.state.training !== (!localClient && demo))
+      ) {
+        const home = safeRoute(v, 'home')
+        trail.current = []
+        setRoute(home)
+        put(home, true)
+        void refresh()
+        return
+      }
       const current = safeRoute(v, hash())
       const prior = document.querySelector<HTMLElement>('[data-screen]')?.dataset.screen
       const dialog = document.querySelector('dialog[open]')
@@ -727,15 +806,16 @@ function App() {
     window.addEventListener('popstate', pop)
     tg?.ready?.()
     tg?.expand?.()
-    void login(false, false)
+    if (initial) apply(initial)
+    else void login(false, false)
     return () => {
       window.removeEventListener('expired', onExpire)
       window.removeEventListener('popstate', pop)
     }
-  }, [isLanding, login, refresh])
+  }, [isLanding, login, refresh, initial, apply])
   useEffect(() => {
     if (!b || expired) return
-    const period = demo ? 1450 : 4500
+    const period = localClient ? 1450 : 4500
     let lastCheck = Date.now()
     let active = true,
       reading = false
@@ -750,9 +830,14 @@ function App() {
           await refresh()
           return
         }
-        const r = await read<{ uid: number; revision: number; stage: string; mode: string; now: string }>(
-          '/changes',
-        )
+        const r = await read<{
+          uid: number
+          revision: number
+          stage: string
+          mode: string
+          now: string
+          phoneRole?: string
+        }>('/changes')
         if (active && !gate.current) {
           if (!offline && r.revision === b.revision) lastChecked.current = r.now
           if (r.uid !== b.me.id) {
@@ -760,6 +845,7 @@ function App() {
             return
           }
           if (
+            r.phoneRole !== b.phoneRole ||
             r.revision !== b.revision ||
             r.stage !== b.stage ||
             r.mode !== b.config.service.mode ||
@@ -790,7 +876,7 @@ function App() {
     window.addEventListener('pageshow', resume)
     window.addEventListener('offline', lost)
     document.addEventListener('visibilitychange', visible)
-    if (!demo) {
+    if (!localClient) {
       tg?.onEvent?.('activated', resume)
       window.addEventListener('focus', resume)
       window.addEventListener('click', catchUp, true)
@@ -803,7 +889,7 @@ function App() {
       window.removeEventListener('pageshow', resume)
       window.removeEventListener('offline', lost)
       document.removeEventListener('visibilitychange', visible)
-      if (!demo) {
+      if (!localClient) {
         tg?.offEvent?.('activated', resume)
         window.removeEventListener('focus', resume)
         window.removeEventListener('click', catchUp, true)
@@ -823,6 +909,7 @@ function App() {
     if (button) {
       if (
         help ||
+        picker ||
         !['entry', 'home'].includes(route) ||
         !['intro', 'member', 'waiting'].includes(b?.stage || '')
       )
@@ -889,20 +976,31 @@ function App() {
     refresh,
     toast,
     openHelp: () => showHelp(true),
+    openRoles,
+    switchRole,
     reauth: login,
     actor,
     ...themes,
   }
   return (
     <Ctx.Provider value={shell}>
-      {b.stage === 'member' ? (
-        <Member s={shell} />
-      ) : extra(route) ? (
-        <main className="work limited-work" data-screen={route}>
-          <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
-        </main>
-      ) : (
-        <Entry />
+      <PhoneFrame>
+        {b.stage === 'member' ? (
+          <Member s={shell} />
+        ) : extra(route) ? (
+          <main className="work limited-work" data-screen={route}>
+            <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
+          </main>
+        ) : (
+          <Entry />
+        )}
+      </PhoneFrame>
+      {picker && b.phoneRole && !expired && (
+        <PhoneRoles
+          close={() => !gate.current && showPicker(false)}
+          error={roleError}
+          previous={previous}
+        />
       )}
       {leaving && (
         <Modal title="Выйти без сохранения?" close={() => leave('')}>
@@ -941,13 +1039,49 @@ function App() {
       )}
       {expired && (
         <Modal title="Сеанс истёк" close={() => {}}>
-          <p>Ввод сохранён. Открой приложение заново, чтобы продолжить.</p>
-          <Button onClick={() => (demo ? void login() : tg?.close?.())}>
-            {demo ? 'Войти снова' : 'Вернуться в Telegram'}
-          </Button>
+          {b.phoneRole && b.phoneRole !== 'self' ? (
+            <>
+              <p>
+                У роли закончился сеанс. Если личный сеанс тоже завершён, открой приложение заново в
+                Telegram.
+              </p>
+              <Button
+                onClick={async () => {
+                  try {
+                    installRole(await personalSession())
+                  } catch {
+                    toast('Заново открой Оборудыш из меню бота.')
+                  }
+                }}
+              >
+                Мой профиль
+              </Button>
+              <Button kind="secondary" onClick={() => tg?.close?.()}>
+                Вернуться в Telegram
+              </Button>
+            </>
+          ) : (
+            <>
+              <p>Ввод сохранён. Открой приложение заново, чтобы продолжить.</p>
+              <Button onClick={() => (localClient ? void login() : tg?.close?.())}>
+                {localClient ? 'Войти снова' : 'Вернуться в Telegram'}
+              </Button>
+            </>
+          )}
         </Modal>
       )}
     </Ctx.Provider>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+const root = createRoot(document.getElementById('root')!)
+function installRole(result: RoleSession, target?: string, previous?: PreviousRole) {
+  // Complete effect cleanups under the old identity before binding any new writer.
+  flushSync(() => root.render(null))
+  clearFilters()
+  activatePhone(result)
+  roleEpoch++
+  const start = target || (result.boot.rights.senior ? 'admin' : 'home')
+  put(safeRoute(result.boot, start), true)
+  root.render(<App initial={result.boot} previous={previous} />)
+}
+root.render(<App />)

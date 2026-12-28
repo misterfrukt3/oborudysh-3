@@ -222,6 +222,7 @@ export type Receipt = {
   status?: string
 }
 export type Boot = {
+  phoneRole?: string
   me: Me
   stage: Stage
   application: Application | null
@@ -267,6 +268,8 @@ export type Shell = {
   setTheme: (s: string) => void
   toast: (s: string) => void
   openHelp: () => void
+  openRoles: () => void
+  switchRole: (alias: string, route?: string) => Promise<void>
   reauth: (found: boolean) => Promise<void>
   actor: string
 }

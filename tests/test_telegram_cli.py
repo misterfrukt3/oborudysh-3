@@ -205,3 +205,30 @@ def test_inconsistent_inbox_stops_switch_before_bot_api(setup_cli):
         cli.main()
     s.factory.assert_not_called()
     assert not s.history
+
+
+@pytest.mark.parametrize(("arg", "target"), [(None, "status"), ("34", 34), ("off", "off")])
+def test_local_role_control_does_not_prompt_or_issue_invites(
+    setup_cli, monkeypatch, capsys, arg, target
+):
+    monkeypatch.setattr(cli.sys, "argv", ["telegram_cli", "roles"] + ([arg] if arg else []))
+    monkeypatch.setattr(cli, "status", lambda: {"build": cli.BUILD, "live": True})
+    control = Mock(return_value={"enabled": target != "off"})
+    monkeypatch.setattr(cli, "rpc", control)
+    cli.main()
+    control.assert_called_once_with("roles", target=target)
+    cli.getpass.getpass.assert_not_called()
+    reply = capsys.readouterr().out
+    assert ("отключены" if target == "off" else "включены") in reply
+    assert "https://" not in reply and setup_cli.key not in reply
+
+
+@pytest.mark.parametrize("arg", ["0", "-1", "1.5", "@admin", "00034", "9999999999999"])
+def test_local_role_control_ignores_invalid_application_numbers(setup_cli, monkeypatch, arg):
+    monkeypatch.setattr(cli.sys, "argv", ["telegram_cli", "roles", arg])
+    control = Mock()
+    monkeypatch.setattr(cli, "rpc", control)
+    with pytest.raises(SystemExit, match="номер подтверждённой анкеты"):
+        cli.main()
+    control.assert_not_called()
+    cli.getpass.getpass.assert_not_called()

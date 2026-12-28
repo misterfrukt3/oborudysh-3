@@ -25,6 +25,7 @@ function ob3_run_server_tests() {
 }
 function ob3_run_bridge_tests() {
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite telegram-ui
+  AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-roles-ui
 }
 function ob3_run_foundation_tests() {
   node tests/browser.mjs

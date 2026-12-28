@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.7",
+    "version": "3.0.0-pilot.8",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
     "x-storage-schema": 19
   },
@@ -32,6 +32,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Значение token из сеанса в памяти."
+      },
+      "training": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Training-Session",
+        "description": "Дополнительный ключ отдельной учебной базы одного приглашённого аккаунта. Работает только вместе с исходным сеансом."
       },
       "csrf": {
         "type": "apiKey",
@@ -221,6 +227,54 @@
       }
     },
     "schemas": {
+      "PhoneRole": {
+        "type": "object",
+        "required": [
+          "actor"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string",
+            "enum": [
+              "self",
+              "anna",
+              "nick",
+              "new",
+              "missing",
+              "senior",
+              "second",
+              "admin",
+              "head",
+              "tech",
+              "member",
+              "auto",
+              "manual",
+              "trainee",
+              "duplicate",
+              "expired"
+            ]
+          },
+          "found": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RoleSession": {
+        "type": "object",
+        "required": [
+          "boot",
+          "session"
+        ],
+        "properties": {
+          "boot": {
+            "$ref": "#/components/schemas/Bootstrap"
+          },
+          "session": {
+            "type": "string",
+            "description": "Случайный ключ учебного сеанса, только в памяти окна. Пустая строка при возврате в свой профиль."
+          }
+        }
+      },
       "Error": {
         "type": "object",
         "required": [
@@ -700,6 +754,26 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "phoneRole": {
+            "type": "string",
+            "enum": [
+              "self",
+              "anna",
+              "nick",
+              "new",
+              "missing",
+              "senior",
+              "second",
+              "admin",
+              "head",
+              "tech",
+              "member",
+              "auto",
+              "manual",
+              "trainee",
+              "duplicate"
             ]
           },
           "training": {
@@ -1503,6 +1577,26 @@
           },
           "senior": {
             "type": "boolean"
+          },
+          "phoneRole": {
+            "type": "string",
+            "enum": [
+              "self",
+              "anna",
+              "nick",
+              "new",
+              "missing",
+              "senior",
+              "second",
+              "admin",
+              "head",
+              "tech",
+              "member",
+              "auto",
+              "manual",
+              "trainee",
+              "duplicate"
+            ]
           }
         }
       },
@@ -4309,6 +4403,87 @@
         }
       }
     },
+    "/test-roles": {
+      "post": {
+        "tags": [
+          "test-roles"
+        ],
+        "operationId": "post_test_roles",
+        "summary": "Сменить учебную роль или вернуться в личный профиль",
+        "description": "Только назначенный на Mac участник тестового бота. Без заголовка X-Training-Session. Вход проверяется по личному сеансу. self возвращает личный профиль. expired проверяет отказ во входе. Указать found=true можно только у missing. При смене роли предыдущий ключ этого окна теряет силу. Для работы в учебной базе передавай ключ в X-Training-Session вместе с личным сеансом на каждом запросе, кроме session и test-roles.",
+        "x-access": "Только назначенный на Mac участник тестового бота",
+        "x-idempotency": "none",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleSession"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [
+          {
+            "cookie": [],
+            "csrf": []
+          },
+          {
+            "memory": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneRole"
+              }
+            }
+          }
+        }
+      }
+    },
     "/bootstrap": {
       "get": {
         "tags": [
@@ -5772,7 +5947,7 @@
         ],
         "operationId": "get_test_table",
         "summary": "Прочитать учебную таблицу",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Старший администратор. Только учебная база без реальной доставки.",
         "x-access": "Старший администратор",
         "x-idempotency": "none",
         "parameters": [],
@@ -5827,7 +6002,7 @@
         ],
         "operationId": "put_test_table",
         "summary": "Изменить учебную таблицу",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя. Нужен token из последнего чтения.",
+        "description": "Старший администратор. Только учебная база без реальной доставки. Нужен token из последнего чтения.",
         "x-access": "Старший администратор",
         "x-idempotency": "receipt",
         "parameters": [
@@ -14881,7 +15056,7 @@
         ],
         "operationId": "get_sim_digest",
         "summary": "Общая сводка на сегодня",
-        "description": "Администратор или старший. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Администратор или старший. Только учебная база без реальной доставки.",
         "x-access": "Администратор или старший",
         "x-idempotency": "none",
         "parameters": [],
@@ -14936,7 +15111,7 @@
         ],
         "operationId": "post_sim_digest",
         "summary": "Получить общую сводку только себе",
-        "description": "Администратор или старший. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Администратор или старший. Только учебная база без реальной доставки.",
         "x-access": "Администратор или старший",
         "x-idempotency": "receipt",
         "parameters": [
@@ -15020,7 +15195,7 @@
         ],
         "operationId": "get_sim_digest_period",
         "summary": "Предпросмотр общей сводки",
-        "description": "Администратор или старший. Учебный режим без шлюза и режима наблюдателя. Выбери today, tomorrow, open, late, unclaimed или московскую дату ГГГГ-ММ-ДД.",
+        "description": "Администратор или старший. Только учебная база без реальной доставки. Выбери today, tomorrow, open, late, unclaimed или московскую дату ГГГГ-ММ-ДД.",
         "x-access": "Администратор или старший",
         "x-idempotency": "none",
         "parameters": [
@@ -15086,7 +15261,7 @@
         ],
         "operationId": "post_sim_publish",
         "summary": "Опубликовать общую сводку в учебном канале",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя. Нужны те же period и token из предпросмотра, а также confirm=true. При изменении данных повтори проверку.",
+        "description": "Старший администратор. Только учебная база без реальной доставки. Нужны те же period и token из предпросмотра, а также confirm=true. При изменении данных повтори проверку.",
         "x-access": "Старший администратор",
         "x-idempotency": "receipt",
         "parameters": [
@@ -15170,7 +15345,7 @@
         ],
         "operationId": "post_sim_test",
         "summary": "Получить один пример уведомления в личной очереди",
-        "description": "Администратор или старший. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Администратор или старший. Только учебная база без реальной доставки.",
         "x-access": "Администратор или старший",
         "x-idempotency": "receipt",
         "parameters": [
@@ -15252,7 +15427,7 @@
         ],
         "operationId": "get_sim_test",
         "summary": "Названия примеров уведомлений",
-        "description": "Администратор или старший. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Администратор или старший. Только учебная база без реальной доставки.",
         "x-access": "Администратор или старший",
         "x-idempotency": "none",
         "parameters": [],
@@ -15309,7 +15484,7 @@
         ],
         "operationId": "get_sim_checks",
         "summary": "Проверить состояние локальных служб и очередей",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Старший администратор. Только учебная база без реальной доставки.",
         "x-access": "Старший администратор",
         "x-idempotency": "none",
         "parameters": [],
@@ -15366,7 +15541,7 @@
         ],
         "operationId": "get_sim_scorestatus",
         "summary": "Посмотреть обмен баллами и итогами заявок",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Старший администратор. Только учебная база без реальной доставки.",
         "x-access": "Старший администратор",
         "x-idempotency": "none",
         "parameters": [],
@@ -15423,7 +15598,7 @@
         ],
         "operationId": "post_sim_scoresync",
         "summary": "Повторить неподтверждённый обмен с учебной таблицей",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Старший администратор. Только учебная база без реальной доставки.",
         "x-access": "Старший администратор",
         "x-idempotency": "receipt",
         "parameters": [
@@ -15507,7 +15682,7 @@
         ],
         "operationId": "get_sim",
         "summary": "Доступные имитации команд",
-        "description": "Любой действующий сеанс. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Любой действующий сеанс. Только учебная база без реальной доставки.",
         "x-access": "Любой действующий сеанс",
         "x-idempotency": "none",
         "parameters": [],
@@ -15564,7 +15739,7 @@
         ],
         "operationId": "get_sim_start",
         "summary": "Приветствие и обычный вход",
-        "description": "Любой действующий сеанс. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Любой действующий сеанс. Только учебная база без реальной доставки.",
         "x-access": "Любой действующий сеанс",
         "x-idempotency": "none",
         "parameters": [],
@@ -15621,7 +15796,7 @@
         ],
         "operationId": "get_sim_start_target",
         "summary": "Проверить переход к объекту",
-        "description": "Сеанс с доступом к объекту. Учебный режим без шлюза и режима наблюдателя. Передай тип и номер через подчёркивание. Приложение повторяет проверку при открытии.",
+        "description": "Сеанс с доступом к объекту. Только учебная база без реальной доставки. Передай тип и номер через подчёркивание. Приложение повторяет проверку при открытии.",
         "x-access": "Сеанс с доступом к объекту",
         "x-idempotency": "none",
         "parameters": [
@@ -15688,7 +15863,7 @@
         ],
         "operationId": "get_sim_chatid",
         "summary": "Идентификатор личного учебного чата",
-        "description": "Любой действующий сеанс. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Любой действующий сеанс. Только учебная база без реальной доставки.",
         "x-access": "Любой действующий сеанс",
         "x-idempotency": "none",
         "parameters": [],
@@ -15745,7 +15920,7 @@
         ],
         "operationId": "get_sim_chatid_room",
         "summary": "Идентификатор выбранного учебного чата",
-        "description": "Любой действующий сеанс. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Любой действующий сеанс. Только учебная база без реальной доставки.",
         "x-access": "Любой действующий сеанс",
         "x-idempotency": "none",
         "parameters": [
@@ -15816,7 +15991,7 @@
         ],
         "operationId": "get_sim_forward_source",
         "summary": "Источник учебной пересылки",
-        "description": "Любой действующий сеанс. Учебный режим без шлюза и режима наблюдателя. Пересылка не создаёт обращение и не подключает канал.",
+        "description": "Любой действующий сеанс. Только учебная база без реальной доставки. Пересылка не создаёт обращение и не подключает канал.",
         "x-access": "Любой действующий сеанс",
         "x-idempotency": "none",
         "parameters": [
@@ -15887,7 +16062,7 @@
         ],
         "operationId": "get_sim_backup",
         "summary": "Состояние локального резервирования",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Старший администратор. Только учебная база без реальной доставки.",
         "x-access": "Старший администратор",
         "x-idempotency": "none",
         "parameters": [],
@@ -15942,7 +16117,7 @@
         ],
         "operationId": "post_sim_backup",
         "summary": "Создать и проверить ручную копию",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя. Требуется именованный локальный пилот.",
+        "description": "Старший администратор. Только учебная база без реальной доставки. Требуется именованный локальный пилот.",
         "x-access": "Старший администратор",
         "x-idempotency": "receipt",
         "parameters": [
@@ -16026,7 +16201,7 @@
         ],
         "operationId": "post_sim_membersync",
         "summary": "Сверить учебные профили и получить номер задания",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Старший администратор. Только учебная база без реальной доставки.",
         "x-access": "Старший администратор",
         "x-idempotency": "receipt",
         "parameters": [
@@ -16110,7 +16285,7 @@
         ],
         "operationId": "get_training",
         "summary": "Учебное время, события и доступные моменты перехода",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя.",
+        "description": "Старший администратор. Только учебная база без реальной доставки.",
         "x-access": "Старший администратор",
         "x-idempotency": "none",
         "parameters": [],
@@ -16167,7 +16342,7 @@
         ],
         "operationId": "post_training_advance",
         "summary": "Перейти к выбранному учебному событию",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя. Используй version и ключ target из times.",
+        "description": "Старший администратор. Только учебная база без реальной доставки. Используй version и ключ target из times.",
         "x-access": "Старший администратор",
         "x-idempotency": "receipt",
         "parameters": [
@@ -16251,7 +16426,7 @@
         ],
         "operationId": "post_training_reset",
         "summary": "Восстановить начальное учебное состояние",
-        "description": "Старший администратор. Учебный режим без шлюза и режима наблюдателя. Только при resettable=true. Создаётся проверенная копия. Успешный сброс удаляет прежние сеансы и квитанции. Повторять автоматически нельзя.",
+        "description": "Старший администратор. Только учебная база без реальной доставки. Только при resettable=true. Создаётся проверенная копия. Успешный сброс удаляет прежние сеансы и квитанции. Повторять автоматически нельзя.",
         "x-access": "Старший администратор",
         "x-idempotency": "reset",
         "parameters": [

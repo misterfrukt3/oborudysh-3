@@ -11,5 +11,6 @@
   "member":{"id":83000000010,"first_name":"Соня","username":"demo_sonya"},
   "auto":{"id":83000000011,"first_name":"Юра","username":"demo_yura"},
   "manual":{"id":83000000012,"first_name":"Марта","username":"demo_marta"},
+  "trainee":{"id":83000000014,"first_name":"Вера","username":"demo_vera"},
   "duplicate":{"id":83000000013,"first_name":"Лев","username":"demo_lev"}
 }

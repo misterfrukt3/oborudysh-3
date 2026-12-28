@@ -1,3 +1,4 @@
+import { tabStorage } from './tabStorage'
 import { useEffect, useRef, useState } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3 } from 'lucide-react'
 import { asError, preview } from './api'
@@ -141,15 +142,15 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
 }
 export function stash(key: string, value: unknown) {
   try {
-    if (value === null) sessionStorage.removeItem(key)
-    else sessionStorage.setItem(key, JSON.stringify(value))
+    if (value === null) tabStorage.removeItem(key)
+    else tabStorage.setItem(key, JSON.stringify(value))
   } catch {
     /* Disabled in some Telegram clients. The server still owns saved drafts. */
   }
 }
 export function retrieve<T>(key: string): T | undefined {
   try {
-    return JSON.parse(sessionStorage.getItem(key) || 'null') ?? undefined
+    return JSON.parse(tabStorage.getItem(key) || 'null') ?? undefined
   } catch {
     return undefined
   }

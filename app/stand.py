@@ -24,6 +24,7 @@ from tools.gateway_recovery import UpgradeError, prepare
 from . import BUILD
 from .common import ROOT, Problem
 from .http import STORE, create_app
+from .phone import PhoneRoles
 from .telegram import Gateway, TestBot, activate, pending
 
 PUBLIC_PORT = 8842
@@ -112,7 +113,8 @@ class Stand:
         self.db = db
         self.g = Gateway()
         self.tunnel = Tunnel(self.g)
-        self.public = create_app(db, gateway=self.g, background=False)
+        self.phone = PhoneRoles(db.parent)
+        self.public = create_app(db, gateway=self.g, background=False, phone=self.phone)
         self.review = None
         self.bot_tasks = []
         self.exit = asyncio.Event()
@@ -210,6 +212,18 @@ class Stand:
                     result = await self.configure(args.get("name", ""), args.get("token", ""))
                 elif op == "invite" and self.g.live:
                     result = {**self.info(), "links": await self.g.rotate()}
+                elif op == "roles" and self.g.live:
+                    target = args.get("target")
+                    try:
+                        if target == "off":
+                            await self.phone.disable()
+                        elif target != "status":
+                            await self.phone.grant(self.public[STORE], target)
+                        result = {"enabled": bool(self.phone.owner)}
+                    except Problem as exc:
+                        result = {"error": exc.message}
+                    except OSError:
+                        result = {"error": "Не удалось записать разрешение на Mac."}
                 elif op == "stop":
                     self.exit.set()
                     result = {"stopped": True}

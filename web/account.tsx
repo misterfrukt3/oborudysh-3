@@ -261,7 +261,7 @@ export function Profile() {
             <Tile icon={BookOpen} label="Правила" action={() => go('rules')} />
             <Tile icon={HelpCircle} label="Помощь" action={openHelp} />
             <Tile icon={MessageCircle} label="Задать вопрос" action={() => go('ask')} />
-            {demo && !reviewer && (
+            {demo && !reviewer && !b.phoneRole && (
               <a className="test-link" href="/">
                 <LogOut size={18} />
                 Другой тестовый аккаунт

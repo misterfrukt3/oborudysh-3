@@ -1,3 +1,4 @@
+import { beforeRoleSwitch, currentTab } from './tabStorage'
 import { useEffect, useRef, useState } from 'react'
 import { asError, command, read } from './api'
 import { cartDraft, type Booking, type Cart, type CartSnapshot } from './bookingTypes'
@@ -12,12 +13,13 @@ const writers = new Map<string, symbol>()
 type LocalCopy = { version: number; data: Cart; preview?: boolean; pending?: string }
 export type CartState = ReturnType<typeof useCart>
 export function useCart(server: CartSnapshot, original?: Booking) {
-  const { b, go, toast } = useApp()
+  const { b, go, toast, route, switchRole } = useApp()
   const id = original
     ? 'booking-edit-' + original.number + '-' + b.me.id + '-' + original.version
     : 'gear-draft-' + b.me.id
   const writer = useRef(Symbol())
-  const owns = () => writers.get(id) === writer.current
+  const [sameTab] = useState(currentTab)
+  const owns = () => sameTab() && writers.get(id) === writer.current
   const [fallback] = useState(() => {
     const local = retrieve<LocalCopy>(id)
     // Local dates never supersede a later cart, deletion or expiry from another tab.
@@ -147,6 +149,7 @@ export function useCart(server: CartSnapshot, original?: Booking) {
     const receipt = await read<Receipt>('/operations/' + key).catch((e) => {
       if (asError(e).status !== 404) throw e
     })
+    if (!owns()) return false
     const saved = await read<CartSnapshot>('/rental/draft')
     if (submitted.current || !owns()) return false
     pending.current = undefined
@@ -173,7 +176,7 @@ export function useCart(server: CartSnapshot, original?: Booking) {
     return true
   }
   async function flush(keep = false): Promise<boolean> {
-    if (blocked.current) return false
+    if (blocked.current || !sameTab()) return false
     if (original || !dirty.current || submitted.current) return true
     if (saving.current) return saving.current
     const job = async () => {
@@ -184,7 +187,7 @@ export function useCart(server: CartSnapshot, original?: Booking) {
           return failed(e)
         }
       }
-      while (dirty.current && !submitted.current) {
+      while (dirty.current && !submitted.current && sameTab()) {
         const local = latest.current
         const data = cartDraft(local)
         if (!data && !committed.current) {
@@ -213,7 +216,7 @@ export function useCart(server: CartSnapshot, original?: Booking) {
           if (submitted.current || !owns()) return false
           accepted(r.version!)
         } catch (e) {
-          if (!owns()) return false
+          if (!owns() || asError(e).code === 'REPLACED') return false
           const x = asError(e)
           if (x.status >= 400 && x.status < 500 && x.status !== 401) {
             pending.current = undefined
@@ -256,10 +259,22 @@ export function useCart(server: CartSnapshot, original?: Booking) {
     function online() {
       void flush()
     }
+    const stop = beforeRoleSwitch(async () => {
+      if (
+        !original &&
+        dirty.current &&
+        !blocked.current &&
+        !(await flush()) &&
+        dirty.current &&
+        !blocked.current
+      )
+        throw new Error('Не удалось сохранить корзину. Проверь состав и связь.')
+    })
     window.addEventListener('pagehide', hide)
     window.addEventListener('online', online)
     window.addEventListener('ob3-reconnected', online)
     return () => {
+      stop()
       live.current = false
       window.removeEventListener('pagehide', hide)
       window.removeEventListener('online', online)
@@ -286,6 +301,7 @@ export function useCart(server: CartSnapshot, original?: Booking) {
   function reset() {
     clear()
     if (original) go('booking/' + original.number, true)
+    else if (b.phoneRole) void switchRole(b.phoneRole, route)
     else window.location.reload()
   }
   return { value, change, state, version, flush, clear, reset, message, original }

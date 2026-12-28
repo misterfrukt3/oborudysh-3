@@ -30,7 +30,7 @@ const labels: Record<string, string> = {
   failed: 'Ошибка',
 }
 export default function Training() {
-  const { b, go, send, busy } = useApp()
+  const { b, go, send, busy, openRoles, switchRole } = useApp()
   const { data: d, error, retry } = useLoad<Clock>('/training', b.revision)
   const [confirm, ask] = useState(false)
   const [saving, set] = useState(false)
@@ -56,7 +56,8 @@ export default function Training() {
     warn('')
     try {
       await command('/training/reset', { confirm: true, version })
-      location.replace('/')
+      if (b.phoneRole) await switchRole('senior', 'training')
+      else location.replace('/')
     } catch (e) {
       warn(asError(e).message)
       set(false)
@@ -140,10 +141,18 @@ export default function Training() {
           </div>
           <div className="panel stack">
             <h2>Тестовые роли</h2>
-            <p>Открой вторую роль в отдельной вкладке и следи за решениями с обеих сторон.</p>
-            <a className="button secondary" href="/" target="_blank" rel="noopener noreferrer">
-              Открыть выбор роли
-            </a>
+            {b.phoneRole ? (
+              <Button kind="secondary" onClick={openRoles}>
+                Сменить учебную роль
+              </Button>
+            ) : (
+              <>
+                <p>Открой вторую роль в отдельной вкладке и следи за решениями с обеих сторон.</p>
+                <a className="button secondary" href="/" target="_blank" rel="noopener noreferrer">
+                  Открыть выбор роли
+                </a>
+              </>
+            )}
             {d.resettable && (
               <Button
                 kind="plain"
@@ -183,7 +192,7 @@ export default function Training() {
             <TriangleAlert />
             <p>
               Все учебные анкеты, брони, настройки и переписки этой базы будут заменены исходными. Все
-              открытые сеансы завершатся. Перед заменой сервер проверит резервную копию.
+              открытые учебные сеансы завершатся. Перед заменой сервер проверит резервную копию.
             </p>
             {message && <Notice tone="error">{message}</Notice>}
             <Button disabled={saving} kind="secondary" onClick={() => ask(false)}>

@@ -52,7 +52,17 @@ def json_type(schema):
     return {"content": {"application/json": {"schema": schema}}}
 
 
+ROLE = enum("self", *json.loads((OUTPUT.parents[1] / "fixtures" / "actors.json").read_text()))
 schemas = {
+    "PhoneRole": object_("actor", actor=enum(*ROLE["enum"], "expired"), found=B),
+    "RoleSession": object_(
+        "boot session",
+        boot=ref("Bootstrap"),
+        session={
+            **T,
+            "description": "Случайный ключ учебного сеанса, только в памяти окна. Пустая строка при возврате в свой профиль.",
+        },
+    ),
     "Error": object_(
         "code message request_id",
         code=T,
@@ -177,6 +187,7 @@ schemas = {
         revision=INT,
         now=INSTANT,
         matchReason=NSTR,
+        phoneRole=ROLE,
         training=object_(generation=T, offset=INT),
         demo=B,
         starts=L,
@@ -332,7 +343,14 @@ schemas = {
     "Rules": object_("version required summary body", version=INT, required=B, summary=T, body=T),
     "Table": object_("data token", data={"type": "object"}, token=T),
     "Changes": object_(
-        "revision stage now uid mode senior", revision=INT, stage=T, now=T, uid=INT, mode=T, senior=B
+        "revision stage now uid mode senior",
+        revision=INT,
+        stage=T,
+        now=T,
+        uid=INT,
+        mode=T,
+        senior=B,
+        phoneRole=ROLE,
     ),
     "Empty": {**OBJ, "maxProperties": 0},
     "Launch": object_("actor", actor=T, found=B, expired=B),
@@ -850,7 +868,7 @@ ADMIN = "Администратор или старший"
 SENIOR = "Старший администратор"
 OWNER = "Автор или администратор с доступом к брони"
 DIALOG = "Автор обращения или сотрудник с доступом к нему"
-DEMO = "Учебный режим без шлюза и режима наблюдателя"
+DEMO = "Только учебная база без реальной доставки"
 WORK = "Держатель, назначенный сотрудник или старший в пределах доступных действий"
 ERRORS = {
     "401": "Нужен повторный вход. Данные запуска или сеанс недействительны.",
@@ -924,7 +942,7 @@ def operation(method, path, title, access, model, body=None, description=""):
     path = "/" + path
     write = method != "get"
     auth = path not in NO_SESSION
-    keyed = write and auth and path not in QUERY
+    keyed = write and auth and path not in QUERY and path != "/test-roles"
     parameters = [
         {
             "in": "path",
@@ -1005,6 +1023,17 @@ post(
     "Init",
     "Срок данных запуска до 300 секунд. Сеанс действует 12 часов. На шлюзе требуется приглашение.",
     "Session",
+)
+post(
+    "test-roles",
+    "Сменить учебную роль или вернуться в личный профиль",
+    "Только назначенный на Mac участник тестового бота",
+    "PhoneRole",
+    "Без заголовка X-Training-Session. Вход проверяется по личному сеансу. self возвращает личный профиль. "
+    "expired проверяет отказ во входе. Указать found=true можно только у missing. "
+    "При смене роли предыдущий ключ этого окна теряет силу. "
+    "Для работы в учебной базе передавай ключ в X-Training-Session вместе с личным сеансом на каждом запросе, кроме session и test-roles.",
+    "RoleSession",
 )
 for name in ("bootstrap", "registration"):
     get(name, "Состояние входа, профиль и действующие права", SESSION, "Bootstrap")
@@ -1481,6 +1510,12 @@ spec = {
                 "type": "http",
                 "scheme": "bearer",
                 "description": "Значение token из сеанса в памяти.",
+            },
+            "training": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-Training-Session",
+                "description": "Дополнительный ключ отдельной учебной базы одного приглашённого аккаунта. Работает только вместе с исходным сеансом.",
             },
             "csrf": {
                 "type": "apiKey",

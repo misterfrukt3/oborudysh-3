@@ -256,7 +256,7 @@ function ModeEditor({
 }
 
 function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
-  const { b, send, route, busy } = useApp()
+  const { b, send, route, busy, switchRole } = useApp()
   const [i, section] = useState(route === 'settings/sync' ? 5 : 0)
   const [cfg, set] = useState<Config>(s.data),
     [version, saveVersion] = useState(s.version)
@@ -334,7 +334,10 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
         {version !== s.version && (
           <Notice tone="error">
             Настройки обновил другой сотрудник. Новая версия доступна после перезагрузки.
-            <Button kind="plain" onClick={() => location.reload()}>
+            <Button
+              kind="plain"
+              onClick={() => (b.phoneRole ? void switchRole(b.phoneRole, route) : location.reload())}
+            >
               Обновить
             </Button>
           </Notice>

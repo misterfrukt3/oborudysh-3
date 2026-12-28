@@ -1,3 +1,4 @@
+import { tabStorage } from './tabStorage'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Download } from 'lucide-react'
@@ -38,7 +39,7 @@ export function useSelection<T>(field: string, initial: T) {
   const id = 'ob3.rp.' + b.me.id + '.' + field
   const [value, setValue] = useState<T>(() => {
     try {
-      return JSON.parse(sessionStorage.getItem(id) || 'null') ?? initial
+      return JSON.parse(tabStorage.getItem(id) || 'null') ?? initial
     } catch {
       return initial
     }
@@ -46,7 +47,7 @@ export function useSelection<T>(field: string, initial: T) {
   const set = (v: T) => {
     setValue(v)
     try {
-      sessionStorage.setItem(id, JSON.stringify(v))
+      tabStorage.setItem(id, JSON.stringify(v))
     } catch {
       /* Optional in restricted WebViews. */
     }
@@ -82,13 +83,13 @@ export function Restore({ name, children }: { name: string; children: ReactNode 
     const key = 'ob3.rp.position.' + b.me.id + '.' + name
     const remember = () => {
       try {
-        sessionStorage.setItem(key, String(work.scrollTop))
+        tabStorage.setItem(key, String(work.scrollTop))
       } catch {
         /* Optional */
       }
     }
     try {
-      work.scrollTop = Number(sessionStorage.getItem(key)) || 0
+      work.scrollTop = Number(tabStorage.getItem(key)) || 0
     } catch {
       /* Optional */
     }
@@ -254,7 +255,7 @@ export function DownloadBook({ path, label = 'Скачать Excel' }: { path: s
 }
 export function openTeamDigest(uid: number) {
   try {
-    sessionStorage.setItem('ob3.rp.' + uid + '.tab', JSON.stringify('team'))
+    tabStorage.setItem('ob3.rp.' + uid + '.tab', JSON.stringify('team'))
   } catch {
     /* Optional */
   }

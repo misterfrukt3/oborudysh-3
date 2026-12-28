@@ -15,12 +15,15 @@ from aiohttp import web
 from . import auth, jobs, safety, service
 from .access import expire
 from .common import ROOT, Problem, bad, hidden, packed
+from .phone import HEADER as ROLE_HEADER
+from .phone import PhoneRoles
 from .store import Store
 from .telegram import Gateway
 
 STORE = web.AppKey("store", Store)
 SECRET = web.AppKey("test_signature_key", str)
 GATEWAY = web.AppKey("telegram", Gateway)
+PHONE = web.AppKey("phone_roles", PhoneRoles)
 REVIEWER = web.AppKey("reviewer", bool)
 PREFIX = "/api/v3/"
 LOG = logging.getLogger("foundation")
@@ -130,6 +133,12 @@ async def api(req):
     if method == "POST" and re.fullmatch(r"work/[1-9][0-9]{0,15}/photos", path):
         req = req.clone(client_max_size=2 * 1024 * 1024)
     body = await parse_body(req) if method in ("POST", "PUT") else {}
+    phone = req.app.get(PHONE)
+    handles = req.headers.getall(ROLE_HEADER, [])
+    if handles and (
+        len(handles) != 1 or not handles[0] or not phone or path in {"session", "test-roles"}
+    ):
+        hidden()
     if method == "POST" and req.path == "/local/launch" and store.demo:
         if req.app[REVIEWER] and body.get("actor") != "senior":
             hidden()
@@ -190,13 +199,37 @@ async def api(req):
         body,
         req.headers.get("Idempotency-Key", ""),
     )
+    personal = False
+    if path == "test-roles":
+        if not phone:
+            hidden()
+        return web.json_response(await phone.switch(store, params), dumps=packed)
+    if handles:
+        # Keep a role's whole operation (including post-commit delivery) inside
+        # the lease. A local revoke or switch must not close a store mid-write.
+        async with phone.lock:
+            room, role_params = await phone.resolve(store, params, handles[0])
+            return await dispatch_api(room, role_params, reviewer=False)
+    if phone and phone.owner and method == "GET" and path in ("bootstrap", "changes"):
+        personal = await phone.check(store, params)
+    return await dispatch_api(store, params, reviewer=req.app[REVIEWER], personal=personal)
+
+
+async def dispatch_api(store, params, *, reviewer, personal=False):
+    method, path = params[3:5]
+
+    def respond(data):
+        if personal:
+            data["phoneRole"] = "self"
+        return web.json_response(data, dumps=packed)
+
     prefix = path.split("/", 1)[0]
     rental = prefix in {"rental", "planning", "work", "tasks"}
     preview = method == "POST" and path in {"planning", "tasks/query"}
     if (method == "GET" and prefix in READ_PATHS) or preview:
         try:
             data = await store.snapshot(read_snapshot, rental, params)
-            return web.json_response(data, dumps=packed)
+            return respond(data)
         except DueEvents:
             pass
     # Expiry must persist even when the subsequent command is rejected.
@@ -204,9 +237,9 @@ async def api(req):
     if rental:
         await store.call(jobs.rental.tick)
     data = await store.call(service.execute, *params)
-    if method != "GET" and not preview and store.demo and not req.app[REVIEWER]:
+    if method != "GET" and not preview and store.demo and not reviewer:
         await store.call(jobs.deliver)
-    return web.json_response(data, dumps=packed)
+    return respond(data)
 
 
 # Only explicitly reviewed queries can bypass the writer. Chat read receipts, updates and
@@ -333,10 +366,15 @@ def create_app(
     clock=time.time,
     gateway: Gateway | None = None,
     reviewer=False,
+    phone: PhoneRoles | None = None,
 ):
     app = web.Application(middlewares=[boundary], client_max_size=128 * 1024)
     if gateway and (demo or reviewer):
         raise ValueError("Демонстрационные аккаунты доступны только локально.")
+    if phone:
+        if not gateway:
+            raise ValueError("Для ролей на телефоне нужен отдельный тестовый шлюз.")
+        app[PHONE] = phone
     app[REVIEWER] = reviewer
     if gateway:
         app[GATEWAY] = gateway
@@ -368,6 +406,8 @@ def create_app(
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
+            if phone:
+                await phone.shutdown()
             a[STORE].close()
 
     app.cleanup_ctx.append(life)

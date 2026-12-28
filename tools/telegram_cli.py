@@ -248,11 +248,32 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument(
         "action",
-        choices=["start", "status", "check", "stop", "open", "invite"],
+        choices=["start", "status", "check", "stop", "open", "invite", "roles"],
         default="open",
         nargs="?",
     )
+    p.add_argument("target", nargs="?")
     args = p.parse_args()
+    if args.action == "roles":
+        target = args.target or "status"
+        if target not in ("status", "off"):
+            if not re.fullmatch(r"[1-9][0-9]{0,11}", target):
+                raise SystemExit("Укажи номер подтверждённой анкеты или off.")
+            target = int(target)
+        current = status()
+        if not current or not current.get("live") or current.get("build") != BUILD:
+            raise SystemExit("Сначала запусти актуальную версию тестового бота.")
+        answer = rpc("roles", target=target)
+        if answer.get("error"):
+            raise SystemExit(answer["error"])
+        print(
+            "Учебные роли включены. В Mini App нажми «Сменить роль»."
+            if answer["enabled"]
+            else "Учебные роли отключены."
+        )
+        return
+    if args.target is not None:
+        p.error("Лишний аргумент.")
     if args.action == "check":
         return check_online(status())
     if args.action == "stop":
