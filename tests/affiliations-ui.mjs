@@ -200,7 +200,14 @@ async function approve(s, change) {
 // write. A simulated WebView must keep the same unsaved values out of storage.
 async function offline(p, inMemory) {
   const block = '**/api/v3/registration/drafts/*'
-  await p.route(block, (r) => (r.request().method() === 'PUT' ? r.abort('failed') : r.continue()))
+  const noWrite = (r) => (r.request().method() === 'PUT' ? r.abort('failed') : r.continue())
+  const draftResponse = (method) =>
+    p.waitForResponse(
+      (res) =>
+        res.request().method() === method &&
+        new URL(res.url()).pathname.startsWith('/api/v3/registration/drafts/'),
+    )
+  await p.route(block, noWrite)
   const marker = inMemory ? 'Только текущая вкладка' : 'Мой локальный черновик'
   await field(p, 'note').fill(marker)
   await p
@@ -213,7 +220,24 @@ async function offline(p, inMemory) {
   )
   assert.equal(stored, !inMemory)
   if (!inMemory) {
-    await p.reload()
+    // Chromium can send a pagehide keepalive after the document has lost its
+    // Playwright route. Fail that last write in this document too, then check
+    // the real server read so we know the restored text came from this tab.
+    await p.evaluate(() => {
+      const fetch = window.fetch.bind(window)
+      window.fetch = (input, init) => {
+        if (
+          init?.keepalive &&
+          init.method === 'PUT' &&
+          new URL(input, location.href).pathname.startsWith('/api/v3/registration/drafts/')
+        )
+          return Promise.reject(new TypeError('offline'))
+        return fetch(input, init)
+      }
+    })
+    const [before] = await Promise.all([draftResponse('GET'), p.reload()])
+    assert.equal(before.status(), 200)
+    assert.notEqual((await before.json()).data?.note, marker)
     assert.equal(await field(p, 'note').inputValue(), marker)
     await p
       .getByText(/Сохранили ввод на устройстве/)
@@ -224,6 +248,29 @@ async function offline(p, inMemory) {
   await act(p.locator('#member-form'), 'Повторить')
   await saved(p)
   assert.equal(await field(p, 'note').inputValue(), marker)
+  if (!inMemory) {
+    // The opposite case: ordinary saves fail, but the network comes back as
+    // the user leaves. Exercise the real pagehide handler and read it back.
+    const last = marker + ' при выходе'
+    await p.route(block, noWrite)
+    await field(p, 'note').fill(last)
+    await p
+      .getByText(/Сохранили ввод на устройстве/)
+      .first()
+      .waitFor()
+    await p.unroute(block, noWrite)
+    const [write] = await Promise.all([
+      draftResponse('PUT'),
+      p.evaluate(() => window.dispatchEvent(new Event('pagehide'))),
+    ])
+    assert.equal(write.status(), 200)
+    await saved(p)
+    const [after] = await Promise.all([draftResponse('GET'), p.reload()])
+    assert.equal(after.status(), 200)
+    assert.equal((await after.json()).data?.note, last)
+    assert.equal(await field(p, 'note').inputValue(), last)
+    assert.equal(await p.getByText(/Сохранили ввод на устройстве/).count(), 0)
+  }
   return marker
 }
 
