@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.6",
+    "version": "3.0.0-pilot.7",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
     "x-storage-schema": 19
   },
@@ -826,6 +826,10 @@
           "baseVersion": {
             "type": "integer"
           },
+          "previousBase": {
+            "type": "integer",
+            "description": "Исходная версия черновика, если подтверждённые поля профиля изменились."
+          },
           "data": {
             "anyOf": [
               {
@@ -876,6 +880,9 @@
           "matchToken": {
             "type": "string"
           },
+          "draftVersion": {
+            "type": "integer"
+          },
           "data": {
             "$ref": "#/components/schemas/Data"
           }
@@ -923,6 +930,9 @@
             "$ref": "#/components/schemas/Data"
           },
           "profileVersion": {
+            "type": "integer"
+          },
+          "draftVersion": {
             "type": "integer"
           }
         }
@@ -1277,6 +1287,12 @@
         ],
         "properties": {
           "version": {
+            "type": "integer"
+          },
+          "comparedVersion": {
+            "type": "integer"
+          },
+          "draftVersion": {
             "type": "integer"
           },
           "data": {
@@ -4776,7 +4792,7 @@
         ],
         "operationId": "post_me_changes",
         "summary": "Запросить изменение своего профиля",
-        "description": "Подтверждённый участник. Нужна me.profileVersion.",
+        "description": "Подтверждённый участник. Нужна me.profileVersion. Если у черновика есть previousBase, после сверки передай текущую me.profileVersion и в comparedVersion.",
         "x-access": "Подтверждённый участник",
         "x-idempotency": "receipt",
         "parameters": [

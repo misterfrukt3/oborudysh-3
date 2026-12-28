@@ -240,9 +240,21 @@ function backup(id: string, value?: Backup) {
 
 const draftKey = (data: PersonData | null) => JSON.stringify(data, Object.keys(data || {}).sort())
 type EditProps = { scenario: string; change: boolean; application?: Application; initial: PersonData }
-function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
+function readBackup(id: string): Backup | null {
+  try {
+    return localDemo ? JSON.parse(sessionStorage.getItem(id) || 'null') : pageDrafts.get(id) || null
+  } catch {
+    return null
+  }
+}
+function useDraft({ scenario, change, initial, application }: EditProps, server: Draft) {
   const { b } = useApp()
-  const id = 'draft-' + b.me.id + '-' + scenario + '-' + server.baseVersion
+  const prefix = 'draft-' + b.me.id + '-' + scenario + '-'
+  const id = prefix + server.baseVersion
+  const previous =
+    server.baseVersion > 0 && (scenario === 'profile' || !!application?.review)
+      ? prefix + (server.baseVersion - 1)
+      : ''
   const path = '/registration/drafts/' + scenario
   const [state, setState] = useState<'ready' | 'saved' | 'saving' | 'offline' | 'conflict'>('ready')
   const version = useRef(server.version),
@@ -252,13 +264,7 @@ function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
     dirty = useRef(false)
   const fallback = useRef<Backup | null>(null)
   const [data, setData] = useState<PersonData>(() => {
-    try {
-      fallback.current = localDemo
-        ? JSON.parse(sessionStorage.getItem(id) || 'null')
-        : pageDrafts.get(id) || null
-    } catch {
-      /* no storage */
-    }
+    fallback.current = readBackup(id) || (previous ? readBackup(previous) : null)
     const value = { ...empty(), ...(fallback.current?.data || server.data || initial) }
     if (change) delete value.level
 
@@ -266,6 +272,13 @@ function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
   })
   const current = useRef(data)
   const conflict = useRef(false)
+  const markConflict = () => {
+    conflict.current = true
+    if (active.current) {
+      local()
+      setState('conflict')
+    }
+  }
   const local = () =>
     backup(id, { data: draftContent(current.current, b.config), version: version.current })
   const clear = () => {
@@ -296,6 +309,13 @@ function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
           )
           version.current = r.version!
           if (cleared.current) return
+          // The old instance can receive its reply after another form has
+          // already saved a different local edit in the same tab.
+          if (
+            !active.current &&
+            draftKey(readBackup(id)?.data || null) !== draftKey(draftContent(current.current, b.config))
+          )
+            return
           if (payload === current.current) {
             dirty.current = false
             backup(id)
@@ -322,13 +342,17 @@ function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
   useEffect(() => {
     active.current = true
     if (fallback.current) {
-      if (
-        fallback.current.version !== server.version &&
-        draftKey(fallback.current.data) !== draftKey(server.data)
-      ) {
-        conflict.current = true
-        setState('conflict')
-      } else dirty.current = true
+      if (draftKey(fallback.current.data) === draftKey(server.data)) backup(id)
+      else if (fallback.current.version !== server.version) {
+        // Keep the version the author actually saw. Reopening or typing while
+        // in conflict must not make an older edit current.
+        version.current = fallback.current.version
+        markConflict()
+      } else {
+        dirty.current = true
+        local()
+      }
+      if (previous) backup(previous)
     }
     const hide = () => {
       void save(true)
@@ -353,7 +377,7 @@ function useDraft({ scenario, change, initial }: EditProps, server: Draft) {
     clear()
     window.location.reload()
   }
-  return { data, set, save, state, clear, reset, conflict }
+  return { data, set, save, state, clear, reset, conflict, markConflict, version, active }
 }
 
 export function Editor({
@@ -388,9 +412,23 @@ export function Editor({
 function EditorForm(props: EditProps & { server: Draft }) {
   const { scenario, change, application: a, server } = props
   const { b, busy, send } = useApp()
-  const { data: d, set, save, state, clear, reset, conflict } = useDraft(props, server)
+  const {
+    data: d,
+    set,
+    save,
+    state,
+    clear,
+    reset,
+    conflict,
+    markConflict,
+    version,
+    active,
+  } = useDraft(props, server)
   const [errs, errors] = useState<Errors>({})
-  const [rebased, setRebased] = useState(false)
+  const [compared, setCompared] = useState<number>()
+  const needsComparison = !!a?.stale || server.previousBase !== undefined
+  const rebased = compared !== undefined && compared === b.me.profileVersion
+  const switching = server.baseVersion !== (a?.version ?? (change ? b.me.profileVersion : 0))
   const [lock, setLock] = useState(false)
   const c = b.config
   const normalizedData = normalized(d, change)
@@ -451,11 +489,12 @@ function EditorForm(props: EditProps & { server: Draft }) {
     )
   }
   const submit = async () => {
-    if (lock || busy || state === 'conflict') return
+    if (lock || busy || switching || state === 'conflict') return
     const issues = validation(d)
     if (change && !Object.keys(changeList).length && !Object.keys(issues).length)
       issues.form = 'Укажи, какие данные должны измениться.'
-    if (a?.stale && !rebased) issues.rebase = 'Сравни новые данные с предложением и подтверди отправку'
+    if (needsComparison && !rebased)
+      issues.rebase = 'Сравни новые данные с предложением и подтверди отправку'
     if (Object.keys(issues).length) {
       bad(issues)
       return
@@ -463,24 +502,31 @@ function EditorForm(props: EditProps & { server: Draft }) {
     setLock(true)
     try {
       await save()
-      if (conflict.current) return
+      if (conflict.current || !active.current) return
       const body = a
         ? {
             action: 'resubmit',
             data: normalizedData,
             explanation: d.explanation?.trim() || '',
             version: a.version,
-            ...(a.stale ? { profileVersion: b.me.profileVersion } : {}),
+            ...(a.stale ? { profileVersion: compared } : {}),
           }
         : change
-          ? { data: normalizedData, version: b.me.profileVersion }
+          ? {
+              data: normalizedData,
+              version: server.baseVersion,
+              ...(needsComparison ? { comparedVersion: compared } : {}),
+            }
           : { action: 'submit', scenario, version: b.me.version, data: normalizedData }
       const outcome = await send(
         a ? '/applications/' + a.number + '/actions' : change ? '/me/changes' : '/registration/actions',
-        body,
+        { ...body, draftVersion: version.current },
         {
           then: change ? 'status' : 'entry',
-          onError: (e) => bad(Object.keys(e.fields).length ? e.fields : { form: e.message }),
+          onError: (e) =>
+            e.code === 'DRAFT_CHANGED'
+              ? markConflict()
+              : bad(Object.keys(e.fields).length ? e.fields : { form: e.message }),
         },
       )
       if (outcome) clear()
@@ -625,11 +671,18 @@ function EditorForm(props: EditProps & { server: Draft }) {
           <DiffRows diff={changeList} after="Предлагается" />
         </section>
       )}
-      {a?.stale && (
+      {needsComparison && (
         <Field group name="rebase" title="Профиль обновился" errors={errs}>
           <label className="check">
-            <input type="checkbox" checked={rebased} onChange={(e) => setRebased(e.target.checked)} />Я
-            сверил изменения с новым профилем
+            <input
+              type="checkbox"
+              checked={rebased}
+              onChange={(e) => {
+                setCompared(e.target.checked ? b.me.profileVersion : undefined)
+                errors(({ rebase, ...rest }) => rest)
+              }}
+            />
+            Я сверил изменения с новым профилем
           </label>
         </Field>
       )}
@@ -667,7 +720,7 @@ function EditorForm(props: EditProps & { server: Draft }) {
         </div>
       )}
       <div className="sticky-action">
-        <Submit disabled={state === 'conflict' || lock}>
+        <Submit disabled={state === 'conflict' || lock || switching}>
           {a ? 'Отправить повторно' : change ? 'Отправить изменения' : 'Отправить на проверку'}
         </Submit>
       </div>

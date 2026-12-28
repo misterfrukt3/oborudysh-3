@@ -191,6 +191,10 @@ schemas = {
         "version baseVersion data",
         version=INT,
         baseVersion=INT,
+        previousBase={
+            **INT,
+            "description": "Исходная версия черновика, если подтверждённые поля профиля изменились.",
+        },
         data={"anyOf": [ref("Data"), {"type": "null"}]},
     ),
     "Registration": object_(
@@ -200,6 +204,7 @@ schemas = {
         scenario=enum("manual", "other", "wrong"),
         versions={"type": "object", "additionalProperties": INT},
         matchToken=T,
+        draftVersion=INT,
         data=ref("Data"),
     ),
     "ApplicationAction": object_(
@@ -213,6 +218,7 @@ schemas = {
         explanation=T,
         data=ref("Data"),
         profileVersion=INT,
+        draftVersion=INT,
     ),
     "Manage": object_(
         "version action",
@@ -293,7 +299,9 @@ schemas = {
         documents=array("Document"),
         history={"type": "array", "items": {"type": "object"}},
     ),
-    "ProfileChange": object_("version data", version=INT, data=ref("Data")),
+    "ProfileChange": object_(
+        "version data", version=INT, comparedVersion=INT, draftVersion=INT, data=ref("Data")
+    ),
     "SyncReport": object_(
         "count matched manual day next issues runs",
         count=INT,
@@ -1024,7 +1032,7 @@ post(
     "Запросить изменение своего профиля",
     MEMBER,
     "ProfileChange",
-    "Нужна me.profileVersion.",
+    "Нужна me.profileVersion. Если у черновика есть previousBase, после сверки передай текущую me.profileVersion и в comparedVersion.",
 )
 put(
     "me/preferences",

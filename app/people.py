@@ -21,7 +21,7 @@ from .common import (
     timestamp,
     units,
 )
-from .directory import bind, confirm_manual, review_matches, sync
+from .directory import bind, carry_profile_draft, confirm_manual, review_matches, sync
 
 SCOPES = {
     "equipment": "Техника",
@@ -259,6 +259,7 @@ def manage(c, uid, b):
             packed({**p, "level": level}),
             uid,
         )
+        carry_profile_draft(c, u)
         c.audit(uid, "Изменён уровень", {"before": p["level"], "after": level, "reason": reason})
         message = "Уровень доступа изменён. Открой профиль."
     elif action == "restrict":

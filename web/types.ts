@@ -211,7 +211,7 @@ export type SyncReport = {
     issues: { name: string; reason: string; id: number }[]
   }[]
 }
-export type Draft = { version: number; baseVersion: number; data: PersonData | null }
+export type Draft = { version: number; baseVersion: number; previousBase?: number; data: PersonData | null }
 export type Receipt = {
   ok: true
   version?: number

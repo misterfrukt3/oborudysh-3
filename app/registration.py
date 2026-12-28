@@ -8,6 +8,7 @@ from .common import (
     AFFILIATIONS,
     FORM,
     PERSON,
+    Problem,
     affiliation_errors,
     bad,
     conflict,
@@ -188,12 +189,40 @@ def act(c, b):
         c.sql("DELETE FROM registration_drafts WHERE user_id=?", c.uid)
         return {"version": c.me["version"] + 1}
     if action == "submit" and s in SCENARIOS and b.get("scenario") == s:
-        only(b, "action", "version", "scenario", "data")
+        only(b, "action", "version", "scenario", "data", "draftVersion")
+        check_draft(b, own_draft(c, s, 0))
         if not c.me["username"]:
             deny()
         data = validate(b.get("data"), c.cfg)
         return submit(c, "registration", s, data)
     conflict("Переход недоступен. Проверь текущий шаг.")
+
+
+def own_draft(c, scenario, base):
+    # A decision is not a new submission. For a profile edited elsewhere,
+    # keep the original version until the author compares the new information.
+    return c.one(
+        """SELECT * FROM registration_drafts WHERE user_id=? AND scenario=?
+           AND (base_version=? OR (?='profile' AND base_version<?))
+           ORDER BY base_version DESC LIMIT 1""",
+        c.uid,
+        scenario,
+        base,
+        scenario,
+        base,
+    )
+
+
+def check_draft(body, saved):
+    # Older clients omit the optional precondition. A form that sends it
+    # must not silently submit and delete a newer draft from another window.
+    if "draftVersion" in body and (
+        type(body["draftVersion"]) is not int
+        or body["draftVersion"] != (saved["version"] if saved else 0)
+    ):
+        raise Problem(
+            409, "DRAFT_CHANGED", "Черновик изменился в другом окне. Проверь сохранённые данные."
+        )
 
 
 def draft(c: Context, scenario, body=None):
@@ -220,17 +249,14 @@ def draft(c: Context, scenario, body=None):
         change = current["kind"] == "change"
     else:
         hidden()
-    d = c.one(
-        """SELECT * FROM registration_drafts WHERE user_id=? AND scenario=? AND base_version=?""",
-        c.uid,
-        scenario,
-        base,
-    )
+    d = own_draft(c, scenario, base)
+    original_base = d["base_version"] if d else base
     v = d["version"] if d else 0
     if body is None:
         return {
             "data": current_units(json.loads(d["data"])) if d else None,
             "baseVersion": base,
+            **({"previousBase": original_base} if original_base != base else {}),
             "version": v,
         }
     only(body, "baseVersion", "version", "data")
@@ -242,7 +268,7 @@ def draft(c: Context, scenario, body=None):
         "INSERT OR REPLACE INTO registration_drafts VALUES(?,?,?,?,?,?)",
         c.uid,
         scenario,
-        base,
+        original_base,
         packed(data),
         v + 1,
         c.now,
@@ -252,8 +278,17 @@ def draft(c: Context, scenario, body=None):
 
 def profile_change(c, b):
     allow(c, "member")
-    only(b, "version", "data")
-    require_version(b, c.me["profile_version"])
+    only(b, "version", "data", "comparedVersion", "draftVersion")
+    base = c.me["profile_version"]
+    require_version(b, base)
+    prior = own_draft(c, "profile", base)
+    check_draft(b, prior)
+    if (
+        prior
+        and prior["base_version"] != base
+        and (type(b.get("comparedVersion")) is not int or b["comparedVersion"] != base)
+    ):
+        conflict("Профиль обновился. Сравни изменения с текущими данными и подтверди отправку.")
     latest_app = latest(c, c.uid)
     if latest_app and latest_app["status"] in ("pending", "correction"):
         conflict("Запрос уже отправлен. Открой его в профиле.")
@@ -454,7 +489,7 @@ def application_action(c, number, b):
 
 
 def resubmit(c, a, b):
-    only(b, "version", "action", "data", "explanation", "profileVersion")
+    only(b, "version", "action", "data", "explanation", "profileVersion", "draftVersion")
     require_version(b, a["version"])
     change = a["kind"] == "change"
     allow(c, "member" if change else "register")
@@ -462,6 +497,7 @@ def resubmit(c, a, b):
         conflict("Доступна более новая версия.")
     if not change and (not c.me["username"] or c.me["verified"]):
         deny()
+    check_draft(b, own_draft(c, f"application-{a['number']}", a["version"]))
     obj = card(c, a)
     data = validate(current_units(b.get("data")), c.cfg, change=change)
     explanation = note(b.get("explanation"))
@@ -573,11 +609,19 @@ def decide(c, a, b):
         level,
     )
     c.sql("UPDATE applications SET status=?,version=version+1 WHERE id=?", status, a["id"])
-    c.sql(
-        "DELETE FROM registration_drafts WHERE user_id=? AND scenario=?",
-        u["id"],
-        f"application-{a['number']}",
-    )
+    scenario = f"application-{a['number']}"
+    if action == "approve":
+        c.sql("DELETE FROM registration_drafts WHERE user_id=? AND scenario=?", u["id"], scenario)
+    else:
+        # The author may have started correcting the pending answers. A review
+        # changes only the decision. Never promote private edits into the history.
+        c.sql(
+            """UPDATE registration_drafts SET base_version=base_version+1
+               WHERE user_id=? AND scenario=? AND base_version=?""",
+            u["id"],
+            scenario,
+            a["version"],
+        )
     n = a["number"]
     label = {
         "approve": ("Изменения профиля приняты" if change else "Регистрация подтверждена"),

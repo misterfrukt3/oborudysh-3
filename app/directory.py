@@ -242,6 +242,16 @@ def remember_choice(c, u, selection, rows):
     )
 
 
+def carry_profile_draft(c, u):
+    """Only level or verification source changed. No editable field was replaced."""
+    c.sql(
+        """UPDATE registration_drafts SET base_version=base_version+1
+           WHERE user_id=? AND scenario='profile' AND base_version=?""",
+        u["id"],
+        u["profile_version"],
+    )
+
+
 def save_profile(c, u, data, *, source=None, row=None):
     reset_dispute = row is not None or source == "manual"
     if row:
@@ -265,6 +275,8 @@ def save_profile(c, u, data, *, source=None, row=None):
         c.now,
         u["id"],
     )
+    if u["profile"] and not differences(current_units(json.loads(u["profile"])), p, PERSON):
+        carry_profile_draft(c, u)
     if reset_dispute:
         c.sql("DELETE FROM discrepancies WHERE user_id=?", u["id"])
     if source == "manual" and reset_dispute:
