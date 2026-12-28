@@ -53,14 +53,14 @@ export function useCart(server: CartSnapshot, original?: Booking) {
   const pending = useRef(
     !original && /^[a-f0-9]{36}$/.test(fallback?.pending || '') ? fallback?.pending : undefined,
   )
-  const version = useRef(pending.current && fallback ? fallback.version : server.version)
   const observed = useRef(server)
   const latest = useRef(value)
   const committed = useRef(!!cartDraft(server.data))
   const dirty = useRef(
     !!pending.current || (!!fallback && !fallback.preview && !equal(cartDraft(fallback.data), server.data)),
   )
-  const blocked = useRef(dirty.current && !pending.current && fallback?.version !== server.version)
+  const version = useRef(dirty.current && fallback ? fallback.version : server.version)
+  const blocked = useRef(dirty.current && !pending.current && version.current !== server.version)
   const saving = useRef<Promise<boolean> | null>(null)
   const submitted = useRef(false)
   const store = () =>

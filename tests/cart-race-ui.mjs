@@ -113,6 +113,13 @@ try {
   }
   await a.getByText(/Корзину изменили на другом устройстве/).waitFor()
   await button(a, reload).waitFor()
+  // Edits in an already conflicted tab retain their old base after two reloads.
+  await a.reload()
+  await button(a, reload).waitFor()
+  await a.getByLabel('Дата · Выдача', { exact: true }).fill('19.01.2027')
+  await a.reload()
+  await button(a, reload).waitFor()
+  assert.equal(await a.getByLabel('Дата · Выдача', { exact: true }).inputValue(), '19.01.2027')
   const fresh = await snapshot(b)
   assert.equal(fresh.version, two)
   assert.deepEqual(fresh.data.items, { 1: 2 })
