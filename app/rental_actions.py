@@ -7,6 +7,7 @@ from . import rental_cart as cart
 from . import schedule as sc
 from .booking_core import assigned, booking, booking_label, commit, key, name, notice, record
 from .common import (
+    OTHER,
     bad,
     conflict,
     deny,
@@ -14,6 +15,7 @@ from .common import (
     iso,
     limited,
     only,
+    organization_names,
     packed,
     require_version,
     strings,
@@ -80,7 +82,12 @@ def create(c, b):
     note = limited(b.get("note", ""), 400, "note", multiline=True)
     org = limited(b.get("org", ""), 120, "org", required=True)
     profile = json.loads(c.me["profile"])
-    if org not in profile["org"]:
+    organizations = organization_names(profile)
+    # Older clients submit the picker code. A new draft holds the actual name,
+    # so a later profile change cannot silently reassign an event.
+    if org == OTHER and OTHER in profile["org"]:
+        org = profile.get("other") or org
+    if org not in organizations:
         field_errors({"org": "Выбери одну из подтверждённых организаций."})
     if gear:
         cart.check_gear(c, b)
@@ -114,7 +121,7 @@ def create(c, b):
         b.get("responsible", False),
         packed(b.get("items", {})),
         b.get("linked"),
-        packed({**ext, "submittedAt": c.now, "orgs": profile["org"], "units": profile.get("unit", [])}),
+        packed({**ext, "submittedAt": c.now, "orgs": organizations, "units": profile.get("unit", [])}),
         c.now,
         c.now,
     ).lastrowid

@@ -390,12 +390,18 @@ function ExactMatch({
   row,
   person,
   bind,
+  reviewHead,
 }: {
   row: Matches['items'][number]
   person: Person
   bind?: () => void
+  reviewHead?: () => void
 }) {
-  const { data, diff } = row
+  const { data } = row
+  const differentHead = row.eligible && !!row.head !== person.head
+  const diff: Diff = differentHead
+    ? { ...row.diff, head: [person.head ? 'Глава' : 'Нет', row.head ? 'Глава' : 'Нет'] }
+    : row.diff
   const missing = affiliations
     .filter(({ parent, field }) => data.org.includes(parent) && !data[field])
     .map(({ field }) => '«' + labels[field] + '»')
@@ -418,6 +424,15 @@ function ExactMatch({
           Привязать запись
         </Button>
       )}
+      {reviewHead &&
+        differentHead &&
+        person.source === 'sheet' &&
+        !person.issue &&
+        person.profile?.org.includes('Media BMSTU') && (
+          <Button kind="secondary" onClick={reviewHead}>
+            Изменить роль главы вручную
+          </Button>
+        )}
     </details>
   )
 }
@@ -528,6 +543,7 @@ function Details({ id }: { id: number }) {
                           row={r}
                           person={u}
                           bind={previewSelf ? undefined : () => setMode({ name: 'bind', token: r.token })}
+                          reviewHead={previewSelf ? undefined : () => setMode({ name: 'rights' })}
                         />
                       ))}
                     {(u.source === 'sheet' || (u.source === 'manual' && u.issue)) &&

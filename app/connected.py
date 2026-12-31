@@ -23,7 +23,7 @@ from aiogram import Bot
 from tools import gateway_recovery
 from tools.telegram_cli import read_token
 
-from . import access, bot_exchange, bot_ops, bot_queue, sheets
+from . import access, bot_exchange, bot_ops, bot_queue, schedule, sheets
 from .common import ROOT
 from .http import STORE, create_app, worker
 from .sheets_http import read_private
@@ -134,6 +134,7 @@ def bind(c, links):
             c.wall,
         )
         c.sql("INSERT INTO test_owner VALUES(1,?)", links.bot_id)
+        schedule.prepare_first_opening(c)
     c.sql("DELETE FROM sessions")
     # No automatic nomination. The very first senior is appointed separately,
     # by verified Telegram ID, from the operator's terminal.

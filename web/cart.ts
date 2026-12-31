@@ -1,7 +1,7 @@
 import { beforeRoleSwitch, currentTab } from './tabStorage'
 import { useEffect, useRef, useState } from 'react'
 import { asError, command, read } from './api'
-import { cartDraft, type Booking, type Cart, type CartSnapshot } from './bookingTypes'
+import { bookingOrganizations, cartDraft, type Booking, type Cart, type CartSnapshot } from './bookingTypes'
 import { useApp } from './ui'
 import type { Receipt } from './types'
 import { initialCart, retrieve, stash } from './planning'
@@ -26,7 +26,8 @@ export function useCart(server: CartSnapshot, original?: Booking) {
     if (local?.preview && (local.version !== server.version || cartDraft(server.data))) return
     return local
   })
-  const defaults = initialCart(b.me.profile?.org.length === 1 ? b.me.profile.org[0] : '', original)
+  const organizations = bookingOrganizations(b.me.profile)
+  const defaults = initialCart(organizations.length === 1 ? organizations[0] : '', original)
   const equal = (a: Cart | null | undefined, b: Cart | null | undefined) =>
     JSON.stringify(
       a,

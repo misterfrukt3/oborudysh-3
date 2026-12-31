@@ -3,12 +3,12 @@
 from copy import deepcopy
 
 import pytest
-from test_foundation import FORM, REG
+from test_foundation import FIRST, FORM, REG
 from test_foundation import env as env
 from test_independent_sync import trial as trial
 from test_rental import order, reserve
 
-from app import access, directory, stock_engine
+from app import access, directory, registration, rental_actions, stock_engine
 from app.common import EXTERNAL, MB, Problem
 from app.http import STORE
 
@@ -236,6 +236,121 @@ def test_maximum_confirmed_access_and_missing_rows_preserve_grants(trial):
     profile = t.card("member")["profile"]
     assert profile["level"] == EXTERNAL and profile["org"] == ["ССО", "ССФ", "Клуб кино"]
     assert not t.as_user("member", access.rights)["special"]
+
+
+def _sync_member(t, level="Глава"):
+    t.row("member")[8] = level
+    t.db.run(directory.import_sheet, t.sheet)
+    return t.sync()
+
+
+def _change_media(t, *, join=False):
+    who = t.card("member")
+    data = {k: v for k, v in who["profile"].items() if k != "level"}
+    if join:
+        data.update(org=[MB, "СО"], unit=["Прод"])
+    else:
+        data["org"] = ["СО"]
+        data.pop("unit")
+    form = t.as_user(
+        "member", registration.profile_change, {"data": data, "version": who["profileVersion"]}
+    )
+    pending = t.card("member")
+    assert pending["head"] == who["head"] and pending["profile"] == who["profile"]
+    t.as_user(
+        "senior",
+        registration.application_action,
+        form["number"],
+        {"version": form["version"], "action": "approve", "reason": "Проверено"},
+    )
+    return t.card("member")
+
+
+def test_directory_head_ends_on_approved_departure_and_requires_fresh_confirmation(trial):
+    t = trial
+    t.now = FIRST
+    _sync_member(t)
+    assert t.card("member")["head"]
+    card = _change_media(t)
+    assert card["label"] == EXTERNAL and not card["head"]
+    assert not t.as_user("member", access.rights)["special"]
+    request = order(org="СО", items={"15": 1})
+    with pytest.raises(Problem) as denied:
+        t.as_user("member", rental_actions.create, request)
+    assert denied.value.status == 403
+    assert t.sync()["changed"] == 0
+    t.row("member")[3] = "Зимняя"
+    assert _sync_member(t)["changed"] == 1
+    assert not t.card("member")["head"]
+    # Neither the application nor a replay of the unmodified source grants access.
+    assert _change_media(t, join=True)["label"] == EXTERNAL
+    assert t.sync()["changed"] == 0
+    assert not t.as_user("member", access.rights)["special"]
+    t.manage("member", "bind", token=t.card("member")["sync"]["items"][0]["token"])
+    assert t.card("member")["head"]
+    assert t.as_user("member", rental_actions.create, request)["number"]
+
+
+@pytest.mark.parametrize("role", ["admin", "senior"])
+def test_departure_expires_directory_head_even_after_staff_only_change(trial, role):
+    t = trial
+    _sync_member(t)
+    t.manage("member", "rights", staff=role, head=True)
+    before = t.card("member")
+    after = _change_media(t)
+    assert not after["head"] and after["staff"] == role and after["mediaTech"]
+    assert t.as_user("member", access.rights)["special"]
+    for key in ("grantAt", "grantBy", "grantReason"):
+        assert after[key] == before[key]
+
+
+@pytest.mark.parametrize("head", [False, True])
+def test_manual_head_decision_survives_departure_and_rebinding_unchanged_role(trial, head):
+    t = trial
+    _sync_member(t)
+    t.manage("member", "rights", staff="none", head=False)
+    if head:
+        t.manage("member", "rights", staff="none", head=True)
+    assert _change_media(t)["head"] is head
+    assert _change_media(t, join=True)["head"] is head
+    t.manage("member", "bind", token=t.card("member")["sync"]["items"][0]["token"])
+    assert t.as_user("member", access.rights)["special"] is head
+    _sync_member(t, "Активист")
+    assert not t.card("member")["head"]
+    _sync_member(t)
+    assert t.card("member")["head"]
+    assert not _change_media(t)["head"]
+
+
+def test_directory_promotion_waits_for_confirmed_media_membership(trial):
+    t = trial
+    _sync_member(t)
+    _change_media(t)
+    _sync_member(t, "Активист")
+    assert _sync_member(t)["changed"] == 0
+    assert not t.card("member")["head"]
+    t.row("member")[6:8] = [["СО"], []]
+    _sync_member(t, "ССФ")
+    t.row("member")[6:8] = [[MB, "СО"], ["Фото"]]
+    assert _sync_member(t)["changed"] == 1
+    assert t.card("member")["head"] and t.as_user("member", access.rights)["special"]
+
+
+def test_promotion_after_departure_needs_senior_to_confirm_current_row(trial):
+    t = trial
+    _change_media(t)
+    assert _sync_member(t)["changed"] == 0
+    assert not t.as_user("member", access.rights)["special"]
+    t.manage("member", "bind", token=t.card("member")["sync"]["items"][0]["token"])
+    assert t.card("member")["head"]
+    assert not _change_media(t)["head"]
+
+
+def test_departure_preserves_separate_manual_assignment_without_directory_role(trial):
+    t = trial
+    t.manage("member", "rights", staff="none", head=True)
+    assert _change_media(t)["head"]
+    assert t.sync()["changed"] == 0 and t.as_user("member", access.rights)["special"]
 
 
 def test_admin_equipment_grant_is_derived_and_ends_on_demotion(trial):

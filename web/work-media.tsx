@@ -95,10 +95,11 @@ function cache(key: string, images?: string[]) {
   }
 }
 
-export function usePictures(card: Card, purpose: string) {
+export function usePictures(card: Card, purpose: string, old?: number) {
   const { b, busy } = useApp()
-  const key = ['work-pictures', b.me.id, card.number, card.version, purpose].join('.')
-  const [ids, setIds] = useState<number[]>(card.staged[purpose] || [])
+  const slot = purpose === 'exchange' ? 'exchange:' + old : purpose
+  const key = ['work-pictures', b.me.id, card.number, card.version, slot].join('.')
+  const [ids, setIds] = useState<number[]>(card.staged[slot] || [])
   const [waiting, setWaiting] = useState<string[]>(() => cache(key))
   const [error, setError] = useState('')
   const [progress, setProgress] = useState('')
@@ -116,18 +117,23 @@ export function usePictures(card: Card, purpose: string) {
     cache(key, next)
   }
   const training = b.demo && b.training && b.phoneRole && b.phoneRole !== 'self'
-  const process = async (files: (File | 'sample')[] = [], remove?: number) => {
+  const process = async (files: (File | 'sample')[] = [], remove?: number | 'discard') => {
     if (gate.current || busy) return
     gate.current = true
     setError('')
+    const target = { version: card.version, purpose, ...(purpose === 'exchange' ? { old } : {}) }
     try {
       let queue = [...waiting],
         ready = [...ids]
       if (remove) {
-        setProgress('Убираем снимок…')
-        await command(path, { version: card.version, purpose, remove })
-        setIds(ready.filter((n) => n !== remove))
-        return
+        for (const id of remove === 'discard' ? ids : [remove]) {
+          setProgress('Убираем снимок…')
+          await command(path, { ...target, remove: id })
+          if (!active.current) return
+          setIds((list) => list.filter((n) => n !== id))
+        }
+        if (remove === 'discard') remember([])
+        return true
       }
       if (files.length + queue.length + ready.length > card.limit)
         throw Error('Доступно снимков — ' + card.limit + '. Убери лишние кадры.')
@@ -144,7 +150,7 @@ export function usePictures(card: Card, purpose: string) {
       }
       while (queue.length && active.current) {
         setProgress('Загружаем · ' + (ready.length + 1) + ' из ' + (ready.length + queue.length))
-        const receipt = await command(path, { version: card.version, purpose, image: queue[0] })
+        const receipt = await command(path, { ...target, image: queue[0] })
         if (!active.current) return
         if (!receipt.number) throw Error('Снимок не подтверждён. Повтори отправку.')
         if (!ready.includes(receipt.number)) ready = [...ready, receipt.number]
@@ -251,5 +257,11 @@ export function usePictures(card: Card, purpose: string) {
       )}
     </div>
   )
-  return { field, ids, uploading: !!progress || !!waiting.length }
+  return {
+    field,
+    ids,
+    disabled,
+    uploading: !!progress || !!waiting.length,
+    discard: () => process([], 'discard'),
+  }
 }

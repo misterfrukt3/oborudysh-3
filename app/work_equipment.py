@@ -298,12 +298,12 @@ def issue(c, row, b):
     held = holds(c, row["id"])
     note = text(b.get("note", ""))
     damage = text(b.get("damage", ""))
-    pictures = media.selected(c, row, b, action, 2 if damage else int(exchange))
     if exchange:
         location = text(b.get("location", ""), 120, required=bool(damage))
         old = next((h for h in held if h["unit_id"] == nth(b.get("old"))), None)
         if not old:
             conflict("Сверь номер заменяемой вещи.")
+        pictures = media.selected(c, row, b, action, 2 if damage else 1, holding=old["id"])
         if c.one("SELECT 1 FROM work_cases WHERE holding_id=? AND resolved IS NULL", old["id"]):
             conflict("По этому номеру уже открыта проверка.")
         held.remove(old)
@@ -323,6 +323,7 @@ def issue(c, row, b):
         if len(chosen) != 1:
             bad("За одну операцию можно заменить только одну вещь.")
     else:
+        pictures = media.selected(c, row, b, action, 0)
         chosen = validate_selection(c, row, b, pictures)
     after = items_of(held + chosen)
     if action == "issue" and shortage(c, row, after):

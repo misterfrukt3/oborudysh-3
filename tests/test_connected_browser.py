@@ -6,6 +6,7 @@ import os
 import secrets
 import sys
 import tempfile
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,7 +23,7 @@ USERS = {
 
 
 def prepare(c, links):
-    from app import connected, directory, telegram
+    from app import connected, directory, schedule, telegram
     from app.common import MB
     from app.store import create_user
 
@@ -39,6 +40,13 @@ def prepare(c, links):
         source="manual",
     )
     connected.first_senior(c, reviewer["id"])
+    # Open only 626. Keep the initial pause in 628 and the equipment catalog.
+    c.signed_in(uid)
+    policy = deepcopy(schedule.settings(c))
+    policy["626"].update(
+        mode="open", reason="", location="Корпус", equipment="Фон", instructions="Убери фон"
+    )
+    schedule.save(c, {"version": c.schedule_version, "data": policy})
     profiles = [
         ("one", "unique_fixture", "Речная", "Ольга", "Ивановна"),
         ("two", "shared_fixture", "Полянский", "Павел", "Олегович"),

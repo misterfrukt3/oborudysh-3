@@ -6,7 +6,7 @@ import unicodedata
 
 from . import access, rental_views, reports_digest
 from .booking_core import key, profile_name, team
-from .common import bad, clean, hidden, limited, names, only, packed
+from .common import bad, clean, hidden, limited, names, only, organization_names, packed
 from .schedule import DAY, parse_day, settings
 
 PAGE = 20
@@ -66,7 +66,7 @@ def person_view(u):
         "id": u["id"],
         "name": names(p) or u["first_name"],
         "username": u["username"],
-        "org": p.get("org", []),
+        "org": organization_names(p),
         "units": p.get("unit", []),
     }
 
@@ -96,7 +96,7 @@ def applicants(c, body):
 
 def _person_matches(needle, profile, first_name, username):
     p = json.loads(profile or "{}")
-    return matches(needle, names(p) or first_name, username, *p.get("org", []), *p.get("unit", []))
+    return matches(needle, names(p) or first_name, username, *organization_names(p), *p.get("unit", []))
 
 
 def search_users(c, needle):
@@ -110,13 +110,16 @@ def search_users(c, needle):
 
 
 def metadata(c):
+    people = search_users(c, "")
     instances = c.all("""SELECT u.id,u.number,u.model_id,u.inventory,m.name,m.numbered FROM units u
         JOIN models m ON m.id=u.model_id WHERE u.removed IS NULL ORDER BY m.name,u.number""")
     return {
         "staff": team(c),
-        "people": [{"name": u["name"], "id": u["id"]} for u in search_users(c, "")],
+        "people": [{"name": u["name"], "id": u["id"]} for u in people],
         "organizations": sorted(
-            set(c.cfg["organizations"]) | {r[0] for r in c.all("SELECT DISTINCT org FROM bookings")}
+            set(c.cfg["organizations"])
+            | {r[0] for r in c.all("SELECT DISTINCT org FROM bookings")}
+            | {org for u in people for org in u["org"]}
         ),
         "units": c.cfg["departments"],
         "models": [
@@ -243,9 +246,11 @@ def clauses(c, f, group, search):
     }.items():
         if k in f:
             where.append(f"b.{column}=:{k}")
-    for k, column in [("memberOrg", "org"), ("department", "unit")]:
-        if k in f:
-            where.append(f"EXISTS(SELECT 1 FROM json_each(u.profile,'$.{column}') WHERE value=:{k})")
+    if "memberOrg" in f:
+        where.append("""EXISTS(SELECT 1 FROM json_each(u.profile,'$.org')
+            WHERE value=:memberOrg OR (value='Другая' AND json_extract(u.profile,'$.other')=:memberOrg))""")
+    if "department" in f:
+        where.append("EXISTS(SELECT 1 FROM json_each(u.profile,'$.unit') WHERE value=:department)")
     if "help" in f:
         where.append(
             "EXISTS(SELECT 1 FROM json_each(b.data,'$.needs') WHERE value='Помощь Media Tech')"
@@ -352,7 +357,7 @@ def clauses(c, f, group, search):
         args["q"] = q
         where.append("""(task_match(:q, b.ref_no,b.title,b.org,b.kind,u.username,
                     json_extract(u.profile,'$.first'),json_extract(u.profile,'$.middle'),json_extract(u.profile,'$.last'),
-                    json_extract(u.profile,'$.org'),json_extract(u.profile,'$.unit'))
+                    json_extract(u.profile,'$.org'),json_extract(u.profile,'$.other'),json_extract(u.profile,'$.unit'))
             OR EXISTS(SELECT 1 FROM json_each(b.items) z JOIN models m ON m.id=CAST(z.key AS INTEGER)
                        WHERE task_match(:q,m.name,m.full,m.brand,m.tags))
             OR EXISTS(SELECT 1 FROM holdings h JOIN units i ON i.id=h.unit_id JOIN models m ON m.id=i.model_id
@@ -400,7 +405,7 @@ def _search_page(c, f, group, offset):
         SELECT id,profile,first_name,username,verified IS NOT NULL AND archived IS NULL AS listed,
                task_required(:q,username,json_extract(profile,'$.first'),
                json_extract(profile,'$.middle'),json_extract(profile,'$.last'),
-               json_extract(profile,'$.org'),json_extract(profile,'$.unit')) AS required FROM users),
+               json_extract(profile,'$.org'),json_extract(profile,'$.other'),json_extract(profile,'$.unit')) AS required FROM users),
         found_models AS MATERIALIZED (
             SELECT id FROM models WHERE task_match(:q,name,full,brand,tags)),
         found_units AS MATERIALIZED (

@@ -17,6 +17,7 @@ import {
   type Booking,
   type Cart,
   type CartSnapshot,
+  bookingOrganizations,
   cartDraft,
   type Kit,
   type Model,
@@ -36,6 +37,7 @@ import {
   EventFields,
   firstCell,
   MonthGrid,
+  PauseNotice,
   PlanNotices,
   ReviewChange,
   ReviewPeriod,
@@ -184,6 +186,7 @@ function GearForm({
   })
   const models = modelRows(query.data)
   const data = query.data && { ...query.data, models }
+  const pause = data?.pauses?.equipment
   const index = data?.catalog
   const searching =
     index?.query !== catalog.q ||
@@ -204,7 +207,7 @@ function GearForm({
     data?.days?.[day(d.start)]?.issue.length === 0 ||
     data?.days?.[day(d.end)]?.receive.length === 0 ||
     (!query.pending && data?.code === 'SCHEDULE')
-  const showDates = cartEditing || !validTime || bad || !!data?.error
+  const showDates = cartEditing || !validTime || bad || (!!data?.error && !pause)
   const patch = (v: Partial<Cart>) => {
     state.change(v)
     errors({})
@@ -371,7 +374,7 @@ function GearForm({
   // The write validates availability again inside the booking transaction.
   const checkingSelection = query.pending && !query.rechecking
   const commit = async () => {
-    if (guard.current || busy || locked || state.state === 'conflict') return
+    if (guard.current || busy || locked || state.state === 'conflict' || pause) return
     if (stale) {
       warn('Сначала сравни изменения. Твоя правка ещё не отправлена.')
       return
@@ -380,7 +383,11 @@ function GearForm({
       warn('Проверь время и наличие техники в корзине.')
       return
     }
-    const missing = !d.title.trim() ? 'title' : !d.org ? 'org' : ''
+    const missing = !d.title.trim()
+      ? 'title'
+      : !original && !bookingOrganizations(b.me.profile).includes(d.org)
+        ? 'org'
+        : ''
     if (missing) {
       errors({ [missing]: 'Заполни поле' })
       focusField(missing)
@@ -560,6 +567,7 @@ function GearForm({
       data-pending={locked || undefined}
     >
       {page !== 'catalog' && heading}
+      {page !== 'catalog' && <PauseNotice pause={pause} />}
       <div className="stack" inert={locked || busy}>
         {message}
         {removed && !d.items[removed.id] && (
@@ -590,6 +598,7 @@ function GearForm({
               <div className="gear-browser">
                 <div className="gear-navigation catalog-controls">
                   {heading}
+                  <PauseNotice pause={pause} />
                   <div className="gear-tools" data-options={options}>
                     <div className="tabs-order">
                       <button
@@ -781,6 +790,7 @@ function GearForm({
                 <GearPeriod
                   calendar={dates}
                   plan={data}
+                  showPause={false}
                   pending={query.pending}
                   error={query.error}
                   errors={errs}
@@ -797,7 +807,7 @@ function GearForm({
                       editCart(true)
                     }}
                   />
-                  <PlanNotices plan={data} />
+                  {!pause && <PlanNotices plan={data} />}
                 </>
               )}
               {(d.start || d.end) && (
@@ -819,7 +829,9 @@ function GearForm({
               )}
               {status}
               <Button
-                disabled={!amount || !validTime || bad || !!data.error || !!query.error || query.pending}
+                disabled={
+                  !!pause || !amount || !validTime || bad || !!data.error || !!query.error || query.pending
+                }
                 onClick={() => next(page)}
                 arrow
               >
@@ -831,6 +843,7 @@ function GearForm({
           <GearPeriod
             calendar={dates}
             plan={data}
+            showPause={false}
             pending={query.pending}
             error={query.error}
             errors={errs}
@@ -929,13 +942,14 @@ function GearForm({
                       choose={() => toTime(active.id)}
                       label={hasTime ? 'Изменить' : 'Выбрать срок'}
                     />
-                    <h3>Доступность модели</h3>
+                    <h3>{pause ? 'График выдачи и возврата' : 'Доступность модели'}</h3>
                     <MonthGrid
                       month={month}
                       move={move}
                       from={day(d.start)}
                       to={day(d.end)}
                       days={data.days}
+                      paused={!!pause}
                       onPick={(v) => {
                         pick(v)
                         highlightModel(active.id)
@@ -1069,9 +1083,9 @@ function GearForm({
                   </ul>
                 </>
               )}
-              <PlanNotices plan={data} />
+              {!pause && <PlanNotices plan={data} />}
               {status}
-              <p>Резерв появится после отправки. Решение администратора придёт отдельно.</p>
+              {!pause && <p>Резерв появится после отправки. Решение администратора придёт отдельно.</p>}
               {error && (
                 <span className="error" role="alert" id="field-form" tabIndex={-1}>
                   {error}
@@ -1081,6 +1095,7 @@ function GearForm({
                 disabled={
                   busy ||
                   locked ||
+                  !!pause ||
                   !amount ||
                   bad ||
                   !!data.error ||

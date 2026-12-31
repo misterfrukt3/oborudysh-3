@@ -154,7 +154,7 @@ def studio_suggestions(c, kind, start, duration, p, existing, needs):
     return results
 
 
-def equipment_calendar(c, b, options, start, end):
+def equipment_calendar(c, b, options, start, end, *, paused=False):
     day = sc.parse_day(b["month"])
     u = options["user"]
     p = access.rights(c, u)
@@ -162,6 +162,9 @@ def equipment_calendar(c, b, options, start, end):
     duration = (end - start) if start else 0
     if duration > 90 * sc.DAY:
         bad("Выбери более короткий срок.")
+    if paused:
+        # Keep pickup and return hours for drafts, without offering a time to book.
+        duration = 0
     hour = start - sc.midnight(start) if start else 0
     moments = {}
     offered = None
@@ -172,7 +175,7 @@ def equipment_calendar(c, b, options, start, end):
     ids = set(items)
     if model_id:
         ids.add(str(model_id))
-    if ids:
+    if ids and not paused:
         visible = {
             str(r["id"])
             for r in stock.catalog(c, **options, selected={int(k) for k in ids}, summary=True)
@@ -292,6 +295,14 @@ def preview(c, b):
     start, end = sc.period(b) if b.get("start") and b.get("end") else (None, None)
     items = cart.items(b.get("items", {}), optional=True)
     data = {"now": iso(c.now), "warnings": [], "error": "", "fields": {}}
+    pauses = {}
+    if not old:
+        for resource in (kind,) if kind == "equipment" else sc.ROOMS:
+            mode = sc.intake_mode(c, resource)
+            if mode["mode"] == "pause":
+                pauses[resource] = {"reason": mode["reason"], "until": mode["until"]}
+    if pauses:
+        data["pauses"] = pauses
     if start:
         try:
             if kind != "equipment" and b.get("needs") is not None:
@@ -340,7 +351,7 @@ def preview(c, b):
             )
         )
         if b.get("month"):
-            data.update(equipment_calendar(c, b, options, start, end))
+            data.update(equipment_calendar(c, b, options, start, end, paused=kind in pauses))
     else:
         d = sc.parse_day(b["day"]) if b.get("day") else sc.midnight(start or c.now)
         data["rooms"] = {k: sc.studio_day(c, k, d, exclude=exclude, user=user) for k in sc.ROOMS}
@@ -368,7 +379,7 @@ def preview(c, b):
                     }
                 week[sc.moscow(day).date().isoformat()] = rooms
             data["week"] = week
-        if start and data.get("code") in ("OCCUPIED", "FIELDS"):
+        if start and kind not in pauses and data.get("code") in ("OCCUPIED", "FIELDS"):
             data["suggestions"] = studio_suggestions(
                 c, kind, start, end - start, access.rights(c, user), old, b.get("needs")
             )

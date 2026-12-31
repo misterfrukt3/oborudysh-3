@@ -129,26 +129,56 @@ def configure(c, b):
     return {"version": b["version"] + 1}
 
 
-def metadata(c, row, purpose):
+def metadata(c, row, purpose, *, holding=None):
+    if purpose == "exchange" and holding is None:
+        return []
     return [
         r[0]
         for r in c.all(
             """SELECT id FROM work_photos WHERE booking_id=? AND owner=? AND purpose=?
-        AND attached IS NULL ORDER BY id""",
+        AND exchange_holding IS ? AND attached IS NULL ORDER BY id""",
             row["id"],
             c.uid,
             purpose,
+            holding,
         )
     ]
 
 
+def staged_exchanges(c, row):
+    # Один и тот же номер может вернуться и быть выдан снова в той же заявке.
+    # В интерфейсе выбирают номер, а снимок принадлежит именно текущей выдаче.
+    staged = {}
+    for p in c.all(
+        """SELECT p.id,h.unit_id FROM work_photos p JOIN holdings h ON h.id=p.exchange_holding
+           WHERE p.booking_id=? AND p.owner=? AND p.purpose='exchange' AND p.attached IS NULL
+             AND h.booking_id=p.booking_id AND h.received IS NULL ORDER BY p.id""",
+        row["id"],
+        c.uid,
+    ):
+        staged.setdefault(f"exchange:{p['unit_id']}", []).append(p["id"])
+    return staged
+
+
 def stage(c, row, b):
-    only(b, "image", "version", "purpose", "remove")
     purpose = b.get("purpose")
+    only(b, "image", "version", "purpose", "remove", *(("old",) if purpose == "exchange" else ()))
     if purpose not in PURPOSES:
         bad()
     allowed(c, row, purpose)
-    ids_now = metadata(c, row, purpose)
+    holding = None
+    if purpose == "exchange":
+        if "old" not in b:
+            bad("Выбери заменяемую вещь и добавь её снимок заново.")
+        old = c.one(
+            "SELECT id FROM holdings WHERE booking_id=? AND unit_id=? AND received IS NULL",
+            row["id"],
+            nth(b["old"]),
+        )
+        if not old:
+            conflict("Сверь номер заменяемой вещи.")
+        holding = old["id"]
+    ids_now = metadata(c, row, purpose, holding=holding)
     if "remove" in b:
         no = nth(b["remove"])
         if no not in ids_now or "image" in b:
@@ -159,10 +189,11 @@ def stage(c, row, b):
         fingerprint = hashlib.sha256(image).hexdigest()
         existing = c.one(
             """SELECT id FROM work_photos WHERE booking_id=? AND owner=? AND purpose=?
-                     AND fingerprint=? AND attached IS NULL""",
+                     AND exchange_holding IS ? AND fingerprint=? AND attached IS NULL""",
             row["id"],
             c.uid,
             purpose,
+            holding,
             fingerprint,
         )
         if existing:
@@ -172,14 +203,15 @@ def stage(c, row, b):
             if len(ids_now) >= limit:
                 bad("Достигнут предел снимков. Удали ненужный кадр.")
             no = c.sql(
-                """INSERT INTO work_photos(booking_id,owner,purpose,added,fingerprint,picture)
-                    VALUES(?,?,?,?,?,?)""",
+                """INSERT INTO work_photos(booking_id,owner,purpose,added,fingerprint,picture,exchange_holding)
+                    VALUES(?,?,?,?,?,?,?)""",
                 row["id"],
                 c.uid,
                 purpose,
                 c.now,
                 fingerprint,
                 image,
+                holding,
             ).lastrowid
     return {"number": no, "version": row["version"]}
 
@@ -210,7 +242,7 @@ def photo(c, row, num):
     }
 
 
-def selected(c, row, b, action, minimum=1):
+def selected(c, row, b, action, minimum=1, *, holding=None):
     chosen = ids(b.get("photos", []), allow_empty=True)
     if len(chosen) < minimum:
         bad(
@@ -222,7 +254,7 @@ def selected(c, row, b, action, minimum=1):
         config(c)["maximum"], 2 if action in ("exchange", "receive") and minimum >= 2 else 1
     ):
         bad("Снимков больше установленного предела.")
-    if set(chosen) - set(metadata(c, row, action)):
+    if set(chosen) - set(metadata(c, row, action, holding=holding)):
         bad("Снимок не относится к этой передаче. Заново выбери кадр.")
     return chosen
 

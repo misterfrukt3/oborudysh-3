@@ -192,7 +192,14 @@ export function useDraft<T>(card: Card, slot: string, initial: T) {
       /* Ввод остаётся в памяти вкладки. */
     }
   }, [key, value])
-  return [value, setValue] as const
+  const discard = () => {
+    try {
+      tabStorage.removeItem(key)
+    } catch {
+      /* Если хранилище недоступно, ввод существует только до закрытия формы. */
+    }
+  }
+  return [value, setValue, discard] as const
 }
 export function Note({
   value,

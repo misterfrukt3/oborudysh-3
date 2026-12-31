@@ -78,6 +78,19 @@ def initial():
     }
 
 
+def prepare_first_opening(c):
+    """Only for the first binding of a clean connected installation."""
+    if c.one("SELECT 1 FROM rental_config"):
+        return
+    data = initial()
+    for kind in KINDS:
+        data[kind].update(mode="pause", reason="Готовим расписание. Приём заявок пока закрыт.")
+    for room in ROOMS:
+        data[room].update(location="", equipment="", instructions="", needs=[])
+    c.sql("INSERT INTO rental_config VALUES(1,1,?)", packed(data))
+    c.schedule_config, c.schedule_version = data, 1
+
+
 def settings(c):
     if not hasattr(c, "schedule_config"):
         row = c.one("SELECT * FROM rental_config")
@@ -137,7 +150,7 @@ def moscow_from_string(s):
     return datetime.fromisoformat(s).astimezone(TZ)
 
 
-def check_config(data, previous=None):
+def check_config(data, previous=None, *, connected=False):
     template = initial()
     only(data, *template)
     if data.keys() != template.keys():
@@ -188,8 +201,17 @@ def check_config(data, previous=None):
                 bad()
             if not strings(s["needs"]) or len(set(s["needs"])) != len(s["needs"]):
                 bad()
-            for f in ("location", "equipment", "instructions"):
-                limited(s[f], 1200, f, required=True)
+            # One save covers all three resources. An untouched room must not block
+            # opening the others. A timed pause can expire, so it needs full details.
+            paused = s["mode"] == "pause" and a is None and z is None
+            for f, label in (
+                ("location", "Как найти"),
+                ("equipment", "Оснащение"),
+                ("instructions", "Завершение съёмки"),
+            ):
+                new_field = connected and previous is not None and not previous[k][f].strip()
+                if not limited(s[f], 1200, f, required=not new_field) and not paused:
+                    field_errors({f: f"Студия {k}. Заполни поле «{label}»."})
     p = data["priority"]
     if (
         not isinstance(p, dict)
@@ -209,10 +231,21 @@ def save(c, b):
     settings(c)
     require_version(b, c.schedule_version)
     data = b.get("data")
-    check_config(data, settings(c))
+    check_config(data, settings(c), connected=bool(c.links))
     c.sql("INSERT OR REPLACE INTO rental_config VALUES(1,?,?)", c.schedule_version + 1, packed(data))
     c.audit(None, "Изменён график", {"fields": [k for k in data if data[k] != settings(c)[k]]})
     return {"version": c.schedule_version + 1}
+
+
+def intake_mode(c, kind, *, new=True):
+    """Use the same effective mode for a preview and the final booking check."""
+    service = access.mode(c, "service")
+    if new and service["mode"] == "pause":
+        return service
+    rule = settings(c)[kind]
+    if (timestamp(rule["from"]) or 0) <= c.now < (timestamp(rule["until"]) or 10**12):
+        return rule
+    return {"mode": "open"}
 
 
 def permitted(c, kind, user, *, new=True):
@@ -223,12 +256,10 @@ def permitted(c, kind, user, *, new=True):
         deny()
     if {r["scope"] for r in access.restrictions(c, user["id"])} & {kind, "all"}:
         raise Problem(403, "RESTRICTED", "Оформление ограничено. Причина и срок указаны в профиле.")
-    if new and access.mode(c, "service")["mode"] == "pause":
-        conflict(access.mode(c, "service")["reason"] or "Приём новых заявок приостановлен.")
+    mode = intake_mode(c, kind, new=new)
+    if (new and mode["mode"] == "pause") or (mode["mode"] == "admin" and not rights["admin"]):
+        conflict(mode["reason"] or "Приём новых заявок приостановлен.")
     rules = settings(c)[kind]
-    if (timestamp(rules["from"]) or 0) <= c.now < (timestamp(rules["until"]) or 10**12):
-        if (rules["mode"] == "pause" and new) or (rules["mode"] == "admin" and not rights["admin"]):
-            conflict(rules["reason"])
     if (
         kind in ROOMS
         and json.loads(user["profile"])["level"] not in rules["levels"]
@@ -473,7 +504,9 @@ def studio_day(c, room, day, *, exclude=None, user=None):
             entry.update(reason=r["reason"], actor=name(c, r["actor"]))
         entries.append(entry)
     available = []
-    for a, z in free(slots, spans):
+    paused = exclude is None and intake_mode(c, room)["mode"] == "pause"
+    openings = () if paused else free(slots, spans)
+    for a, z in openings:
         a = max(a, (c.now + 59) // 60 * 60)
         if a + minimum <= z:
             available.append({"start": iso(a), "end": iso(z)})

@@ -63,7 +63,7 @@ async def test_equipment_issue_validates_label_before_lookup_and_keeps_nested_no
 
 async def test_exchange_checks_location_even_without_a_damage_report_and_can_be_retried(w):
     path = await issue(w)
-    picture = await photo(w.admin, path, "exchange")
+    picture = await photo(w.admin, path, "exchange", old=6)
     initial = await w.admin.get(path)
     body = {
         "action": "exchange",

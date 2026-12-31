@@ -190,6 +190,19 @@ def _photos(db, version, offset):
             (cutoff, retention),
         ).fetchone():
             raise ValueError("Фото не соответствует событию передачи.")
+    if (
+        version >= 26
+        and db.execute("""
+        SELECT 1 FROM work_photos p
+        JOIN holdings h ON h.id=p.exchange_holding
+        JOIN work_events e ON e.booking_id=p.booking_id AND e.version=p.attached
+        WHERE e.event<>'exchange' OR h.booking_id<>p.booking_id
+           OR json_extract(e.detail,'$.old') IS NOT h.unit_id
+           OR json_extract(h.data,'$.exchange') IS NOT p.attached
+        LIMIT 1
+    """).fetchone()
+    ):
+        raise ValueError("Фото обмена не соответствует сданному экземпляру.")
     if version >= 24:
         _broadcast_photos(db, stats, int(time()) + offset)
     if version >= 21:
@@ -377,10 +390,15 @@ def _talk_photos(db, stats):
             stats["talk" if photo else "talkDrafts"] += 1
 
 
+_WORK_PHOTO_FIELDS = "id,booking_id,owner,purpose,added,fingerprint,attached"
+
+
 def _fingerprint(db, table, *, columns="*", where="", project=None):
     # The validated SHA-256 already represents each BLOB. All other fields are SQLite scalars.
-    if table == "work_photos":
-        columns = "id,booking_id,owner,purpose,added,fingerprint,attached"
+    if table == "work_photos" and columns == "*":
+        columns = _WORK_PHOTO_FIELDS
+        if db.execute("PRAGMA user_version").fetchone()[0] >= 26:
+            columns += ",exchange_holding"
     elif table == "broadcast_media":
         columns = "id,owner,added,expires,batch,fingerprint"
     elif table == "talk_media":
@@ -549,6 +567,9 @@ def expected_upgrade(db, before, target):
             "desk_presence",
             columns="user_id,version+visible,started,until_at,ended,0,willing,busy,busy_now",
         )
+    if 6 <= old < 26 <= target:
+        # Older exchange drafts lack the exact holding. A migration must not guess one.
+        expect("work_photos", columns=_WORK_PHOTO_FIELDS + ",NULL")
     rename = old < 19 <= target
     remove = old < 20 <= target
     roles = old < 22 <= target

@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.13",
+    "version": "3.0.0-pilot.14",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
-    "x-storage-schema": 25
+    "x-storage-schema": 26
   },
   "servers": [
     {
@@ -3163,6 +3163,36 @@
               "fields": {
                 "type": "object"
               },
+              "pauses": {
+                "type": "object",
+                "description": "Пауза приёма новых заявок по ресурсам. При изменении прежней заявки поле отсутствует.",
+                "propertyNames": {
+                  "type": "string",
+                  "enum": [
+                    "equipment",
+                    "626",
+                    "628"
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "required": [
+                    "reason",
+                    "until"
+                  ],
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    },
+                    "until": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              },
               "models": {
                 "type": "array",
                 "items": {
@@ -3232,7 +3262,8 @@
             }
           },
           "staged": {
-            "type": "object"
+            "type": "object",
+            "description": "Снимки текущего сотрудника по назначению. Для обмена ключ exchange:<unit> содержит id исходного экземпляра из held[].unit."
           },
           "hints": {
             "type": "object"
@@ -3467,6 +3498,10 @@
               "extra",
               "part"
             ]
+          },
+          "old": {
+            "type": "integer",
+            "description": "Только для exchange. Обязательный id исходной вещи из held[].unit."
           },
           "image": {
             "type": "string",
@@ -9563,7 +9598,7 @@
         ],
         "operationId": "post_work_number_photos",
         "summary": "Подготовить или убрать свой снимок",
-        "description": "Держатель, назначенный сотрудник или старший в пределах доступных действий. Передай версию брони, purpose и одно из полей image или remove. Предел JSON 2 МиБ. Полученный number относится к снимку. Привязка завершается отдельным действием.",
+        "description": "Держатель, назначенный сотрудник или старший в пределах доступных действий. Передай версию брони, purpose и одно из полей image или remove. Для exchange укажи old из held[].unit и при добавлении, и при удалении. Предел JSON 2 МиБ. Полученный number относится к снимку. Привязка завершается отдельным действием.",
         "x-access": "Держатель, назначенный сотрудник или старший в пределах доступных действий",
         "x-idempotency": "receipt",
         "parameters": [

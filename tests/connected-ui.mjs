@@ -214,10 +214,35 @@ async function member({ p, boot }, unit, room) {
   stage = 'Открытие студии ' + room
   await press(p, p.locator('.launch-' + room))
   await heading(p, 'Студия ' + room)
-  await p.getByLabel('Время · Начало', { exact: true }).waitFor()
+  const start = p.getByLabel('Время · Начало', { exact: true })
+  const pause = p.locator('[data-booking-pause]')
+  await p.locator('.studio-week').waitFor()
+  if (room === '626') {
+    await start.waitFor()
+    assert.equal(await pause.count(), 0)
+    await p.locator('.studio-week [aria-label*="свободно"]').first().waitFor()
+  } else {
+    await pause.waitFor()
+    await p.getByText('Готовим расписание.', { exact: false }).first().waitFor()
+    assert.equal(await start.count(), 0)
+    assert.equal(await p.locator('.studio-week [aria-label*="свободно"]').count(), 0)
+    assert.equal(await button(p, 'Далее').count(), 0)
+  }
+  assert.equal(await p.locator('.studio-column[aria-label="Студия 628"] .studio-slot.free').count(), 0)
+  assert((await p.locator('.studio-column[aria-label="Студия 626"] .studio-slot.free').count()) > 0)
   await check(p)
   await p.evaluate(() => window.back())
   await screen(p, 'home')
+  if (room === '628') {
+    stage = 'Новые заявки на технику закрыты до подготовки каталога'
+    await press(p, p.locator('.launch-gear'))
+    await heading(p, 'Техника')
+    await pause.waitFor()
+    await p.getByText('Готовим расписание.', { exact: false }).first().waitFor()
+    await check(p)
+    await p.evaluate(() => window.back())
+    await screen(p, 'home')
+  }
   await p.reload()
   await screen(p, 'home')
   const again = await boot()

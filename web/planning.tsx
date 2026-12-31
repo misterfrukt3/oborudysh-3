@@ -6,10 +6,12 @@ import {
   type Booking,
   type Cart,
   type GearDay,
+  type IntakePause,
   type Period,
   type PolicyResponse,
   type Plan,
   addDay,
+  bookingOrganizations,
   caption,
   day,
   iso,
@@ -18,7 +20,7 @@ import {
   periodLength,
   time,
 } from './bookingTypes'
-import { Button, Notice, Tag, useApp, useLoad } from './ui'
+import { Button, Notice, Tag, date, useApp, useLoad } from './ui'
 import { type ClockWindow, ClockInput, Durations, QuickTime, minute, parseClock } from './clockInput'
 import { DateInput } from './dateInput'
 import { TextField } from './fields'
@@ -85,7 +87,9 @@ export function usePlanning<T = Plan>(body: object | null, refresh = 0) {
   const today = day(b.now)
   const usesToday =
     room && (source.day === today || (source.week && source.day && sameWeek(source.day, today)))
-  const clock = usesToday ? local(b.now) : today
+  // Timed pauses also change without a revision, even when viewing a future week.
+  const newBooking = source?.kind && !source.exclude && source.view !== 'mine'
+  const clock = usesToday || newBooking ? local(b.now) : today
   const key = inputKey + b.revision + ':' + turn + ':' + refresh + ':' + clock
   useEffect(() => {
     let active = true
@@ -184,6 +188,16 @@ export const firstOfMonth = (d: string) => d.slice(0, 7) + '-01'
 const monday = (d: string) => addDay(d, -((new Date(d).getUTCDay() + 6) % 7))
 export const firstCell = (d: string) => monday(firstOfMonth(d))
 const shortDate = (d: string) => d.slice(8) + '.' + d.slice(5, 7)
+export function PauseNotice({ pause }: { pause?: IntakePause }) {
+  if (!pause) return null
+  return (
+    <Notice>
+      <strong data-booking-pause="">Приём новых заявок приостановлен</strong>
+      {pause.reason && <div>{pause.reason}</div>}
+      {pause.until && <small>Предполагаемое открытие · {date(pause.until, true)}</small>}
+    </Notice>
+  )
+}
 export function MonthGrid({
   month,
   move,
@@ -191,6 +205,7 @@ export function MonthGrid({
   to,
   onPick,
   days,
+  paused = false,
   room = false,
   allowWeek = false,
   operation,
@@ -201,6 +216,7 @@ export function MonthGrid({
   to?: string
   onPick: (d: string) => void
   days?: Record<string, GearDay>
+  paused?: boolean
   room?: boolean
   allowWeek?: boolean
   operation?: 'issue' | 'receive'
@@ -216,7 +232,7 @@ export function MonthGrid({
     free: 'Всё доступно',
     busy: 'Ничего не доступно',
     some: 'Доступна часть',
-    schedule: 'Открыто',
+    schedule: paused ? 'По графику, приём заявок приостановлен' : 'Открыто',
   }
   const step = (delta: number) => {
     if (weekly) {
@@ -319,7 +335,7 @@ export function MonthGrid({
           )
         })}
       </div>
-      {!room && (
+      {!room && !paused && (
         <div className="legend-dots">
           <small data-mark="free">Всё свободно</small>
           <small data-mark="some">Часть</small>
@@ -496,7 +512,8 @@ export function EventFields({
   errors?: Record<string, string>
 }) {
   const { b } = useApp()
-  const orgs = b.me.profile?.org || []
+  const orgs = bookingOrganizations(b.me.profile)
+  const changed = !!data.org && !orgs.includes(data.org)
   return (
     <div className="stack">
       {locked ? (
@@ -518,15 +535,23 @@ export function EventFields({
           />
           <label className="field">
             Организация мероприятия
-            <select id="field-org" value={data.org} onChange={(e) => patch({ org: e.target.value })}>
+            <select
+              id="field-org"
+              value={changed ? '' : data.org}
+              onChange={(e) => patch({ org: e.target.value })}
+            >
               <option value="">Выбери организацию</option>
               {orgs.map((k) => (
                 <option key={k} value={k}>
-                  {k === 'Другая' ? b.me.profile?.other || k : k}
+                  {k}
                 </option>
               ))}
             </select>
-            {errors.org && <span className="error">{errors.org}</span>}
+            {changed ? (
+              <span className="error">Организация в профиле изменилась. Выбери её заново.</span>
+            ) : (
+              errors.org && <span className="error">{errors.org}</span>
+            )}
           </label>
         </>
       )}

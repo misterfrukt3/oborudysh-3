@@ -113,6 +113,64 @@ try {
     assert.equal(next.rights.senior, role === 'senior')
     assert.equal(next.me.label, 'Активист')
   }
+  async function setDirectoryLevel(level) {
+    const table = await senior('test-table')
+    table.data.rows.find(([id]) => id === 'r02')[8] = level
+    await senior('test-table', table, 'PUT')
+    await senior(path + '/actions', { action: 'sync', version: (await senior(path)).version })
+  }
+  async function changeMedia(join) {
+    const { me } = await self('bootstrap')
+    const data = { ...me.profile, org: join ? ['Media BMSTU', 'СО'] : ['СО'] }
+    delete data.level
+    if (join) data.unit = initial.me.profile.unit
+    else delete data.unit
+    const form = await self('me/changes', { version: me.profileVersion, data })
+    await senior('applications/' + form.number + '/actions', {
+      action: 'approve',
+      version: form.version,
+      reason: 'Учебная сверка состава организаций',
+    })
+  }
+  async function inspectHead() {
+    await admin.reload()
+    const comparison = admin.locator('details.question').filter({ hasText: 'Совпадает Telegram ID' })
+    await comparison.locator('summary').press('Enter')
+    const role = comparison.locator('.diff > div').filter({ hasText: 'Роль' })
+    assert.deepEqual(await role.locator('span').allTextContents(), ['ПрофильНет', 'ТаблицаГлава'])
+    assert.equal(await comparison.getByText('Данные без изменений').count(), 0)
+    assert.equal(await button(comparison, 'Привязать запись').count(), 0)
+    await act(comparison, 'Изменить роль главы вручную')
+    const modal = admin.getByRole('dialog', { name: 'Изменить административные права' })
+    assert.equal(await modal.getByLabel('Полномочия').inputValue(), 'none')
+    assert(!(await modal.getByRole('checkbox', { name: 'Глава' }).isChecked()))
+    return modal
+  }
+  await setDirectoryLevel('Глава')
+  assert((await self('bootstrap')).me.head)
+  await senior(path + '/actions', {
+    action: 'rights',
+    version: (await senior(path)).version,
+    staff: 'none',
+    head: false,
+    reason: 'Явный отзыв роли',
+  })
+  await act(await inspectHead(), 'Отмена')
+  assert(!(await self('bootstrap')).rights.special)
+  await setDirectoryLevel('Активист')
+  await setDirectoryLevel('Глава')
+  assert((await self('bootstrap')).me.head)
+  await changeMedia(false)
+  assert(!(await self('bootstrap')).me.head)
+  await changeMedia(true)
+  assert(!(await self('bootstrap')).rights.special)
+  const manual = await inspectHead()
+  await manual.getByRole('checkbox', { name: 'Глава' }).check()
+  await manual.locator('#field-reason').fill('Отдельное решение старшего после возвращения')
+  await act(manual, 'Сохранить права')
+  await manual.waitFor({ state: 'hidden' })
+  const restored = await self('bootstrap')
+  assert(restored.me.head && restored.rights.special && !restored.rights.admin && !restored.me.mediaTech)
   assert.deepEqual(errors, [])
   console.log(engine.name(), '· анкета, автоматическая привязка и смена прав · OK')
 } finally {

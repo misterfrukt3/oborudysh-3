@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 PILOT_VERSION = json.loads((OUTPUT.parents[1] / "package.json").read_text())["version"]
 T = {"type": "string"}
 INT = {"type": "integer"}
@@ -637,6 +637,12 @@ schemas.update(
                     warnings={"type": "array"},
                     error=T,
                     fields=OBJ,
+                    pauses={
+                        **OBJ,
+                        "description": "Пауза приёма новых заявок по ресурсам. При изменении прежней заявки поле отсутствует.",
+                        "propertyNames": KIND,
+                        "additionalProperties": object_("reason until", reason=T, until=NSTR),
+                    },
                     models=array("CatalogItem"),
                     catalog=ref("CatalogPage"),
                     rooms=OBJ,
@@ -657,7 +663,10 @@ schemas.update(
             status=T,
             held=ROWS,
             actions=L,
-            staged=OBJ,
+            staged={
+                **OBJ,
+                "description": "Снимки текущего сотрудника по назначению. Для обмена ключ exchange:<unit> содержит id исходного экземпляра из held[].unit.",
+            },
             hints=OBJ,
             title=T,
             admin=B,
@@ -728,6 +737,10 @@ schemas.update(
             "version purpose",
             version=INT,
             purpose=enum("submit", "receive", "exchange", "studio", "issue", "extra", "part"),
+            old={
+                **INT,
+                "description": "Только для exchange. Обязательный id исходной вещи из held[].unit.",
+            },
             image={**T, "pattern": "^data:image/png;base64,", "maxLength": 1900000},
             remove=INT,
         ),
@@ -1349,7 +1362,7 @@ post(
     "Подготовить или убрать свой снимок",
     WORK,
     "StagePhoto",
-    "Передай версию брони, purpose и одно из полей image или remove. Предел JSON 2 МиБ. Полученный number относится к снимку. Привязка завершается отдельным действием.",
+    "Передай версию брони, purpose и одно из полей image или remove. Для exchange укажи old из held[].unit и при добавлении, и при удалении. Предел JSON 2 МиБ. Полученный number относится к снимку. Привязка завершается отдельным действием.",
 )
 get(
     "work/{number}/photos/{photo}",

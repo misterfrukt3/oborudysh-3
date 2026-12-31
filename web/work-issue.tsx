@@ -158,26 +158,34 @@ export function Issue({
   mode,
   old,
   close,
-}: Props & { mode: 'issue' | 'extra' | 'exchange'; old?: number; close: () => void }) {
+}: Props & { mode: 'issue' | 'extra' | 'exchange'; old?: number; close: (refresh?: boolean) => void }) {
   const { busy } = useApp()
   const original = card.held.find((p) => p.unit === old)
   const exchange = mode === 'exchange',
     first = mode === 'issue'
   const before = first ? card.items : original ? { [original.model]: 1 } : {}
   const models = card.models || []
-  const slot = mode + '-' + (old || 0)
-  const [lines, setLines] = useDraft<Line[]>(card, slot, opening(before))
+  const slot = mode + '-' + (exchange ? old : 0)
+  const [lines, setLines, discardLines] = useDraft<Line[]>(card, slot, opening(before))
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState(!first)
   const [warning, setWarn] = useState('')
-  const [note, setNote] = useDraft(card, slot + '-note', '')
+  const [note, setNote, discardNote] = useDraft(card, slot + '-note', '')
   const [damage, setDamage] = useDraft(card, slot + '-damage', '')
   const [where, setWhere] = useDraft(card, slot + '-where', '')
   const [damaged, setDamaged] = useState(!!damage)
   const pictures = usePictures(
     exchange && damaged ? { ...card, limit: Math.max(2, card.limit) } : card,
     mode,
+    old,
   )
+  const cancelIssue = async () => {
+    // Явная отмена относится к этой сверке. При обычном выходе черновик остаётся.
+    if (!(await pictures.discard())) return
+    discardLines()
+    discardNote()
+    close(!!(pictures.ids.length || card.staged.issue?.length))
+  }
   const selected = new Set(lines.map((l) => l.unit).filter(Boolean))
   const changed = lineDiff(models, before, counts(lines))
   const modelFor = (l: Line) => models.find((m) => m.id === l.model)
@@ -260,7 +268,7 @@ export function Issue({
               )}
             </Button>
           ) : (
-            <Button kind="plain" onClick={close}>
+            <Button kind="plain" disabled={pictures.disabled} onClick={() => close(true)}>
               Отмена
             </Button>
           )}
@@ -545,7 +553,7 @@ export function Issue({
       )}
       <Note label="Заметка о выдаче" value={note} onChange={setNote} />
       {first && (
-        <Button kind="plain" onClick={close}>
+        <Button kind="plain" disabled={pictures.disabled} onClick={() => void cancelIssue()}>
           Отмена
         </Button>
       )}

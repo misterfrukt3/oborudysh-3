@@ -11,6 +11,7 @@ import {
   type Room,
   type StudioDraft,
   addDay,
+  bookingOrganizations,
   caption,
   day,
   iso,
@@ -20,6 +21,7 @@ import {
 import {
   EventFields,
   MonthGrid,
+  PauseNotice,
   PlanNotices,
   ReviewChange,
   ReviewPeriod,
@@ -138,6 +140,7 @@ function StudioWeek({
   const swipe = useRef(false)
   const date = draft.date
   const info = plan.rooms?.[draft.kind]
+  const paused = !!plan.pauses?.[draft.kind]
   const step = (direction: number) => {
     const candidate = addDay(date, 7 * direction)
     if ((direction < 0 && first <= monday(today)) || (direction > 0 && addDay(first, 7) > '2099-12-31'))
@@ -200,13 +203,15 @@ function StudioWeek({
           const ranges = entry?.free.map((v) => time(v.start) + '–' + time(v.end)).join(', ')
           const status = disabled
             ? 'вне срока записи'
-            : !entry
-              ? 'уточнить расписание'
-              : ranges
-                ? 'свободно ' + ranges
-                : entry.hours.length
-                  ? 'нет свободного времени'
-                  : 'закрыто'
+            : paused
+              ? 'приём заявок приостановлен'
+              : !entry
+                ? 'уточнить расписание'
+                : ranges
+                  ? 'свободно ' + ranges
+                  : entry.hours.length
+                    ? 'нет свободного времени'
+                    : 'закрыто'
           return (
             <button
               type="button"
@@ -233,7 +238,7 @@ function StudioWeek({
         })}
       </div>
       <div className="studio-key" aria-hidden="true">
-        <span data-band="free">Свободно</span>
+        {!paused && <span data-band="free">Свободно</span>}
         <span data-band="busy">Занято</span>
         <span>Недоступно</span>
       </div>
@@ -442,10 +447,12 @@ function Lines({
   value,
   chosen,
   select,
+  pauses,
 }: {
   value: Record<Room, Day>
   chosen: StudioDraft
   select: (room: Room, v: Period) => void
+  pauses?: Plan['pauses']
 }) {
   const { go } = useApp()
   const hours = rooms.flatMap((r) => value[r].hours)
@@ -465,12 +472,15 @@ function Lines({
         <h2>Окна на день</h2>
         <small>Москва</small>
       </div>
-      {!free && <Notice>Свободных окон на этот день нет. Попробуй другую дату.</Notice>}
+      {!free && !pauses?.[chosen.kind] && (
+        <Notice>Свободных окон на этот день нет. Попробуй другую дату.</Notice>
+      )}
       <div className="topline">
         <small>Часы</small>
         {rooms.map((id) => (
           <b className={chosen.kind === id ? 'active' : ''} key={id}>
             {id}
+            {pauses?.[id] && <small> · Пауза</small>}
           </b>
         ))}
       </div>
@@ -543,13 +553,16 @@ function Lines({
         </div>
       </div>
       <div className="legend-dots">
-        <small data-mark="free">Свободно</small>
+        {free && <small data-mark="free">Свободно</small>}
         <small data-mark="busy">Занято</small>
         <small data-mark="some">Подготовка</small>
       </div>
-      <small>
-        Нажми на свободное окно и уточни время до минуты. Полосы в обеих колонках соответствуют одним часам.
-      </small>
+      {free && (
+        <small>
+          Нажми на свободное окно и уточни время до минуты. Полосы в обеих колонках соответствуют одним
+          часам.
+        </small>
+      )}
     </section>
   )
 }
@@ -617,7 +630,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   const prior = useRef(retrieve<StudioDraft & { date: string }>(id))
   const [d, set] = useState<StudioDraft & { date: string }>(() => {
     const p = prior.current
-    const orgs = b.me.profile?.org || []
+    const orgs = bookingOrganizations(b.me.profile)
     const target = (original?.kind as Room) || room
     return {
       date: day(original?.start || b.now),
@@ -662,6 +675,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
     warn('')
   }, [query.pending, query.error, query.data, errors])
   const rule = cfg.data?.data[d.kind]
+  const pause = query.data?.pauses?.[d.kind]
   useLayoutEffect(() => {
     const target = calendarFocus.current
     if (!target || !calendar.current || !query.data) return
@@ -673,7 +687,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   // Only prefill a new, empty form once. Refreshes never replace manual input.
   const suggest = useRef(!original && !prior.current && !next)
   useEffect(() => {
-    if (!suggest.current || !rule || !query.data?.rooms || query.pending) return
+    if (!suggest.current || !rule || !query.data?.rooms || query.pending || pause) return
     suggest.current = false
     if (d.start || d.end || next) return
     const free = query.data.rooms[d.kind].free
@@ -684,7 +698,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
         ...d,
         ...periodOn(d.date, minute(first.start), Math.min(minute(first.end), minute(first.start) + length)),
       })
-  }, [rule, query.data, query.pending, d, next])
+  }, [rule, query.data, query.pending, d, next, pause])
   const selection = useRef<HTMLDivElement>(null)
   const patch = (v: Partial<StudioDraft & { date: string }>) => {
     suggest.current = false
@@ -714,6 +728,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   }
   const canContinue =
     valid &&
+    !pause &&
     !query.error &&
     !!query.data &&
     (!query.data.error || query.data.code === 'TOO_EARLY' || !!query.data.fields?.needs)
@@ -735,7 +750,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
     }
     const invalid = !d.title.trim()
       ? 'title'
-      : !d.org
+      : !original && !bookingOrganizations(b.me.profile).includes(d.org)
         ? 'org'
         : d.needs.some((x) => ['Другое', 'Помощь Media Tech'].includes(x)) && !d.assistance.trim()
           ? 'assistance'
@@ -745,7 +760,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
       focusField(invalid)
       return
     }
-    if (!valid || query.data?.error || query.pending || query.error) {
+    if (!valid || pause || query.data?.error || query.pending || query.error) {
       warn('Уточни время и проверь доступность помещения.')
       return
     }
@@ -874,7 +889,26 @@ export default function Studios({ original, stale }: { original?: Booking; stale
       const start = d.start ? minute(d.start) : a
       return [start < a ? z + 1 : start + rule.minimum, z]
     })
-  const fields = (
+  const otherRoom = d.kind === '626' ? '628' : '626'
+  const fields = pause ? (
+    <div className="studio-time stack">
+      <h2>Расписание для просмотра</h2>
+      {valid && (
+        <small>
+          Выбранное время · {caption(d.date)}, {time(d.start)}–{time(d.end)}
+        </small>
+      )}
+      {!plan.pauses?.[otherRoom] && (
+        <Button kind="secondary" onClick={() => patch({ kind: otherRoom })}>
+          Открыть студию {otherRoom}
+        </Button>
+      )}
+      {query.error && <Notice tone="error">{query.error}</Notice>}
+      <Button kind="plain" disabled={query.pending} onClick={query.retry}>
+        Проверить ещё раз
+      </Button>
+    </div>
+  ) : (
     <div className="studio-time stack">
       <div className="row">
         <h2>Время</h2>
@@ -962,6 +996,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
         back
         share={!original && !next ? 'studio/' + d.kind : undefined}
       />
+      <PauseNotice pause={pause} />
       {original?.reason && original.status === 'correction' && <Notice>{original.reason}</Notice>}
       {lost.length > 0 && (
         <Notice>В этой студии нет выбранных опций · {lost.join(', ')}. Уточни пожелания.</Notice>
@@ -1016,21 +1051,25 @@ export default function Studios({ original, stale }: { original?: Booking; stale
             <div className="stack" id="field-period">
               {original && <ReviewChange original={original} value={d} added={!!changed} />}
               {query.error && hint && hint !== query.error && <Notice tone="error">{hint}</Notice>}
-              <PlanNotices
-                plan={plan}
-                error={query.error || hint}
-                pick={!query.error ? (v) => select(d.kind, v) : undefined}
-              />
+              {!pause && (
+                <PlanNotices
+                  plan={plan}
+                  error={query.error || hint}
+                  pick={!query.error ? (v) => select(d.kind, v) : undefined}
+                />
+              )}
               {query.error && (
                 <Button kind="secondary" onClick={query.retry}>
                   Проверить ещё раз
                 </Button>
               )}
-              <small>
-                После отправки время будет занято за тобой. Согласование и назначение придут отдельно.
-              </small>
+              {!pause && (
+                <small>
+                  После отправки время будет занято за тобой. Согласование и назначение придут отдельно.
+                </small>
+              )}
               <Button
-                disabled={!valid || !!query.error || query.pending || !!plan.error || busy}
+                disabled={!valid || !!pause || !!query.error || query.pending || !!plan.error || busy}
                 onClick={() => void submit()}
               >
                 {busy ? 'Отправляем…' : original ? 'Сохранить изменения' : 'Отправить заявку'}
@@ -1049,30 +1088,38 @@ export default function Studios({ original, stale }: { original?: Booking; stale
             </div>
             {fields}
             <section className="studio-info panel stack">
-              <div className="row">
-                <h2>О студии</h2>
-                <small>6-й этаж · ауд. {d.kind}</small>
-              </div>
-              <StudioArt room={d.kind} />
-              <details>
-                <summary>
-                  Как пройти и что есть в студии
-                  <ChevronDown />
-                </summary>
-                <p>{rule.location}</p>
-                <p>{rule.equipment}</p>
-              </details>
-              <details>
-                <summary>
-                  Правила студии
-                  <ChevronDown />
-                </summary>
-                <h3>Как завершить съёмку</h3>
-                <p>{rule.instructions}</p>
+              {pause && !rule.location && !rule.equipment && !rule.instructions ? (
                 <Button kind="plain" onClick={() => go('rules')}>
-                  Все правила
+                  Правила студии
                 </Button>
-              </details>
+              ) : (
+                <>
+                  <div className="row">
+                    <h2>О студии</h2>
+                    <small>6-й этаж · ауд. {d.kind}</small>
+                  </div>
+                  <StudioArt room={d.kind} />
+                  <details>
+                    <summary>
+                      Как пройти и что есть в студии
+                      <ChevronDown />
+                    </summary>
+                    <p>{rule.location}</p>
+                    <p>{rule.equipment}</p>
+                  </details>
+                  <details>
+                    <summary>
+                      Правила студии
+                      <ChevronDown />
+                    </summary>
+                    <h3>Как завершить съёмку</h3>
+                    <p>{rule.instructions}</p>
+                    <Button kind="plain" onClick={() => go('rules')}>
+                      Все правила
+                    </Button>
+                  </details>
+                </>
+              )}
             </section>
             <div className="panel stack studio-calendar">
               <h2>Календарь на месяц</h2>
@@ -1087,15 +1134,17 @@ export default function Studios({ original, stale }: { original?: Booking; stale
                     </button>
                   ))}
                 </div>
-                <Durations
-                  value={d}
-                  free={slots}
-                  minimum={rule.minimum}
-                  set={(end) => patch({ end })}
-                  sameDay
-                />
+                {!pause && (
+                  <Durations
+                    value={d}
+                    free={slots}
+                    minimum={rule.minimum}
+                    set={(end) => patch({ end })}
+                    sameDay
+                  />
+                )}
               </div>
-              {plan.rooms && <Lines value={plan.rooms} chosen={d} select={select} />}
+              {plan.rooms && <Lines value={plan.rooms} chosen={d} select={select} pauses={plan.pauses} />}
             </div>
           </>
         )}

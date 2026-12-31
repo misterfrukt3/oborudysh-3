@@ -70,11 +70,12 @@ async def run(actor, path, action, status=200, **details):
     return await actor.cmd(path, {"action": action, "version": version, **details}, status)
 
 
-async def photo(actor, path, purpose="receive", color=10, status=200):
+async def photo(actor, path, purpose="receive", color=10, status=200, *, old=None):
     version = (await actor.get(path))["version"]
-    result = await actor.cmd(
-        path + "/photos", {"purpose": purpose, "image": image(color), "version": version}, status
-    )
+    body = {"purpose": purpose, "image": image(color), "version": version}
+    if old is not None:
+        body["old"] = old
+    result = await actor.cmd(path + "/photos", body, status)
     return result.get("number")
 
 
@@ -189,7 +190,7 @@ async def test_studio_requires_author_and_separate_decision(w, kind):
 @pytest.mark.parametrize("old,new,expected", [(6, 8, False), (6, 3, True)])
 async def test_exchange_atomic_model_review_only(w, old, new, expected):
     p = await issue(w)
-    pic = await photo(w.admin, p, "exchange")
+    pic = await photo(w.admin, p, "exchange", old=old)
     await run(w.admin, p, "exchange", 409, old=old, units=[unit(7)], photos=[pic])
     assert await w.scalar("SELECT count(*) FROM holdings WHERE received IS NULL") == 2
     await run(w.admin, p, "exchange", old=old, units=[unit(new)], photos=[pic])
@@ -800,7 +801,7 @@ async def test_revoke_after_issue_reassigns_actual_followups_not_historical_issu
         "exchange",
         old=6,
         units=[unit(9)],
-        photos=[await photo(w.senior, path, "exchange")],
+        photos=[await photo(w.senior, path, "exchange", old=6)],
     )
     await run(w.tech, path, "extra", units=[unit(10)])
     final = (await w.tech.get(path))["reviews"][0]["id"]

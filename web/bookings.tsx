@@ -19,6 +19,7 @@ import {
   type Booking as BookingData,
   type Brief,
   type CartSnapshot,
+  bookingOrganizations,
   cartDraft,
   caption,
   day,
@@ -641,7 +642,7 @@ function TeamActions({
         <div>
           <b>{fullName(s.owner.profile)}</b>
           <small>
-            {s.owner.label} · {s.owner.profile.org.join(', ')}
+            {s.owner.label} · {bookingOrganizations(s.owner.profile).join(', ')}
           </small>
         </div>
         <ChevronRight />

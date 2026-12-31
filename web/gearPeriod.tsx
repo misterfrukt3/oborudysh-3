@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { day, time, iso, period, type Period, type Plan } from './bookingTypes'
-import { MonthGrid, PeriodInputs, PlanNotices } from './planning'
+import { MonthGrid, PauseNotice, PeriodInputs, PlanNotices } from './planning'
 import { Notice, useApp } from './ui'
 
 export function periodProblem(value: Period) {
@@ -78,6 +78,7 @@ export function GearPeriod({
   bad,
   empty,
   columns,
+  showPause = true,
   children,
 }: {
   calendar: ReturnType<typeof useGearCalendar>
@@ -88,15 +89,18 @@ export function GearPeriod({
   bad: boolean
   empty: boolean
   columns?: boolean
+  showPause?: boolean
   children?: React.ReactNode
 }) {
   const { grid, from, pickStart, value, patch } = calendar
   const stop = periodProblem(value)
   const complete = value.start && value.end && !stop
   const info = plan?.days?.[grid.from]
+  const pause = plan?.pauses?.equipment
   return (
     <div className={columns ? 'cols' : 'stack'} data-range-editor="">
       <section className={columns ? 'panel stack' : 'stack tight'}>
+        {showPause && <PauseNotice pause={pause} />}
         <div className="tab-strip">
           <button type="button" aria-pressed={from} onClick={() => pickStart(true)}>
             Выдача
@@ -110,11 +114,13 @@ export function GearPeriod({
             Возврат
           </button>
         </div>
-        <MonthGrid {...grid} days={plan?.days} allowWeek />
+        <MonthGrid {...grid} days={plan?.days} allowWeek paused={!!pause} />
         <small>
-          {complete
-            ? 'Доступность для выбранной длительности'
-            : 'Выбери начало и конец срока. Без точного времени показываем только график.'}
+          {pause
+            ? 'Показан график выдачи и возврата. Срок можно оставить в корзине.'
+            : complete
+              ? 'Доступность для выбранной длительности'
+              : 'Выбери начало и конец срока. Без точного времени показываем только график.'}
         </small>
       </section>
       <div className={columns ? 'panel stack' : 'stack'}>
@@ -126,12 +132,13 @@ export function GearPeriod({
           </small>
         )}
         {stop && <Notice tone="error">{stop}</Notice>}
-        {complete && !pending && !error && <PlanNotices plan={plan} pick={patch} />}
-        {complete && pending && !error ? (
+        {complete && !pending && !error && !pause && <PlanNotices plan={plan} pick={patch} />}
+        {complete && pending && !error && !pause ? (
           <Notice>Проверяем доступность…</Notice>
         ) : (
           complete &&
           plan &&
+          !pause &&
           !plan.error &&
           !bad &&
           !error && (

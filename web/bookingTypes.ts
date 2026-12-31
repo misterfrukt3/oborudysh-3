@@ -1,4 +1,7 @@
 import type { PersonData } from './types'
+export const bookingOrganizations = (profile?: PersonData | null) =>
+  Array.from(new Set((profile?.org || []).map((key) => (key === 'Другая' ? profile?.other || key : key))))
+
 export type Room = '626' | '628'
 export type Kind = 'equipment' | Room
 export const kinds: Record<Kind, string> = {
@@ -204,8 +207,10 @@ export type GearDay = {
   issue: string[][]
   receive: string[][]
 }
+export type IntakePause = Pick<Policy, 'reason' | 'until'>
 export type Plan = {
   now: string
+  pauses?: Partial<Record<Kind, IntakePause>>
   error: string
   fields: Record<string, string>
   code?: string

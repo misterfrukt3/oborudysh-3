@@ -222,6 +222,16 @@ def validate_draft(data: dict, change=False, *, cfg=None):
     return {k: v for k, v in data.items() if k not in AFFILIATIONS or v}
 
 
+def organization_names(profile: dict) -> list[str]:
+    """Names confirmed for this person, without changing their membership codes or access."""
+    return list(
+        dict.fromkeys(
+            profile["other"] if key == OTHER and profile.get("other") else key
+            for key in profile.get("org", [])
+        )
+    )
+
+
 def validate(data: dict, cfg: dict, *, change=False, source=False, allow_incomplete=False) -> dict:
     only(data, *FORM)
     data = current_units(data, submitted=True)

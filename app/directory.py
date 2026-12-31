@@ -377,7 +377,21 @@ def sheet_snapshot(row):
     }
 
 
-def save_profile(c, u, data, *, source=None, row=None):
+def _manual_head_decision(c, uid):
+    # grants.actor also changes when only the staff role changes. The last
+    # decision about head itself is ordered by audit id, even within one second.
+    last = c.one(
+        """SELECT json_type(detail,'$.after.head') IS NOT NULL
+           FROM audit WHERE subject=? AND (
+               json_extract(detail,'$.before.head') != json_extract(detail,'$.after.head')
+               OR json_type(detail,'$.diff.head')='array')
+           ORDER BY id DESC LIMIT 1""",
+        uid,
+    )
+    return bool(last and last[0])
+
+
+def save_profile(c, u, data, *, source=None, row=None, rebind=False):
     reset_dispute = row is not None or source == "manual"
     if row:
         source = "sheet"
@@ -385,14 +399,33 @@ def save_profile(c, u, data, *, source=None, row=None):
         snapshot = packed(sheet_snapshot(row))
         previous_head = bool(json.loads(u["sheet_snapshot"] or "{}").get("head"))
         head = bool(row.get("head"))
-        if head != previous_head:
+        # A senior can reconfirm a current row after departure. Re-adding
+        # Media to a form alone must never reactivate a directory grant.
+        restore = rebind and head and not u["head"] and not _manual_head_decision(c, u["id"])
+        if (head != previous_head or restore) and (not head or MB in data["org"]):
             # Only a change of the directory role can replace a separate manual decision.
             # Staff, its audit metadata and all restrictions are independent.
             c.sql("UPDATE grants SET head=? WHERE user_id=?", head, u["id"])
+            if rebind and head != bool(u["head"]):
+                change = [None, "Глава"] if head else ["Глава", None]
+                c.audit(u["id"], "Роль главы обновлена при привязке", {"diff": {"head": change}})
     elif source == "manual":
         key = snapshot = None
     else:
         source, key, snapshot = u["source"], u["sheet_key"], u["sheet_snapshot"]
+        if (
+            source == "sheet"
+            and MB not in data["org"]
+            and u["head"]
+            and json.loads(snapshot or "{}").get("head")
+            and not _manual_head_decision(c, u["id"])
+        ):
+            c.sql("UPDATE grants SET head=0 WHERE user_id=?", u["id"])
+            c.audit(
+                u["id"],
+                "Роль главы снята после выхода из Media BMSTU",
+                {"diff": {"head": ["Глава", None]}},
+            )
     p = {k: v for k, v in data.items() if k in FORM and k != "note" and v}
     p["level"] = participant_level(p["org"], p.get("level"))
     if not p.get("level") or p["level"] not in LEVELS:
@@ -578,7 +611,7 @@ def sync(c: Context, scope=None, *, scheduled=False):
                 c.sql("DELETE FROM discrepancies WHERE user_id=?", u["id"])
                 c.changed()
             actual = differences(profile, proposed)
-            if head_changed:
+            if head_changed and (not new.get("head") or MB in proposed["org"]):
                 old_head = bool(c.one("SELECT head FROM grants WHERE user_id=?", u["id"])[0])
                 if old_head != bool(new.get("head")):
                     actual["head"] = ["Глава" if old_head else None, "Глава" if not old_head else None]
@@ -688,5 +721,5 @@ def bind(c, u, token):
     row = next((r for r in candidates(rows, u) if row_token(r) == token and not r["disabled"]), None)
     if not row or not _available(c, u, row):
         conflict("Связь с аккаунтом не подтверждена.")
-    save_profile(c, u, row["data"], row=row)
+    save_profile(c, u, row["data"], row=row, rebind=True)
     remember_choice(c, u, row["key"], rows)

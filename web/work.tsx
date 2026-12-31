@@ -370,7 +370,15 @@ function Session({
         </Notice>
       )}
       {opens && mode ? (
-        <Issue {...props} mode={mode} old={old} close={() => setMode(null)} />
+        <Issue
+          {...props}
+          mode={mode}
+          old={old}
+          close={(refresh) => {
+            setMode(null)
+            if (refresh) invalidate()
+          }}
+        />
       ) : (
         <>
           {card.submitted && card.status === 'returned' && (

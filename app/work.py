@@ -302,6 +302,8 @@ def detail(c, row):
         else:
             available.append(action)
     staged = {a: media.metadata(c, row, a) for a in available if a in media.PURPOSES}
+    if "exchange" in available:
+        staged.update(media.staged_exchanges(c, row))
     permit = valid_permit(c, row)
     cfg = media.config(c)
     equipment_booking = row["kind"] == "equipment"

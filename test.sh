@@ -40,6 +40,7 @@ function ob3_run_foundation_tests() {
   .venv/bin/python -m tools.browser_suite independent-ui
   .venv/bin/python -m tools.browser_suite affiliations-ui
   .venv/bin/python -m tools.browser_suite roles-directory-ui
+  .venv/bin/python -m tools.browser_suite event-organizations-ui
   .venv/bin/python -m tools.browser_suite manual-profile-ui
   .venv/bin/python -m tools.browser_suite draft-review-ui
   .venv/bin/python -m tools.browser_suite settings-ui
@@ -73,6 +74,7 @@ function ob3_run_operations_tests() {
   node tests/tasks-ui.mjs
   node tests/work-ui.mjs
   .venv/bin/python -m tools.browser_suite work-settings-ui
+  .venv/bin/python -m tools.browser_suite work-exchange-ui
   node tests/handoff-ui.mjs
   .venv/bin/python tests/test_studio_opening_browser.py
   .venv/bin/python tests/test_order_priority_browser.py

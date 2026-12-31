@@ -6,7 +6,7 @@ from statistics import mean, median
 
 from . import schedule, stock_engine, talk_core
 from .booking_core import name
-from .common import bad, digest, hidden, iso, packed, units
+from .common import bad, digest, hidden, iso, organization_names, packed, units
 from .reports_channel import STATUS
 from .reports_config import date_id
 from .reports_digest import doc, entry, ref
@@ -182,7 +182,7 @@ def metrics(c, rows, a, b, unit, org):
         "Отмены": sum(r["status"] == "cancelled" for r in final),
         "Отмены авторами": len(cancellations),
         "Новые участники": sum(
-            (not unit or unit in p.get("unit", [])) and (not org or org in p.get("org", []))
+            (not unit or unit in p.get("unit", [])) and (not org or org in organization_names(p))
             for p in new
         ),
         "Проблемы": sum(
