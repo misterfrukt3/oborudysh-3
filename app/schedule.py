@@ -281,13 +281,61 @@ def actual(c, action):
     return endpoint(c, c.now // 60 * 60, access.rights(c), action)
 
 
+class StudioInUse(Problem):
+    """Only an authorised opener may follow this link to the previous booking."""
+
+    def __init__(self, previous):
+        instruction = {
+            "approved": "Уточни, передавали ли студию. Если нет, отменить бронь может старший.",
+            "returned": "Автор уже отправил фото. Нужен приём студии.",
+        }.get(previous["status"], "Дождись сдачи и приёма студии.")
+        super().__init__(409, "VERSION_CONFLICT", f"Предыдущая бронь ещё не завершена. {instruction}")
+        self.previous = {"number": previous["id"], "displayNo": previous["ref_no"]}
+
+
+def check_studio_opening(c, row):
+    """Check physical handover now, without changing either reservation."""
+    room = row["kind"]
+    gap = settings(c)[room]["gap"] * 60
+    ready = 0
+    # Отметка открытия необязательна. Без решения по предыдущей согласованной
+    # брони нельзя считать, что студию не передавали или уже приняли.
+    for previous in c.all(
+        """SELECT id,ref_no,status,closed_at,data FROM bookings
+             WHERE kind=? AND id!=? AND starts<=? AND
+                 ((closed_at IS NULL AND status IN ('approved','issued','returned','problem'))
+                   OR (status='closed' AND closed_at>?))
+             ORDER BY starts DESC,id DESC""",
+        room,
+        row["id"],
+        c.now,
+        c.now - gap,
+    ):
+        received = json.loads(previous["data"]).get("receivedAt") or previous["closed_at"]
+        if not received:
+            raise StudioInUse(previous)
+        # Решение старшего по проблеме может быть позже фактического приёма.
+        ready = max(ready, received + gap)
+    if c.one(
+        "SELECT 1 FROM studio_blocks WHERE room=? AND removed IS NULL AND starts<=? AND ends>?",
+        room,
+        c.now,
+        c.now,
+    ):
+        conflict("Студия временно закрыта.")
+    if ready > c.now:
+        until = moscow(ready).strftime("%d.%m.%Y в %H:%M:%S мск") if ready % 60 else fmt(ready)
+        conflict(f"Идёт подготовка студии. Передать её можно {until}.")
+
+
 def ranges(c, room, day, *, exclude=None):
     """Reservations and staff blocks are separate. A returned room only opens after acceptance."""
     gap = settings(c)[room]["gap"] * 60
     spans = []
     for r in c.all(
         """SELECT * FROM bookings WHERE kind=? AND (closed_at IS NULL OR status='closed')
-            AND starts<? AND (ends>? OR closed_at>? OR (issue_at IS NOT NULL AND closed_at IS NULL))
+            AND starts<? AND (ends>? OR closed_at>? OR
+                (closed_at IS NULL AND (issue_at IS NOT NULL OR status IN ('returned','problem'))))
             AND (? IS NULL OR id!=?) ORDER BY starts""",
         room,
         day + DAY + gap,

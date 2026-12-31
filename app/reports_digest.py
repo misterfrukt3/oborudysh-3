@@ -95,14 +95,17 @@ def team(c):
     return {uid: p for uid in access.staff_ids(c) if (p := access.rights(c, c.user(uid)))["admin"]}
 
 
+APPROVAL_EVIDENCE = """(json_extract(detail,'$.approved')=1 OR
+    json_extract(detail,'$.changes.approved_at[0]') IS NOT NULL OR
+    json_extract(detail,'$.changes.approved_at[1]') IS NOT NULL)"""
+
+
 def after_approval(c, row):
     # A pending edit with a stale repeat flag must never masquerade as a second decision.
     return bool(
         row["approved_at"]
         or c.one(
-            """SELECT 1 FROM booking_events WHERE booking_id=? AND
-           (json_extract(detail,'$.approved')=1 OR json_extract(detail,'$.changes.approved_at[0]') IS NOT NULL
-              OR json_extract(detail,'$.changes.approved_at[1]') IS NOT NULL) LIMIT 1""",
+            f"SELECT 1 FROM booking_events WHERE booking_id=? AND {APPROVAL_EVIDENCE} LIMIT 1",
             row["id"],
         )
     )
@@ -210,6 +213,15 @@ def counter(s, key, group):
     return entry("count:" + key, group, f"{label} · {count}", route, count=count) if count else None
 
 
+def decisions(s):
+    items = []
+    for k in ("registration", "change", "first", "repeat", "problems", "conflict"):
+        item = counter(s, k, "Требуют решения · Общая очередь старших")
+        if item:
+            items.append({**item, "senior": True})
+    return items
+
+
 def personal(c, s, uid, period, config=None):
     if period not in PERIODS:
         bad()
@@ -248,13 +260,10 @@ def personal(c, s, uid, period, config=None):
                 )
     result["items"] = urgent + plan
     if "decide" in sections and s["staff"].get(uid, {}).get("senior"):
-        for k in ("registration", "change", "first", "repeat", "problems", "conflict"):
-            item = counter(s, k, "Требуют решения · Общая очередь старших")
-            if item:
-                item["senior"] = True
-                result["items"].append(item)
-        if any(x.get("senior") for x in result["items"]):
-            result["decisionRoute"] = "orders/priority"
+        queue = decisions(s)
+        if queue:
+            result["items"].extend(queue)
+            result["decisionRoute"] = "orders/decisions"
     if not result["items"]:
         result["empty"] = True
         result["skip"] = not opt["empty"]

@@ -29,6 +29,7 @@ STAFF = {
     "answer_transfer",
     "confirm",
     "propose",
+    "keep_time",
     "decline",
     "correct",
     "cancel_staff",
@@ -140,6 +141,88 @@ def offer(c, row):
     return c.one("SELECT * FROM schedule_offers WHERE booking_id=?", row["id"])
 
 
+def can_keep_time(c, row, proposal, rights):
+    """Only a currently responsible employee can settle the question with the author."""
+    if (
+        not proposal
+        or not rights["admin"]
+        or row["user_id"] == c.uid
+        or row["closed_at"]
+        or row["issue_at"]
+        or row["status"] not in ("pending", "approved")
+        or row["ends"] <= c.now
+    ):
+        return False
+    # An approved room may still be waiting at the door. Keeping that booking
+    # changes neither its hours nor its approval, even at the opening minute.
+    gear = row["kind"] == "equipment"
+    if not gear and row["starts"] <= c.now and row["status"] != "approved":
+        return False
+    owners = {assigned(row, slot) for slot in SLOTS} - {None}
+    return rights["senior"] or c.uid in owners or (gear and not owners and c.uid == proposal["actor"])
+
+
+def check_reserved(c, row):
+    sc.check(
+        c,
+        row["kind"],
+        row["starts"],
+        row["ends"],
+        user=c.user(row["user_id"]),
+        existing=row,
+        items=json.loads(row["items"]),
+        responsible=bool(row["responsible"]),
+        needs=json.loads(row["data"]).get("needs"),
+    )
+
+
+def keep_time(c, row, b, rights):
+    only(b, "action", "version")
+    proposal = offer(c, row)
+    if not proposal:
+        conflict("Предложение уже снято.")
+    if row["ends"] <= c.now:
+        conflict("Срок брони истёк. Проверь время.")
+    if not can_keep_time(c, row, proposal, rights):
+        deny()
+    check_reserved(c, row)
+    c.sql("DELETE FROM schedule_offers WHERE booking_id=?", row["id"])
+    decision = "Согласование сохранено." if row["status"] == "approved" else "Заявка ждёт согласования."
+    message = f"Оставили исходное время. {sc.fmt(row['starts'])} — {sc.fmt(row['ends'])}. {decision}"
+    result = commit(
+        c,
+        row,
+        "Оставили исходное время",
+        detail={"proposedBy": proposal["actor"], "start": iso(row["starts"]), "end": iso(row["ends"])},
+        message=message,
+    )
+    recipients = {proposal["actor"], *(assigned(row, s) for s in SLOTS)}
+    for uid in recipients - {None, c.uid, row["user_id"]}:
+        if access.rights(c, c.user(uid))["admin"]:
+            c.notify(
+                f"booking:{row['id']}:{result['version']}:keep_time",
+                uid,
+                f"{booking_label(row)} · {message}",
+                f"booking/{row['id']}",
+                staff="admin",
+            )
+    return result
+
+
+def transfer_invitation(row, slot):
+    gear = row["kind"] == "equipment"
+    opening = "Выдача" if gear else "Открытие"
+    task = {
+        "opener": "выдачу техники" if gear else "открытие студии",
+        "receiver": "приём техники" if gear else "приём студии",
+        "both": "выдачу и приём техники" if gear else "открытие и приём студии",
+    }[slot]
+    return (
+        f"Предлагают взять {task}. {booking_label(row)} · {row['title']}.\n"
+        f"{opening} · {sc.fmt(row['starts'])}. Приём · {sc.fmt(row['ends'])}."
+    )
+
+
 def scope_changes(c, row, slot, uid):
     if slot not in ("both", *SLOTS):
         bad()
@@ -191,6 +274,8 @@ def reassign(c, row, b):
         if not invitation:
             conflict("Приглашение больше не действует.")
         slot = invitation["slot"]
+    if row["issue_at"] and slot == "both":
+        slot = "receiver"
     slots = [s for s in SLOTS if slot in ("both", s) and not (row["issue_at"] and s == "opener")]
     if not slots:
         conflict("Эта передача уже завершена.")
@@ -247,7 +332,7 @@ def reassign(c, row, b):
             c.notify(
                 f"transfer:{i}",
                 uid,
-                f"Предлагают задачу по брони «{booking_label(row)}» · {row['title']}. {sc.fmt(row['starts'])} — {sc.fmt(row['ends'])}.",
+                transfer_invitation(row, slot),
                 f"booking/{row['id']}",
                 staff="admin",
             )
@@ -318,6 +403,20 @@ def editable(c, row):
         and not row["issue_at"]
         and not row["closed_at"]
         and (row["kind"] == "equipment" or c.now < row["starts"])
+    )
+
+
+def staff_can_cancel(c, row, perm):
+    if (
+        not perm["admin"]
+        or row["closed_at"]
+        or row["issue_at"]
+        or row["status"] not in ("pending", "correction", "approved")
+    ):
+        return False
+    owners = {assigned(row, slot) for slot in SLOTS} - {None}
+    return perm["senior"] or (
+        editable(c, row) and (c.uid in owners or (row["kind"] == "equipment" and not owners))
     )
 
 
@@ -409,7 +508,7 @@ def edit(c, row, b, *, accepted=None):
     return result
 
 
-def close(c, row, status, reason):
+def close(c, row, status, reason, *, team_unavailable=False):
     label = {
         "cancelled": "Бронь отменена",
         "declined": "В заявке отказано",
@@ -422,7 +521,7 @@ def close(c, row, status, reason):
         label,
         changes={"status": status, "closed_at": c.now, "due": None, "data": {"reason": reason}},
         message=msg,
-        detail={"reason": reason},
+        detail={"reason": reason, **({"teamUnavailable": True} if team_unavailable else {})},
     )
     notice(c, row, msg, staff=True, event="close")
     return result
@@ -481,7 +580,16 @@ def act(c, n, b):
     decision = p["admin"] and (gear or p[sc.settings(c)[row["kind"]]["approval"]])
     started = not gear and c.now >= row["starts"]
     if action in ("cancel", "cancel_staff", "decline"):
-        only(b, "action", "version", "reason")
+        only(
+            b,
+            "action",
+            "version",
+            "reason",
+            *(("teamUnavailable",) if action == "cancel_staff" else ()),
+        )
+        team_unavailable = b.get("teamUnavailable", False)
+        if type(team_unavailable) is not bool:
+            bad()
         if action == "cancel":
             if not me or started:
                 deny()
@@ -491,12 +599,26 @@ def act(c, n, b):
                 deny()
             if action == "decline" and not decision:
                 deny()
-            if action == "cancel_staff" and not gear and c.uid not in assigned_ids and not p["senior"]:
+            if action == "cancel_staff" and not staff_can_cancel(c, row, p):
                 deny()
-            if gear and assigned_ids and c.uid not in assigned_ids and not p["senior"]:
+            if (
+                action == "decline"
+                and gear
+                and assigned_ids
+                and c.uid not in assigned_ids
+                and not p["senior"]
+            ):
                 deny()
             reason = limited(b.get("reason", ""), 400, "reason", required=True, multiline=True)
-        return close(c, row, "declined" if action == "decline" else "cancelled", reason)
+        return close(
+            c,
+            row,
+            "declined" if action == "decline" else "cancelled",
+            reason,
+            team_unavailable=team_unavailable,
+        )
+    if action == "keep_time":
+        return keep_time(c, row, b, p)
     if started:
         conflict("Время начала уже прошло.")
     if action == "correct":
@@ -553,17 +675,7 @@ def act(c, n, b):
             deny()
         if row["status"] != "pending" or offer(c, row):
             conflict("Проверь решение и предложение переноса.")
-        sc.check(
-            c,
-            row["kind"],
-            row["starts"],
-            row["ends"],
-            user=c.user(row["user_id"]),
-            existing=row,
-            items=json.loads(row["items"]),
-            responsible=bool(row["responsible"]),
-            needs=json.loads(row["data"]).get("needs"),
-        )
+        check_reserved(c, row)
         changes = {"approved_by": c.uid, "approved_at": c.now, "status": "approved"}
         if action == "approve_take":
             if assigned_ids:

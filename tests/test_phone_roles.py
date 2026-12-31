@@ -294,16 +294,16 @@ async def test_role_matrix_and_return_to_original_profile(phone):
         ("manual", "none", False),
         ("head", "none", True),
         ("tech", "admin", True),
-        ("admin", "admin", False),
-        ("second", "senior", False),
-        ("senior", "senior", False),
+        ("admin", "admin", True),
+        ("second", "senior", True),
+        ("senior", "senior", True),
     ):
         current = await p.select(alias)
         boot = await current.get()
         assert boot["stage"] == "member"
         assert boot["me"]["staff"] == staff
         assert boot["me"]["head"] is (alias == "head")
-        assert boot["me"]["mediaTech"] is (alias == "tech")
+        assert boot["me"]["mediaTech"] is (staff != "none")
         assert boot["rights"]["special"] is special
         assert boot["rights"]["senior"] is (staff == "senior")
         assert boot["rights"]["admin"] is (staff != "none")
@@ -567,9 +567,7 @@ async def test_personal_roles_need_both_host_permission_and_approved_registratio
         ("me-manual", "СО/ССФ", "none"),
         ("me-head", None, "none"),
         ("me-admin", None, "admin"),
-        ("me-tech", None, "admin"),
         ("me-senior", None, "senior"),
-        ("me-senior-tech", None, "senior"),
     ],
 )
 async def test_personal_role_keeps_identity_and_own_booking_in_one_window(phone, alias, level, staff):
@@ -594,10 +592,10 @@ async def test_personal_role_keeps_identity_and_own_booking_in_one_window(phone,
         assert me["label"] == level
     assert me["staff"] == staff
     assert me["head"] is (alias == "me-head")
-    assert me["mediaTech"] is (alias in ("me-tech", "me-senior-tech"))
+    assert me["mediaTech"] is (staff != "none")
     assert rights["admin"] is (staff != "none")
     assert rights["senior"] is (staff == "senior")
-    assert rights["special"] is (alias in ("me-head", "me-tech", "me-senior-tech"))
+    assert rights["special"] is (alias == "me-head" or staff != "none")
     changes = await actor.get("/changes")
     assert changes["phoneRole"] == alias and changes["uid"] == me["id"]
     assert changes["senior"] is rights["senior"]
@@ -613,7 +611,7 @@ async def test_personal_role_keeps_identity_and_own_booking_in_one_window(phone,
         {"kind": "equipment", "view": "cart", "items": {"1": 1, "4": 1, "15": 1, "16": 1}},
     )
     allowed = {m["id"]: m["allowed"] for m in plan["models"]}
-    assert allowed[15] is rights["special"] and allowed[16] is rights["senior"]
+    assert allowed[15] is rights["special"] and allowed[16] is rights["admin"]
     if level:
         assert allowed[1] is (level != "СО/ССФ")
         assert allowed[4] is (level == "Активист")
@@ -634,8 +632,8 @@ async def test_role_can_book_for_self_only_while_active_then_switch_both_ways(ph
     body = personal_order(original, "15")
     await p.write("/rental/bookings", body, expected=403)
     senior = await p.select("me-senior")
-    await senior.write("/rental/bookings", body, expected=403)
-    tech = await p.select("me-tech")
+    await senior.get("/applications")
+    tech = await p.select("me-admin")
     await senior.get("/applications", 401)
     booking = await tech.write("/rental/bookings", body)
     path = f"/rental/booking/{booking['number']}"

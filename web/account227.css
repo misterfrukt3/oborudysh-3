@@ -17,7 +17,7 @@
   margin-bottom: 18px;
 }
 .profile-227 h1 {
-  font-size: clamp(28px, 2.4vw, 36px);
+  font-size: clamp(28px, 2.7vw, 40px);
 }
 .profile-cards,
 .admin-groups {
@@ -144,11 +144,27 @@
 }
 .profile-227 .themes button {
   padding: 6px;
+  background: transparent;
   min-height: 45px;
   color: var(--ink);
   font-size: 14px;
   white-space: nowrap;
   letter-spacing: -0.02em;
+}
+@media (min-width: 831px) {
+  .work .profile-227 {
+    padding-top: clamp(24px, 3vw, 46px);
+  }
+  .profile-227 .themes button {
+    flex: none;
+    padding-inline: 14px;
+  }
+  .profile-about .identity b {
+    font-size: 22px;
+  }
+  .work .profile-help .tile {
+    min-height: 54px;
+  }
 }
 .profile-options .test-link {
   min-height: 50px;
@@ -325,14 +341,15 @@
     grid-template-areas: 'identity' 'help' 'theme' 'access' 'extras';
     gap: 14px;
   }
-  .profile-227 .page-title {
-    margin-bottom: 10px;
+  .work .profile-227 .page-title {
+    gap: 4px;
+    margin-bottom: 12px;
   }
   .profile-227 .page-title .title-line {
     min-height: 32px;
   }
   .work .profile-227 h1 {
-    font-size: 26px;
+    font-size: 27px;
   }
   .work .profile-cards .panel {
     padding: 15px 16px;
@@ -341,7 +358,7 @@
     gap: 11px;
   }
   .profile-about .identity b {
-    font-size: 18px;
+    font-size: 19px;
   }
   .profile-about .avatar {
     width: 38px;

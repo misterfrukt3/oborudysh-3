@@ -25,12 +25,7 @@ HEADER = "X-Training-Session"
 
 # No user ID, department, role flags or permissions are accepted from the client.
 LEVELS = {"me-trainee": "Стажёр", "me-manual": "СО/ССФ", "me-member": "Активист"}
-STAFF = {
-    "me-admin": ("admin", False),
-    "me-senior": ("senior", False),
-    "me-tech": ("admin", True),
-    "me-senior-tech": ("senior", True),
-}
+STAFF = {"me-admin": "admin", "me-senior": "senior"}
 PREVIEWS = (*LEVELS, "me-head", *STAFF)
 
 
@@ -39,8 +34,8 @@ def preview(c, role):
     # or the registered profile, even transiently, to calculate test permissions.
     if c.demo or role not in PREVIEWS or not access.rights(c)["member"]:
         deny()
-    staff, tech = STAFF.get(role, ("none", False))
-    view = dict(c.me, staff=staff, head=role == "me-head", media_tech=tech)
+    staff = STAFF.get(role, "none")
+    view = dict(c.me, staff=staff, head=role == "me-head", media_tech=staff != "none")
     if role in LEVELS:
         view["profile"] = packed({**json.loads(view["profile"]), "level": LEVELS[role]})
     c.me = c.preview_user = view

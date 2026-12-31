@@ -117,7 +117,7 @@ async def test_greeting_backoff_per_guest_survives_restart_and_gates_notificatio
     first = await guest(tg)
     await guest(tg, 1)
     original = g.bot.send_message
-    g.bot.send_message = AsyncMock(side_effect=OSError("test"))
+    g.bot.send_message = AsyncMock(side_effect=ConnectionRefusedError("test"))
     await simulate(adapter, update("/start"))
     await store.call(lambda c: c.notify("after-greeting", first, "После входа"))
     assert await store.call(next_message) is None
@@ -370,7 +370,7 @@ async def test_calendar_button_discloses_no_booking_and_checks_current_access_on
 async def test_calendar_routes_survive_restart_with_distinct_destinations_and_new_origin(tg):
     g, _, store, adapter = tg
     await guest(tg)
-    g.bot.send_message = AsyncMock(side_effect=OSError("test"))
+    g.bot.send_message = AsyncMock(side_effect=ConnectionRefusedError("test"))
     await simulate(adapter, update("/start booking_1"))
     await simulate(adapter, update("/start booking_1"))
     await simulate(adapter, update("/start booking_2"))

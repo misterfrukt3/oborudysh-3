@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Bot, MessageCircle, Shield, ArrowRight } from 'lucide-react'
 import { Button, date, Loading, Notice, PageTitle, Submit, useApp, useLoad } from './ui'
-import { bookLabel, local, Picker, SampleTile, TextBox, usePen } from './talk-shared'
+import { bookLabel, local, SampleTile, TextBox, usePen } from './talk-shared'
+import { OfflinePhotos, PhotoPreview, usePhotos, type DraftPhoto } from './talk-photos'
 import type { BotView, Topic } from './talk-shared'
 type Options = {
+  photosEnabled: boolean
   topics: Topic[]
   targets: { id: number; name: string }[]
   bookings: { id: number; displayNo: number; title: string; kind: string }[]
@@ -29,11 +31,16 @@ export function BotInbox({ close }: { close: () => void }) {
         <div className="stack tight subcard" key={i}>
           <small>{date(item.at)}</small>
           <p className="tk-copy">{item.title}</p>
+          {item.photosExpired && <small>Срок хранения фотографий истёк.</small>}
           {!!item.photos?.length && (
             <div className="tk-pics">
-              {item.photos.map((v, k) => (
-                <SampleTile sample={v} key={k} />
-              ))}
+              {item.photos.map((v, k) =>
+                typeof v === 'number' ? (
+                  <SampleTile sample={v} key={k} />
+                ) : (
+                  <PhotoPreview key={v.upload} item={v} n={k + 1} readOnly />
+                ),
+              )}
             </div>
           )}
           {item.route && (
@@ -63,7 +70,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
     anonymous: false,
     subject: 0,
     related: linked,
-    photos: [] as number[],
+    photos: [] as DraftPhoto[],
     source: 'app',
   })
   const [error, fail] = useState('')
@@ -76,10 +83,11 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
     review(false)
     fail('')
   }
-  const bot = draft.source === 'bot'
+  const uploads = usePhotos(draft.photos, (photos) => patch({ photos }), {})
+  const bot = !b.connected && draft.source === 'bot'
   const complaint = draft.topic === 'complaint'
   const submit = async () => {
-    if (busy) return
+    if (uploads.blocked) return
     if (!draft.topic) {
       fail('Выбери тему обращения.')
       return
@@ -88,8 +96,9 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
       fail('Выбери администратора, о котором хочешь сообщить.')
       return
     }
-    if (!draft.text.trim() && !draft.photos.length) {
-      fail('Напиши вопрос или выбери тестовое фото.')
+    const withPhotos = options.data?.photosEnabled && !draft.anonymous
+    if (!draft.text.trim() && !(withPhotos && draft.photos.length)) {
+      fail(withPhotos ? 'Напиши вопрос или выбери фото.' : 'Напиши вопрос.')
       return
     }
     if (bot && !confirm) {
@@ -103,7 +112,10 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
       confirm: true,
       ...(complaint ? { subject: draft.subject } : {}),
       ...(!draft.anonymous
-        ? { photos: draft.photos, ...(draft.related && !bot ? { related: draft.related } : {}) }
+        ? {
+            photos: withPhotos ? draft.photos : [],
+            ...(draft.related && !bot ? { related: draft.related } : {}),
+          }
         : {}),
     }
     const r = await send(bot ? '/talk/bot' : '/talk/ask', bot ? { action: 'ask', data } : data, {
@@ -165,33 +177,35 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
     <div className="tk tk-ask narrow stack">
       <PageTitle title="Задать вопрос" back />
       <div className="panel stack">
-        <div className="chips" aria-label="Способ отправки">
-          <button
-            type="button"
-            disabled={busy}
-            aria-pressed={!bot && !opening}
-            onClick={() => {
-              open(false)
-              patch({ source: 'app' })
-            }}
-          >
-            В приложении
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            aria-pressed={bot || opening}
-            onClick={() => {
-              if (!bot) {
-                open(true)
-                setIntro(false)
-              }
-            }}
-          >
-            Через бота
-          </button>
-        </div>
-        {opening ? (
+        {!b.connected && (
+          <div className="chips" aria-label="Способ отправки">
+            <button
+              type="button"
+              disabled={uploads.blocked}
+              aria-pressed={!bot && !opening}
+              onClick={() => {
+                open(false)
+                patch({ source: 'app' })
+              }}
+            >
+              В приложении
+            </button>
+            <button
+              type="button"
+              disabled={uploads.blocked}
+              aria-pressed={bot || opening}
+              onClick={() => {
+                if (!bot) {
+                  open(true)
+                  setIntro(false)
+                }
+              }}
+            >
+              Через бота
+            </button>
+          </div>
+        )}
+        {!b.connected && opening ? (
           example
         ) : (
           <form
@@ -207,7 +221,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
                 доставка имитируется.
               </Notice>
             )}
-            <fieldset className="stack tk-fields" disabled={busy}>
+            <fieldset className="stack tk-fields" disabled={uploads.blocked}>
               <label className="field">
                 Тема
                 <select value={draft.topic} onChange={(e) => patch({ topic: e.target.value, subject: 0 })}>
@@ -254,7 +268,10 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
                 <input
                   type="checkbox"
                   checked={draft.anonymous}
-                  onChange={(e) => patch({ anonymous: e.target.checked, related: 0, photos: [] })}
+                  onChange={(e) => {
+                    if (e.target.checked) uploads.forget()
+                    patch({ anonymous: e.target.checked, related: 0, photos: [] })
+                  }}
                 />
               </label>
               <small>Ответ появится в «Моих обращениях».</small>
@@ -289,7 +306,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
                   </label>
                 )
               )}
-              {!draft.anonymous && <Picker value={draft.photos} set={(photos) => patch({ photos })} />}
+              {!draft.anonymous && (opt.photosEnabled ? uploads.panel : <OfflinePhotos />)}
             </fieldset>
             {error && <Notice tone="error">{error}</Notice>}
             {bot && confirm && (
@@ -300,10 +317,10 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
                   {draft.anonymous ? 'Анонимно' : 'С именем'}
                 </p>
                 <p className="tk-copy">{draft.text}</p>
-                <small>Фотографий · {draft.photos.length}</small>
+                <small>Фотографий · {opt.photosEnabled ? draft.photos.length : 0}</small>
               </div>
             )}
-            <Submit>
+            <Submit disabled={uploads.blocked}>
               {bot ? (confirm ? 'Подтвердить отправку' : 'Проверить вопрос') : 'Отправить обращение'}
             </Submit>
           </form>

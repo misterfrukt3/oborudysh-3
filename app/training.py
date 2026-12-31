@@ -113,7 +113,11 @@ def reset(c):
                     c.sql(f'DELETE FROM "{table}"')
                 c.sql("DELETE FROM sqlite_sequence")
                 for table in tables:
-                    data = template.execute(f'SELECT * FROM "{table}"')
+                    # table_info excludes computed columns such as grants.media_tech.
+                    columns = ",".join(
+                        f'"{r[1]}"' for r in template.execute(f'PRAGMA table_info("{table}")')
+                    )
+                    data = template.execute(f'SELECT {columns} FROM "{table}"')
                     params = ",".join("?" for _ in data.description)
                     c.db.executemany(f'INSERT INTO "{table}" VALUES({params})', data)
                 c.sql("DELETE FROM sqlite_sequence")

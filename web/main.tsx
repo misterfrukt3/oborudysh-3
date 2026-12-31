@@ -56,7 +56,7 @@ const Reports = lazy(() => import('./reports'))
 const talkPath = /^(ask(\/\d+)?|talk(\/(\d+|mine|inbox))?|chat\/\d+|broadcasts)$/
 const workPath = /^(work\/\d+|problems(\/\d+)?|work-settings)$/
 const taskPath =
-  /^(day(\/\d{4}-\d\d-\d\d(\/(\d+|issue|receive))?)?|tasks(\/\d{4}-\d\d-\d\d)?|desk|week|state|orders(\/(first|repeat|check|priority|unclaimed|pending|correction|approved))?|search(\/person\/\d+)?|board)$/
+  /^(day(\/\d{4}-\d\d-\d\d(\/(\d+|issue|receive))?)?|tasks(\/\d{4}-\d\d-\d\d)?|desk|week|state|orders(\/(decisions|first|repeat|check|priority|unclaimed|pending|correction|approved))?|search(\/person\/\d+)?|board)$/
 const reportPath = /^(reports|scores|digest|deliveries|reminders|inbox)$/
 const rentPath =
   /^(catalog|gear-time|gear-cart|gear-details|kits|model\/\d+|studio\/(626|628)(\/details)?|mine|archive|booking\/\d+|amend\/\d+(?:\/time)?|schedule(\/(equipment|626|628))?)$/
@@ -268,9 +268,9 @@ function Landing({ toggle }: { toggle: () => void }) {
     ['new', 'Илья', 'Ручная регистрация', 'И'],
     ['duplicate', 'Лев', 'Две строки с одним ID', 'Л'],
     ['missing', 'Яна', 'Нет имени пользователя', 'Я'],
-    ['member', 'София', 'Активист · Видеоотдел', 'С'],
+    ['member', 'София', 'Активист · Видео', 'С'],
     ['head', 'Саша', 'Глава', 'С'],
-    ['admin', 'Ольга', 'Админ', 'О'],
+    ['admin', 'Ольга', 'Админ Media Tech', 'О'],
     ['tech', 'Марк', 'Админ Media Tech', 'М'],
     ['manual', 'Марта', 'Подтверждена вручную', 'М'],
     ['expired', 'Просроченный вход', 'Проверка срока подписи', '!'],
@@ -398,6 +398,7 @@ function safeRoute(b: Boot, want: string): string {
     return b.stage === 'waiting' && want === 'correct' && a?.status !== 'approved' ? 'correct' : 'entry'
   if (want === 'training') return b.training && demo && !reviewer && b.rights.senior ? 'training' : 'home'
   if (!want || want === 'entry') return b.me.start
+  if (want === 'orders/decisions') return b.rights.senior ? want : 'home'
   if (
     settingsPath(want) ||
     /^(schedule(\/(equipment|626|628))?|work-settings|broadcasts|reports|scores|deliveries|reminders)$/.test(
@@ -517,7 +518,12 @@ function Member({ s, connection }: { s: Shell; connection?: React.ReactNode }) {
     <div className="app-shell" data-screen={route} data-phone-role={b.phoneRole || undefined}>
       <header className="apphead">
         <div className="wrap-head">
-          <button type="button" className="brand-link" onClick={() => go('home')}>
+          <button
+            type="button"
+            className="brand-link"
+            aria-label="Оборудыш · Главная"
+            onClick={() => go('home')}
+          >
             <Brand clock={b.training?.offset ? b.now : undefined} />
           </button>
           {nav}

@@ -1,4 +1,4 @@
-"""Private test adapter. Only invited testers in explicit private chats. Never uses the old bot."""
+"""Telegram receiver. The test gateway cannot opt into external channels or directories."""
 
 from __future__ import annotations
 
@@ -25,7 +25,18 @@ from aiogram.types import (
 )
 from aiogram.types.input_file import FSInputFile
 
-from . import auth, jobs, private_questions, tasks
+from . import (
+    auth,
+    bot_commands,
+    bot_ops,
+    bot_private,
+    bot_queue,
+    bot_transport,
+    jobs,
+    private_questions,
+    talk_channel,
+    tasks,
+)
 from .access import maintenance, rights
 from .common import ROOT, Problem, fixture, packed
 from .directory import sync
@@ -63,6 +74,9 @@ class Gateway:
     live: bool = False
     fault: str = ""
     retrying: bool = False
+    talk_channel: int | None = None
+    links: bot_queue.Links | None = None
+    operations: bool = False
     invite_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     invites: dict[str, str] = field(default_factory=dict, repr=False)
 
@@ -71,7 +85,7 @@ class Gateway:
             return self.tickets()
 
     def tickets(self):
-        if not self.bot or not self.live:
+        if not self.bot or not self.live or self.links:
             return {}
         self.invites = {"i-" + secrets.token_urlsafe(27): name for name in ("match", "manual", "nick")}
         return {
@@ -94,6 +108,8 @@ def enqueue_menu(c: Context, tid=None):
 
 
 def activate(c: Context, bot_id: int):
+    if c.links or c.one("SELECT 1 FROM connected_instance"):
+        raise Problem(409, "WRONG_BOT", "Для примерки ролей нужна отдельная тестовая база.")
     owner = c.one("SELECT bot_id FROM test_owner")
     if owner and owner[0] != bot_id:
         raise Problem(409, "WRONG_BOT", "В этом экземпляре уже был другой тестовый бот.")
@@ -133,6 +149,11 @@ def activate(c: Context, bot_id: int):
 def admit(c: Context, person: dict, scenario):
     tid = person["id"]
     if c.one("SELECT 1 FROM test_guests WHERE telegram_id=?", tid):
+        return True
+    if c.links:
+        # Connected instances only remember who initiated a private chat. No fictional
+        # identity, directory row, consent or staff role is created by /start.
+        c.sql("INSERT INTO test_guests VALUES(?,?,'manual')", tid, c.now)
         return True
     if scenario not in ("manual", "match", "nick") or any(a["id"] == tid for a in auth.ACTORS.values()):
         return False
@@ -187,6 +208,8 @@ def staff_sync(c: Context, tid):
 
 
 def next_message(c: Context):
+    from .booking_core import current_notice
+
     if maintenance(c):
         return None
     # Only the head of each recipient's queue may be sent. A deferred attempt for
@@ -196,8 +219,11 @@ def next_message(c: Context):
             """SELECT o.*,u.telegram_id FROM outbox o JOIN users u ON u.id=o.recipient
                JOIN test_guests g ON g.telegram_id=u.telegram_id
                WHERE o.delivered IS NULL AND o.discarded IS NULL AND o.next_attempt<=?
+               AND NOT EXISTS (SELECT 1 FROM bot_delivery d WHERE d.code='outbox:'||o.id
+                              AND d.status IN ('sending','check'))
                AND NOT EXISTS (SELECT 1 FROM outbox p WHERE p.recipient=o.recipient AND p.id<o.id
-                              AND p.delivered IS NULL AND p.discarded IS NULL)
+                              AND p.delivered IS NULL AND p.discarded IS NULL AND NOT EXISTS
+                              (SELECT 1 FROM bot_delivery d WHERE d.code='outbox:'||p.id AND d.status='check'))
                AND NOT EXISTS (SELECT 1 FROM telegram_welcome w WHERE w.telegram_id=g.telegram_id
                               AND w.delivered IS NULL AND w.discarded IS NULL)
                AND NOT EXISTS (SELECT 1 FROM telegram_inbox i WHERE i.telegram_id=g.telegram_id
@@ -209,10 +235,10 @@ def next_message(c: Context):
             return None
         if not tasks.before_delivery(c, job):
             continue
+        c.signed_in(job["recipient"])
         # Re-evaluate the *current* permission for every attempt, including deferred ones.
-        if (
-            job["staff_only"]
-            and not rights(c, c.user(job["recipient"]))["admin" if job["staff_only"] == 2 else "senior"]
+        if not current_notice(c, job) or (
+            job["staff_only"] and not rights(c)["admin" if job["staff_only"] == 2 else "senior"]
         ):
             c.sql("UPDATE outbox SET discarded=? WHERE id=?", c.now, job["id"])
             continue
@@ -284,10 +310,11 @@ def cursor(c, bot_id):
     return r[0] if r else None
 
 
-def record_batch(c: Context, bot_id, updates, invitations):
+def record_batch(c: Context, bot_id, updates, invitations, photo=None, operations=None):
+    operations = operations or bot_ops.Config()
     # This transaction also consumes each invitation at most once within the batch.
     # A crash invalidates all volatile invitations but leaves admitted guests and work intact.
-    if not c.one("SELECT 1 FROM test_owner WHERE bot_id=?", bot_id):
+    if not bot_queue.linked(c, bot_id):
         raise Problem(409, "WRONG_BOT", "Запущен другой тестовый бот.")
     consumed = set()
     last = cursor(c, bot_id) or 0
@@ -297,9 +324,36 @@ def record_batch(c: Context, bot_id, updates, invitations):
         if c.one("SELECT 1 FROM telegram_inbox WHERE bot_id=? AND update_id=?", bot_id, number):
             continue
         start_update(c, bot_id, number)
+        message = update.message
+        if message and any(
+            getattr(message, key, None)
+            for key in (
+                "business_connection_id",
+                "sender_business_bot",
+                "via_bot",
+                "edit_date",
+                "guest_query_id",
+            )
+        ):
+            finish_update(c, bot_id, number)
+            continue
+        if (
+            c.links
+            and message
+            and message.chat.type == "private"
+            and message.from_user
+            and not message.from_user.is_bot
+            and message.from_user.id == message.chat.id
+        ):
+            admit(c, {"id": message.chat.id}, None)
+        if bot_commands.receive(c, update, bot_id, operations.bot_name) or bot_ops.receive(
+            c, update, bot_id, operations
+        ):
+            finish_update(c, bot_id, number)
+            continue
         intent = for_private_user(update)
         if not intent:
-            private_questions.receive(c, update, bot_id)
+            private_questions.receive(c, update, bot_id, photo, examples=not c.links)
         if intent:
             op, person, code = intent
             scenario = invitations.get(code) if code not in consumed else None
@@ -471,6 +525,9 @@ def retry_delay(exc):
 class TestBot:
     def __init__(self, bot: Bot, store: Store, gateway: Gateway):
         self.bot, self.store, self.gateway = bot, store, gateway
+        if store.links != gateway.links or (store.links and store.links.bot_id != bot.id):
+            raise ValueError("Шлюз и экземпляр не совпадают.")
+        self.ops = bot_ops.Config(enabled=gateway.operations, bot_name=gateway.bot_name)
 
     def button(self, route="", *, help_button=False):
         url = self.gateway.origin + "/" + ("#" + route if route else "")
@@ -486,11 +543,32 @@ class TestBot:
 
     async def accept(self, updates):
         async with self.gateway.invite_lock:
-            used = await self.store.call(record_batch, self.bot.id, updates, dict(self.gateway.invites))
-            for code in used:
-                self.gateway.invites.pop(code, None)
+
+            async def commit(batch, photo=None):
+                used = await self.store.call(
+                    record_batch, self.bot.id, batch, dict(self.gateway.invites), photo, self.ops
+                )
+                for code in used:
+                    self.gateway.invites.pop(code, None)
+
+            # A caption and its photo are one update. Flush earlier choices first, so
+            # an album and a /cancel in one long-poll response follow the user's order.
+            batch = []
+            for item in updates:
+                if getattr(item.message, "photo", None):
+                    if batch:
+                        await commit(batch)
+                        batch = []
+                    photo = await private_questions.download(self.bot, self.store, item)
+                    await commit([item], photo)
+                else:
+                    batch.append(item)
+            if batch:
+                await commit(batch)
         for update in updates:
-            q = private_questions.callback(update, self.bot.id)
+            q = private_questions.callback(update, self.bot.id) or bot_commands.callback(
+                update, self.bot.id
+            )
             if q:
                 try:
                     await self.bot.answer_callback_query(callback_query_id=q.id)
@@ -501,7 +579,7 @@ class TestBot:
             pass
 
     async def question(self):
-        item = await self.store.call(private_questions.next_prompt)
+        item = await self.store.call(bot_private.take, self.bot.id, "question")
         if not item:
             return False
         rows = [
@@ -512,24 +590,47 @@ class TestBot:
         ]
         markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
         try:
-            await self.bot.send_message(
+            result = await self.bot.send_message(
                 item["telegram_id"],
                 item["message"],
                 reply_markup=markup,
                 link_preview_options=LinkPreviewOptions(is_disabled=True),
             )
         except (TelegramForbiddenError, TelegramBadRequest):
-            await self.store.call(private_questions.result, item["id"], "discard")
+            await self.store.call(bot_private.record, item, "discard")
         except TelegramUnauthorizedError:
+            await self.store.call(bot_private.record, item, "retry", 60)
             raise
         except Exception as exc:
-            await self.store.call(private_questions.result, item["id"], "retry", retry_delay(exc))
+            await self.store.call(bot_private.record, item, self.failure(exc), retry_delay(exc))
         else:
-            await self.store.call(private_questions.result, item["id"], "sent")
+            await self.record_reply(item, result)
         return True
 
+    def failure(self, exc):
+        if isinstance(exc, TelegramRetryAfter):
+            return "retry"
+        if isinstance(exc, ConnectionRefusedError):
+            return "retry"
+        return "check"
+
+    async def record_reply(self, item, response):
+        receipt = getattr(response, "message_id", None)
+        valid = (
+            type(receipt) is int
+            and receipt > 0
+            and getattr(getattr(response, "chat", None), "id", None) == item["telegram_id"]
+        )
+        return await self.store.call(
+            bot_private.record,
+            item,
+            "sent" if valid else "check",
+            0,
+            receipt if valid else None,
+        )
+
     async def welcome(self):
-        item = await self.store.call(next_welcome)
+        item = await self.store.call(bot_private.take, self.bot.id, "welcome")
         if not item:
             return False
         tid = item["telegram_id"]
@@ -537,6 +638,8 @@ class TestBot:
             "Привет! Я Оборудыш. Здесь можно забронировать съёмочную технику и студии 626 и 628 Media BMSTU.\n\n"
             "Это тестовая версия. Используй вымышленные данные. Открой приложение и проверь свой профиль."
         )
+        if self.store.links:
+            msg = "Привет! Я Оборудыш. Здесь можно забронировать технику и студии 626 и 628 Media BMSTU. Открой приложение или задай вопрос команде."
         route = ""
         if item["kind"]:
             # Always construct from the current origin and the stored typed reference.
@@ -547,25 +650,26 @@ class TestBot:
             text_only = bool(route) or not image.is_file()
             if not text_only:
                 try:
-                    await self.bot.send_photo(
+                    result = await self.bot.send_photo(
                         tid, FSInputFile(image), caption=msg, reply_markup=self.button(help_button=True)
                     )
                 except (TelegramBadRequest, FileNotFoundError, PermissionError):
                     text_only = True
             if text_only:
-                await self.bot.send_message(
+                result = await self.bot.send_message(
                     tid, msg, reply_markup=self.button(route, help_button=not route)
                 )
-        except TelegramForbiddenError:
-            await self.store.call(welcome_sent, item["id"], "blocked")
+        except (TelegramForbiddenError, TelegramBadRequest):
+            await self.store.call(bot_private.record, item, "discard")
         except TelegramUnauthorizedError:
+            await self.store.call(bot_private.record, item, "retry", 60)
             raise
         except Exception as exc:
-            await self.store.call(welcome_sent, item["id"], "retry", retry_delay(exc))
+            await self.store.call(bot_private.record, item, self.failure(exc), retry_delay(exc))
         else:
             # Successful greeting and queued menu refresh commit together.
-            await self.store.call(welcome_sent, item["id"], "sent")
-            await self.menu(tid)
+            if await self.record_reply(item, result):
+                await self.menu(tid)
         return True
 
     async def menu(self, tid=None):
@@ -597,7 +701,10 @@ class TestBot:
                     pass
                 offset = await self.store.call(cursor, self.bot.id)
                 updates = await self.bot.get_updates(
-                    offset=offset, timeout=22, allowed_updates=["message", "callback_query"]
+                    offset=offset,
+                    timeout=22,
+                    allowed_updates=["message", "callback_query"]
+                    + (["channel_post"] if self.store.links else []),
                 )
                 if updates:
                     await self.accept(updates)
@@ -614,26 +721,62 @@ class TestBot:
                 await asyncio.sleep(4)
 
     async def drain_once(self):
-        await self.store.call(local_delivery)
+        if not self.store.links:
+            await self.store.call(local_delivery)
         greeted = await self.welcome()
         refreshed = await self.menu()
         answered = await self.question()
-        job = await self.store.call(next_message)
+        delivered = await bot_transport.deliver_one(self.store, self.bot, self.gateway)
+        if self.store.links:
+            return greeted or refreshed or answered or delivered
+        job = await self.store.call(bot_private.take_notice, self.bot.id)
         if not job:
-            return greeted or refreshed or answered
+            return greeted or refreshed or answered or delivered
         try:
-            await self.bot.send_message(
+            result = await self.bot.send_message(
                 job["telegram_id"], job["message"], reply_markup=self.button(job["route"])
             )
-        except TelegramForbiddenError:
-            await self.store.call(discard, job["id"], job["event_key"])
+        except (TelegramForbiddenError, TelegramBadRequest):
+            await self.store.call(bot_private.record_notice, job, "discard")
         except TelegramUnauthorizedError:
+            await self.store.call(bot_private.record_notice, job, "retry", 60)
             raise
         except Exception as exc:
-            await self.store.call(sent, job["id"], False, job["event_key"], retry_delay(exc))
+            await self.store.call(bot_private.record_notice, job, self.failure(exc), retry_delay(exc))
         else:
-            await self.store.call(sent, job["id"], True, job["event_key"])
+            receipt = getattr(result, "message_id", None)
+            valid = (
+                type(receipt) is int
+                and receipt > 0
+                and getattr(getattr(result, "chat", None), "id", None) == job["telegram_id"]
+            )
+            await self.store.call(
+                bot_private.record_notice,
+                job,
+                "sent" if valid else "check",
+                0,
+                receipt if valid else None,
+            )
         return True
+
+    async def services(self):
+        while self.gateway.live:
+            try:
+                active = False
+                if self.gateway.operations:
+                    active = await bot_ops.run_once(self.store, self.bot.id, self.ops)
+                if self.gateway.talk_channel and self.store.links:
+                    active |= await talk_channel.deliver_one(
+                        self.store, self.bot, self.gateway.talk_channel
+                    )
+                if not active:
+                    await asyncio.sleep(2)
+            except TelegramUnauthorizedError:
+                self.gateway.fault = "Подключение бота потеряно."
+                self.gateway.live = False
+                return
+            except Exception:
+                await asyncio.sleep(3)
 
     async def drain(self):
         while self.gateway.live:

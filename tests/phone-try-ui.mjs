@@ -98,10 +98,8 @@ async function changeRole(tab, role) {
   for (const [i, row] of rows.entries()) assert(row.text.includes(roles[i].name), row.actor)
   const before = await p.locator('[data-phone-role]').getAttribute('data-phone-role')
   const tech = dialog.getByRole('switch', { name: 'Media Tech' })
-  const wasAdmin = ['me-admin', 'me-tech', 'me-senior', 'me-senior-tech'].includes(before)
-  assert.equal(await tech.count(), wasAdmin ? 1 : 0)
-  if (wasAdmin) assert.equal(await tech.getAttribute('aria-checked'), String(before.includes('tech')))
-  if ((before === 'self' || before === 'me-tech') && !role.mediaTech)
+  assert.equal(await tech.count(), 0)
+  if (before === 'self' || before === 'me-admin')
     await p.screenshot({
       path: 'docs/результаты/роли/' + engine + '-access-' + before + '-' + p.viewportSize().width + '.png',
       animations: 'disabled',
@@ -109,7 +107,7 @@ async function changeRole(tab, role) {
   assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
   const [reply] = await Promise.all([
     p.waitForResponse((r) => r.url() === origin + '/api/v3/test-roles' && r.request().method() === 'POST'),
-    tap(p, role.useSwitch ? tech : dialog.locator('button[data-actor="' + role.actor + '"]')),
+    tap(p, dialog.locator('button[data-actor="' + role.actor + '"]')),
   ])
   assert.equal(reply.status(), 200, role.actor)
   const { boot } = await reply.json()
@@ -135,10 +133,23 @@ async function verifyProfile(p, original, boot, role) {
   if (level) assert.equal(current, level, actor)
   assert.equal(boot.me.head, head, actor)
   assert.equal(boot.me.staff, staff, actor)
-  assert.equal(boot.me.mediaTech, !!role.mediaTech, actor)
+  assert.equal(boot.me.mediaTech, admin, actor)
   assert.equal(boot.rights.admin, admin, actor)
   assert.equal(boot.rights.senior, staff === 'senior', actor)
-  assert.equal(boot.rights.special, head || !!role.mediaTech, actor)
+  assert.equal(boot.rights.special, head || admin, actor)
+  const control = p.getByRole('button', { name: 'Сменить роль', exact: true })
+  const box = await control.boundingBox()
+  assert(box && box.width >= 44 && box.height >= 44, 'Размер кнопки смены роли')
+  const description = await control.getAttribute('aria-describedby')
+  assert(description)
+  const roleLabel = p.locator('#' + description)
+  if (actor === 'self') {
+    assert((await roleLabel.textContent()).includes('Стажёр'))
+    assert(await p.locator('.identity-name').isVisible())
+  } else {
+    assert(await roleLabel.isVisible())
+    assert.equal(await roleLabel.innerText(), role.name)
+  }
   if (actor === 'self') {
     assert.equal(current, initial)
     assert.deepEqual(boot.rights, original.rights)
@@ -146,7 +157,7 @@ async function verifyProfile(p, original, boot, role) {
   await tap(p, 'Профиль · ' + expected.first)
   await title(p, 'Мой доступ')
   await seen(p, '@' + original.me.username)
-  await seen(p, head || role.mediaTech ? 'Доступ открыт' : 'Доступ закрыт')
+  await seen(p, head || admin ? 'Доступ открыт' : 'Доступ закрыт')
   if (level || head) await seen(p, role.name)
   if (level === 'СО/ССФ') assert.equal(await p.getByText('СО/ССФ', { exact: true }).count(), 0)
   if (admin) {
@@ -231,13 +242,13 @@ async function verifyParticipants(tab, boot) {
   await tap(p, 'Назад')
   await tap(p, rows.filter({ hasText: 'Ветрова Ирина' }))
   await title(p, 'Карточка участника')
-  assert.deepEqual(await tags.allTextContents(), ['Старший админ'])
+  assert.deepEqual(await tags.allTextContents(), ['Старший админ Media Tech'])
   assert.equal(await card.getByText('Вернуть мои права', { exact: false }).count(), 0)
   for (const name of [...controls, 'Изменить уровень']) await button(card, name).waitFor()
   await tap(p, 'Изменить административные права')
   const dialog = p.getByRole('dialog', { name: 'Изменить административные права' })
   const after = dialog.locator('.subcard').filter({ hasText: 'После изменения' }).locator('p').first()
-  await tap(p, dialog.getByRole('checkbox', { name: 'Media Tech' }))
+  assert.equal(await dialog.getByRole('checkbox', { name: 'Media Tech' }).count(), 0)
   assert.equal(await after.textContent(), role)
   await tap(p, dialog.getByRole('checkbox', { name: 'Глава' }))
   assert.equal(await after.textContent(), 'Глава · ' + role)
@@ -245,7 +256,7 @@ async function verifyParticipants(tab, boot) {
   assert.equal(await after.textContent(), 'Глава · Админ Media Tech')
   await tap(p, 'Отмена')
   await dialog.waitFor({ state: 'hidden' })
-  assert.deepEqual(await tags.allTextContents(), ['Старший админ'])
+  assert.deepEqual(await tags.allTextContents(), ['Старший админ Media Tech'])
   p.off('request', track)
   assert.deepEqual(writes, [], 'Просмотр карточек и отмена прав не должны изменять профили')
   await tab.check()
@@ -305,21 +316,10 @@ try {
     await capture(tab.p, role.actor)
     await verifyBooking(tab, boot.rights.admin)
     console.log(engine, role.actor, '· свой профиль и своя бронь · OK')
-    if (boot.rights.admin) {
-      const techRole = {
-        actor: boot.rights.senior ? 'me-senior-tech' : 'me-tech',
-        staff: boot.me.staff,
-        useSwitch: true,
-        mediaTech: true,
-      }
-      const techBoot = await changeRole(tab, techRole)
-      await title(tab.p, bookingTitle)
-      await verifyProfile(tab.p, original, techBoot, techRole)
-      if (boot.rights.senior) {
-        await verifyParticipants(tab, techBoot)
-        const plain = await changeRole(tab, { ...role, useSwitch: true })
-        assert(!plain.me.mediaTech && !plain.rights.special && plain.rights.senior)
-      }
+    if (boot.rights.senior) {
+      await tap(tab.p, 'Админка')
+      await title(tab.p, 'Админка')
+      await verifyParticipants(tab, boot)
     }
   }
   assert.equal(await button(tab.p, 'Админка').count(), 0)

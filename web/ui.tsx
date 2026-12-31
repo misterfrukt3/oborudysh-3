@@ -21,7 +21,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import type { PersonData, Diff, Shell, Rule, Contact, Staff } from './types'
-import { asError, read, tg, demo, reviewer, objectLink } from './api'
+import { asError, read, tg, connectedClient, demo, reviewer, objectLink } from './api'
 
 declare const __LOCAL_ART__: boolean
 
@@ -35,6 +35,7 @@ export const labels: Record<string, string> = {
   faculty: 'Факультет',
   squad: 'Отряд',
   unit: 'Отделы Media BMSTU',
+  head: 'Роль',
   other: 'Название организации',
   level: 'Уровень',
   note: 'Комментарий для старшего',
@@ -46,8 +47,16 @@ export const affiliations = [
   { parent: 'ССФ', field: 'faculty', choices: 'faculties', prompt: 'Выбери факультет' },
   { parent: 'ССО', field: 'squad', choices: 'squads', prompt: 'Выбери отряд' },
 ] as const
-// Existing test profiles and the API retain their original level value.
+// Keep the stable API codes in forms and filters. Shorten labels only for display.
+export const unitName = (code: string) =>
+  (({ Видеоотдел: 'Видео', Фотоотдел: 'Фото' }) as Record<string, string>)[code] || code
 export const levelName = (code: string) => (code === 'СО/ССФ' ? 'ССФ' : code)
+const fieldValue = (key: string, value: unknown) =>
+  key === 'level'
+    ? levelName(display(value))
+    : key === 'unit' && Array.isArray(value)
+      ? display(value.map(unitName))
+      : display(value)
 export const staffName: Record<Staff, string> = {
   none: 'Участник',
   admin: 'Админ',
@@ -110,7 +119,11 @@ export function Brand({ clock }: { clock?: string } = {}) {
           data-offset={clock ? 'true' : undefined}
           title={clock ? date(clock, true) : undefined}
         >
-          {clock ? 'Тест · ' + date(clock).replace(' мск', '').replace(' в ', ' ') : 'Тестовая версия'}
+          {connectedClient
+            ? 'Media BMSTU'
+            : clock
+              ? 'Тест · ' + date(clock).replace(' мск', '').replace(' в ', ' ')
+              : 'Тестовая версия'}
         </small>
       </span>
     </span>
@@ -397,7 +410,7 @@ export function Facts({
           return (
             <div key={k} data-fact={k}>
               <dt>{k === 'level' && label === 'Глава' ? 'Роль' : labels[k]}</dt>
-              <dd>{k === 'level' ? levelName(display(value)) : display(value)}</dd>
+              <dd>{fieldValue(k, value)}</dd>
             </div>
           )
         })}
@@ -423,11 +436,11 @@ export function DiffRows({
           <div>
             <span>
               <small>{before}</small>
-              {k === 'level' ? levelName(display(a)) : display(a)}
+              {fieldValue(k, a)}
             </span>
             <span>
               <small>{after}</small>
-              {k === 'level' ? levelName(display(b)) : display(b)}
+              {fieldValue(k, b)}
             </span>
           </div>
         </div>
@@ -462,16 +475,20 @@ export function Docs({ rules }: { rules: Rule[] }) {
 }
 export function Contacts({ onlyFallback = false }: { onlyFallback?: boolean }) {
   const { b, toast } = useApp()
-  const contacts = b.config.contacts.length && !onlyFallback ? b.config.contacts : [b.config.fallback]
+  const configured = (x: Contact) => Boolean(x.username)
+  const contacts = onlyFallback ? [] : b.config.contacts.filter(configured)
+  if (!contacts.length && configured(b.config.fallback)) contacts.push(b.config.fallback)
+  if (!contacts.length) return <p>Напиши команде через «Помощь» или отправь /ask в личном чате с ботом.</p>
   const contact = (x: Contact) => {
-    if (!demo && tg?.openTelegramLink && !x.username.startsWith('demo_')) {
+    if (!demo && tg?.openTelegramLink && (b.connected || !x.username.startsWith('demo_'))) {
       tg.openTelegramLink('https://t.me/' + x.username)
       return
     }
+    if (!navigator.clipboard) return toast('@' + x.username)
     void navigator.clipboard
-      ?.writeText('@' + x.username)
-      .then(() => toast('Ник скопирован. Контакт вымышленный.'))
-      .catch(() => toast('Тестовый контакт · @' + x.username))
+      .writeText('@' + x.username)
+      .then(() => toast(b.connected ? 'Ник скопирован.' : 'Ник скопирован. Контакт вымышленный.'))
+      .catch(() => toast('@' + x.username))
   }
   return (
     <div className="contacts">

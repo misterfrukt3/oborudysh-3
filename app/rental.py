@@ -109,19 +109,48 @@ def command(c, method, parts, b):
     hidden()
 
 
-def studio_suggestions(c, kind, start, duration, p, exclude):
+def studio_suggestions(c, kind, start, duration, p, existing, needs):
     rule = sc.settings(c)[kind]
     if duration < rule["minimum"] * 60 or duration >= sc.DAY:
         return []
+    if needs and (set(needs) - set(rule["needs"]) or set(needs) & blocked_needs(c, kind)):
+        return []
+    exclude = existing["id"] if existing else None
+    earliest = (c.now + 59) // 60 * 60
+    latest = c.now + rule["days"] * sc.DAY
+    latest -= latest % 60
     results = []
-    for i in range(15):
-        d = sc.midnight(max(start, c.now)) + i * sc.DAY
+    requested_day = sc.midnight(max(start, c.now))
+    today = sc.midnight(c.now)
+    # A conflict on the last eligible day can still have free earlier dates.
+    # Keep nearby suggestions bounded even when the studio permits a year ahead.
+    offsets = [0, *(n for distance in range(1, 15) for n in (distance, -distance))]
+    for offset in offsets:
+        d = requested_day + offset * sc.DAY
+        if d < today or (not p["admin"] and d > latest):
+            continue
+        candidates = []
         for a, b in sc.free(sc.windows(c, kind, d, p), sc.ranges(c, kind, d, exclude=exclude)):
-            t = max(a, start, (c.now + 59) // 60 * 60)
-            if t + duration <= b and (p["admin"] or t <= c.now + rule["days"] * sc.DAY):
-                results.append({"start": iso(t), "end": iso(t + duration)})
-                if len(results) == 3:
-                    return results
+            first = max(a, earliest)
+            last = b - duration if p["admin"] else min(b - duration, latest)
+            if first > last:
+                continue
+            t = min(max(first, start), last)
+            if existing and (kind, t, t + duration) == (
+                existing["kind"],
+                existing["starts"],
+                existing["ends"],
+            ):
+                # The author's own reservation is excluded from conflicts. Do
+                # not suggest it as a new choice when the other slot is taken.
+                if first == last:
+                    continue
+                t = first if t == last else last
+            candidates.append(t)
+        for t in sorted(candidates, key=lambda t: (abs(t - start), t)):
+            results.append({"start": iso(t), "end": iso(t + duration)})
+            if len(results) == 3:
+                return results
     return results
 
 
@@ -339,9 +368,9 @@ def preview(c, b):
                     }
                 week[sc.moscow(day).date().isoformat()] = rooms
             data["week"] = week
-        if start and data["error"]:
+        if start and data.get("code") in ("OCCUPIED", "FIELDS"):
             data["suggestions"] = studio_suggestions(
-                c, kind, start, end - start, access.rights(c, user), exclude
+                c, kind, start, end - start, access.rights(c, user), old, b.get("needs")
             )
     return data
 

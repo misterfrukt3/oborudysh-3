@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
-import { TextField, useFilter } from './fields'
+import { TextField, forgetRouteFilters, useFilter } from './fields'
 import { Button, Loading, Modal, Notice, Tag, useApp, useLoad, date } from './ui'
 import { SummaryCard } from './bookingHome'
 import { type Brief, type Counters, kinds, period } from './bookingTypes'
@@ -9,6 +9,7 @@ import {
   MobileFilters,
   Screen,
   Select,
+  useClock,
   useQuery,
   usePosition,
   type FilterOption,
@@ -49,7 +50,13 @@ type Meta = {
   presets: Preset[]
   status: Record<string, string>
 }
-type Order = Brief & { user: string; applicant: number; availableTask: boolean }
+type Order = Brief & {
+  user: string
+  applicant: number
+  availableTask: boolean
+  decisionPriority?: 'urgent' | 'priority' | 'waiting'
+  waitingHours?: number
+}
 export type Result = {
   group: string
   counts: Record<string, number>
@@ -61,6 +68,7 @@ export type Result = {
 const tabs: Record<string, string> = {
   active: 'Активные',
   archive: 'Архив',
+  attention: 'Срочные и приоритетные',
   first: 'Первичное согласование',
   repeat: 'Повторное согласование',
   check: 'Ждут приёма',
@@ -93,6 +101,7 @@ function FilterPanel({
   apply,
   clear,
   count,
+  prioritize,
 }: {
   m: Meta
   f: Filters
@@ -100,6 +109,7 @@ function FilterPanel({
   apply: Patch
   clear: () => void
   count: number
+  prioritize: boolean
 }) {
   const { busy, send } = useApp()
   const [save, open] = useState(false)
@@ -148,10 +158,10 @@ function FilterPanel({
           {setFlag('unclaimed', 'Без ответственного')}
           <Select
             label="Сортировка"
-            options={sorts}
+            options={prioritize ? { auto: 'Сначала срочные', ...sorts } : sorts}
             empty=""
-            value={f.sort || 'nearest'}
-            change={(sort) => patch({ sort })}
+            value={f.sort || (prioritize ? 'auto' : 'nearest')}
+            change={(sort) => patch({ sort: sort === 'auto' ? undefined : sort })}
           />
         </div>
         <details className="task-details">
@@ -269,6 +279,16 @@ function FilterPanel({
   )
 }
 
+function DecisionPriority({ row }: { row: Order }) {
+  if (!row.decisionPriority) return null
+  if (row.decisionPriority === 'urgent') return <Tag tone="negative">Срочно</Tag>
+  return (
+    <Tag tone="attention">
+      {row.decisionPriority === 'priority' ? 'В приоритете · ' : ''}Ждёт {row.waitingHours} ч
+    </Tag>
+  )
+}
+
 function OrderResults({
   rows,
   selected,
@@ -311,6 +331,7 @@ function OrderResults({
                 </td>
                 <td>{period(x)}</td>
                 <td>
+                  <DecisionPriority row={x} />
                   <span>{x.label}</span>
                   <small>{x.availableTask ? 'Без куратора' : x.opener || x.receiver}</small>
                 </td>
@@ -322,6 +343,7 @@ function OrderResults({
           <h2>
             {kinds[r.kind]} №{r.displayNo}
           </h2>
+          <DecisionPriority row={r} />
           <SummaryCard row={r} unread={counts?.bookings?.[r.number]} />
           <button className="textlink" type="button" onClick={() => go('search/person/' + r.applicant)}>
             {r.user}
@@ -353,6 +375,7 @@ function OrderResults({
                 {x.user}
               </button>
               {x.availableTask && <Tag tone="attention">Без куратора</Tag>}
+              <DecisionPriority row={x} />
             </div>
             <SummaryCard row={x} unread={counts?.bookings?.[x.number]} />
           </div>
@@ -362,7 +385,44 @@ function OrderResults({
   )
 }
 
-export function Orders({ search, filter }: { search: boolean; filter?: string }) {
+function Decisions() {
+  const { go, route } = useApp()
+  const { data, error, retry } = useQuery<{ items: { key: string; text: string; route: string }[] }>({
+    view: 'orders',
+    group: 'decisions',
+  })
+  usePosition(route, !!data)
+  return (
+    <Screen title="Общая очередь старших" narrow>
+      {!data ? (
+        <Loading error={error} retry={retry} />
+      ) : !data.items.length ? (
+        <p className="task-empty">Сейчас нет вопросов, требующих решения.</p>
+      ) : (
+        data.items.map((item) => (
+          <Button
+            kind="secondary"
+            key={item.key}
+            arrow
+            onClick={() => {
+              if (item.route.startsWith('orders/')) forgetRouteFilters(item.route)
+              go(item.route)
+            }}
+          >
+            {item.text}
+          </Button>
+        ))
+      )}
+    </Screen>
+  )
+}
+
+type OrderProps = { search: boolean; filter?: string }
+export function Orders(props: OrderProps) {
+  return props.filter === 'decisions' ? <Decisions /> : <OrderList {...props} />
+}
+
+function OrderList({ search, filter }: OrderProps) {
   const { b, go, busy, send, route } = useApp()
   const [q, setQ] = useFilter(route + '.text', '')
   const byStatus = filter && ['pending', 'correction', 'approved'].includes(filter)
@@ -376,8 +436,11 @@ export function Orders({ search, filter }: { search: boolean; filter?: string })
   const [page, move] = useFilter(route + '.page', 0)
   const meta = useLoad<Meta>('/tasks/meta', b.revision)
   const ready = !search || !!f.query
+  const prioritize = !search && (['first', 'repeat', 'attention'].includes(group) || f.status === 'pending')
+  const tick = useClock()
   const result = useQuery<Result>(
     ready ? { view: search ? 'search' : 'orders', group, page, filters: f } : null,
+    !search && group !== 'archive' ? tick : 0,
   )
   const d = result.data
   const reset = usePosition(route, !!d)
@@ -394,7 +457,7 @@ export function Orders({ search, filter }: { search: boolean; filter?: string })
   const count = Object.entries(f).filter(
     ([k, v]) =>
       v &&
-      !(k === 'sort' && v === 'nearest') &&
+      !(k === 'sort' && !prioritize && v === 'nearest') &&
       !(k === 'dates' && v === 'bookings') &&
       !(k === 'to' && v === f.from),
   ).length
@@ -515,7 +578,15 @@ export function Orders({ search, filter }: { search: boolean; filter?: string })
             )}
           </>
         ) : (
-          <FilterPanel m={meta.data} f={f} patch={patch} apply={apply} clear={clear} count={count} />
+          <FilterPanel
+            m={meta.data}
+            f={f}
+            patch={patch}
+            apply={apply}
+            clear={clear}
+            count={count}
+            prioritize={prioritize}
+          />
         )}
       </section>
       {ready &&

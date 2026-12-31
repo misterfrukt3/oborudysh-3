@@ -18,6 +18,7 @@ def connect(path: Path):
     db = sqlite3.connect(path, timeout=5, isolation_level=None)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA secure_delete=ON")
     db.execute("PRAGMA busy_timeout=5000")
     return db
 
@@ -30,6 +31,14 @@ def setup(path: Path, demo: bool, now: int, *, training_inventory=False):
             app_id or db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
         ):
             raise RuntimeError("Нужна новая база или база «Основы».")
+        if (
+            demo
+            and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='connected_instance'"
+            ).fetchone()
+            and db.execute("SELECT 1 FROM connected_instance").fetchone()
+        ):
+            raise RuntimeError("Подключённую базу нельзя открыть в учебном режиме.")
         db.execute("PRAGMA journal_mode=WAL")
         migrations = sorted((ROOT / "app" / "migrations").glob("[0-9]*.sql"))
         current = db.execute("PRAGMA user_version").fetchone()[0]
@@ -130,6 +139,10 @@ class Store:
         self.path = path
         self.clock = clock
         self.demo = demo
+        # Instance-local, immutable transport options. Never inferred from the presence
+        # of credentials on disk, a request body, or a simulated account.
+        self.links = None
+        self.operations = False
         self.writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="foundation")
         self.readers = ThreadPoolExecutor(max_workers=3, thread_name_prefix="pilot-read")
         setup(self.path, demo, int(clock()), training_inventory=training_inventory)
@@ -138,6 +151,8 @@ class Store:
         with closing(connect(self.path)) as db:
             db.execute("BEGIN IMMEDIATE")
             ctx = Context(db, int(self.clock()), self.demo)
+            ctx.links = self.links
+            ctx.operations = self.operations
             try:
                 result = func(ctx, *params)
                 db.commit()
@@ -154,6 +169,8 @@ class Store:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
             ctx = Context(db, int(self.clock()), self.demo)
+            ctx.links = self.links
+            ctx.operations = self.operations
             return func(ctx, *params)
 
     async def snapshot(self, func, *params):
@@ -179,6 +196,8 @@ class Context:
         self.uid = None
         self.me = None
         self.preview_user = None
+        self.links = None
+        self.operations = False
 
     def sql(self, sql, *params):
         return self.db.execute(sql, params)

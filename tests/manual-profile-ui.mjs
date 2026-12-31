@@ -132,7 +132,8 @@ async function staleRegistration() {
   }
   async function choose() {
     await button(page, 'Подтвердить профиль').press('Enter')
-    await dialog.getByRole('radio', { name: 'Стажёр', exact: true }).check()
+    assert.equal(await dialog.getByRole('radio').count(), 1)
+    assert(await dialog.getByRole('radio', { name: 'ССФ', exact: true }).isChecked())
     await dialog.locator('#field-reason').fill('Личность проверена')
   }
   const submit = button(dialog, 'Подтвердить уровень')
@@ -179,7 +180,7 @@ async function staleRegistration() {
   await button(page, 'К очереди').waitFor()
   const accepted = await author('bootstrap')
   assert.equal(accepted.me.profile.first, 'Полина')
-  assert.equal(accepted.me.profile.level, 'Стажёр')
+  assert.equal(accepted.me.profile.level, 'СО/ССФ')
   assert.equal(accepted.rights.special, false)
   assert.equal(accepted.rights.admin, false)
   assert.equal(accepted.rights.member, true)

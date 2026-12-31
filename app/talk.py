@@ -1,6 +1,6 @@
-"""Local support API. No calls to the external bot or to the production outbox."""
+"""Support requests and chat projections. Telegram I/O runs outside database transactions."""
 
-from . import access, talk_actions, talk_broadcast
+from . import access, talk_actions, talk_broadcast, talk_media
 from .common import bad, hidden, only, units
 from .talk_core import booking, config, configure, number, staff, targets, thread, topics
 from .talk_delivery import inbox, photo, tick
@@ -10,6 +10,8 @@ __all__ = ["read", "command", "gate", "tick", "counters", "bot"]
 
 
 def gate(parts, b):
+    if parts == ["photos"] and b.get("broadcast") is True:
+        return "senior"
     if parts and parts[0] in ("settings", "broadcasts", "stats"):
         return "senior"
     if parts and parts[0] == "chat":
@@ -42,8 +44,15 @@ def read(c, parts):
                         c.uid,
                     )
                 ]
-            return {"topics": topics(c), "targets": targets(c), "bookings": bookings}
+            return {
+                "topics": topics(c),
+                "targets": targets(c),
+                "bookings": bookings,
+                "photosEnabled": talk_media.enabled(c),
+            }
         case ["bot"]:
+            if c.links:
+                hidden()
             return inbox(c)
         case ["broadcasts"]:
             return talk_broadcast.read(c)
@@ -63,6 +72,10 @@ def read(c, parts):
             if units(query) > 100:
                 bad("Сократи запрос до 100 символов.")
             return listing(c, query.strip().casefold())
+        case ["photos", n]:
+            return talk_media.draft(c, number(n))
+        case ["photo", n, "preview"]:
+            return photo(c, number(n), preview=True)
         case ["photo", n]:
             return photo(c, number(n))
         case ["chat", n, *page]:
@@ -112,7 +125,12 @@ def bot(c, req):
 
 def command(c, method, parts, b):
     access.allow(c, gate(parts, b))
+    # Only the private Telegram adapter may attribute a connected message to the bot.
+    if c.links and (parts == ["bot"] or "source" in b):
+        hidden()
     match method, parts:
+        case "POST", ["photos"]:
+            return talk_media.stage(c, b)
         case "POST", ["ask"]:
             only(b, "topic", "text", "photos", "anonymous", "subject", "related", "confirm")
             return talk_actions.ask(c, b)

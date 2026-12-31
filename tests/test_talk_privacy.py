@@ -117,10 +117,19 @@ def test_addressed_retry_rechecks_sender_and_recipient(local):
     local.call("senior", path, retry, status=403)
     local.query("UPDATE grants SET staff='senior' WHERE user_id=?", local.ids["senior"])
     local.query("UPDATE users SET archived=? WHERE id=?", local.now, local.ids["member"])
-    local.call("senior", path, retry)
+    before = local.call("senior", path)
+    assert before["failed"] == 1 and not before["retryable"]
+    version = local.store.run(lambda c: c.revision())
+    for extra in ({}, {"retryIds": [local.ids["member"]]}, {"retryIds": []}):
+        local.call("senior", path, {**retry, **extra}, status=409)
+        assert local.call("senior", path) == before
+        assert local.store.run(lambda c: c.revision()) == version
     assert local.query(
-        "SELECT delivered FROM talk_recipients WHERE recipient=?", local.ids["member"]
-    ) == [(None,)]
+        "SELECT attempts,delivered FROM talk_recipients WHERE recipient=?", local.ids["member"]
+    ) == [(1, None)]
+    assert not local.call("member", "bot")["items"]
+    assert len(local.call("manual", "bot")["items"]) == 1
+    assert local.query("SELECT count(*) FROM outbox") == [(0,)]
     assert local.query(
         "SELECT attempts FROM talk_recipients WHERE recipient=?", local.ids["manual"]
     ) == [(1,)]

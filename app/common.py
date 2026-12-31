@@ -8,12 +8,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .affiliations import reserved_unit
+from .affiliations import current_units, reserved_unit
 
 ROOT = Path(__file__).resolve().parents[1]
 MB = "Media BMSTU"
 OTHER = "Другая"
-LEVELS = ("СО/ССФ", "Стажёр", "Активист")
+EXTERNAL = "СО/ССФ"
+LEVELS = (EXTERNAL, "Стажёр", "Активист")
+
+
 AFFILIATIONS = {
     "faculty": ("ССФ", "faculties", "Выбери факультет"),
     "squad": ("ССО", "squads", "Выбери отряд"),
@@ -35,6 +38,15 @@ HEADINGS = {
 }
 KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{16,96}")
 NICK_PATTERN = re.compile(r"[A-Za-z0-9_]{1,32}")
+
+
+def level_name(level):
+    return "ССФ" if level == EXTERNAL else level
+
+
+def participant_level(orgs, level):
+    """External organisations alone always give the basic equipment allowance."""
+    return EXTERNAL if orgs and MB not in orgs else level
 
 
 def fixture(name: str):
@@ -212,6 +224,7 @@ def validate_draft(data: dict, change=False, *, cfg=None):
 
 def validate(data: dict, cfg: dict, *, change=False, source=False, allow_incomplete=False) -> dict:
     only(data, *FORM)
+    data = current_units(data, submitted=True)
     validate_draft(data, change)
     result: dict = {}
     errors = {}
@@ -227,7 +240,9 @@ def validate(data: dict, cfg: dict, *, change=False, source=False, allow_incompl
     result["org"] = orgs
     if not orgs:
         errors["org"] = "Выбери хотя бы одну организацию"
-    elif set(orgs) - set(cfg["organizations"]) or (not source and set(orgs) & set(cfg["disabledOrgs"])):
+    # A verified directory may include multiple external communities outside the
+    # registration picker. Each remains a separate choice when booking.
+    elif not source and (set(orgs) - set(cfg["organizations"]) or set(orgs) & set(cfg["disabledOrgs"])):
         errors["org"] = "Проверь выбор организаций. Регистрация для одной из них закрыта."
     errors.update(affiliation_errors(data, cfg, required=not (source and allow_incomplete)))
     for key in AFFILIATIONS:
@@ -246,10 +261,15 @@ def validate(data: dict, cfg: dict, *, change=False, source=False, allow_incompl
         if set(result["unit"]) - set(cfg["departments"]):
             errors["unit"] = "Проверь выбранные отделы"
     if not change:
-        if data.get("level") not in cfg["levels"] or data.get("level") not in LEVELS:
+        level = participant_level(orgs, data.get("level"))
+        if (
+            level not in cfg["levels"]
+            or level not in LEVELS
+            or ("level" in data and data["level"] not in LEVELS)
+        ):
             errors["level"] = "Выбери уровень"
         else:
-            result["level"] = data["level"]
+            result["level"] = level
     if note(data.get("note")):
         result["note"] = note(data["note"])
     elif cfg["requireNote"] and not source:

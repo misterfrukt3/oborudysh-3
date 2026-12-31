@@ -1,7 +1,8 @@
-"""Локальная связь, отчёты и начисления. Нет адаптера внешней отправки."""
+"""Отчёты и начисления. Сетевые запросы выполняются за пределами транзакции."""
 
 from . import (
     access,
+    reports_alerts,
     reports_channel,
     reports_config,
     reports_export,
@@ -37,7 +38,8 @@ def tick(c):
         return
     reports_channel.cards(c)
     reports_notifications.tick(c)
-    reports_scores.sync(c)
+    if not c.links:
+        reports_scores.sync(c)
 
 
 def gate(parts, b):
@@ -94,7 +96,11 @@ def read(c, parts):
             return delivery.channel_card(c, key(n))
         case ["reminders"]:
             opt = options(c, "channel")
-            return {**opt, "example": render(opt["data"], "Анна", "Техника №42", "14:00 мск", "Мария")}
+            return {
+                **opt,
+                "alerts": reports_alerts.read(c),
+                "example": render(opt["data"], "Анна", "Техника №42", "14:00 мск", "Мария"),
+            }
         case ["scores"]:
             return reports_scores.journal(c)
         case ["scores", "export", term, first, last, kind, state]:
@@ -195,7 +201,7 @@ def arrival(c, b):
     )
 
 
-def test_message(c, b):
+def sample(c, b):
     only(b, "sample")
     selected = b.get("sample")
     if not isinstance(selected, str) or selected not in SAMPLES:
@@ -219,7 +225,11 @@ def test_message(c, b):
         body["items"].append(
             dg.entry("senior", "Общая очередь старших", "Анкеты на проверке · 3", senior=True)
         )
-    return delivery.deliver(c, "test", c.uid, body)
+    return body
+
+
+def test_message(c, b):
+    return delivery.deliver(c, "test", c.uid, sample(c, b))
 
 
 def command(c, method, parts, b):
@@ -233,6 +243,8 @@ def command(c, method, parts, b):
             return reports_config.save(c, "personal", b)
         case "PUT", ["reminders"]:
             return reports_config.save(c, "channel", b)
+        case "PUT", ["alerts"]:
+            return reports_alerts.save(c, b)
         case "PUT", ["rates"]:
             return reports_config.save(c, "rates", b)
         case "POST", ["personal"]:
@@ -244,9 +256,11 @@ def command(c, method, parts, b):
             return delivery.deliver(c, "manual", c.uid, dg.common(c, dg.snapshot(c), b.get("period")))
         case "POST", ["publish"]:
             only(b, "period", "token", "confirm")
+            if c.links and not c.links.work:
+                conflict("Рабочий канал не подключён.")
             body = preview(c, b.get("period"))
             if b.get("confirm") is not True:
-                bad("Подтверди публикацию в учебный канал.")
+                bad("Подтверди публикацию в канал.")
             if b.get("token") != body.pop("token"):
                 conflict("Сводка изменилась. Посмотри её ещё раз.")
             return delivery.deliver(c, "publish", None, body)
@@ -265,12 +279,20 @@ def command(c, method, parts, b):
             return reports_scores.correct(c, b)
         case "POST", ["scoresync"]:
             only(b)
+            if c.links:
+                from .bot_exchange import request
+
+                return request(c, "scoresync")
             return reports_scores.sync(c, True)
         case "POST", ["deliveries", n]:
             only(b, "delivered")
             if type(b.get("delivered")) is not bool:
                 bad()
             return delivery.verify(c, key(n), b["delivered"])
+        case "POST", ["transport", n]:
+            from .bot_review import resolve
+
+            return resolve(c, key(n), b)
         case "POST", ["remove-card", n]:
             only(b, "generation")
             return reports_channel.remove(c, key(n), number(b.get("generation"), 1, 1000000000))

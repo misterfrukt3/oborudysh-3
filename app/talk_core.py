@@ -39,6 +39,7 @@ def public_id(c, kind):
         "thread": ("talk_threads", "id"),
         "message": ("talk_messages", "public_id"),
         "photo": ("talk_photos", "id"),
+        "upload": ("talk_media", "id"),
     }[kind]
     while True:
         n = secrets.randbelow(9000000 if kind == "thread" else 10**14) + 1000000
@@ -215,16 +216,22 @@ def assigned(c, t, b):
     return uid if uid != b["user_id"] and active_staff(c, uid) else None
 
 
-def message_input(b, *, chat=False, anonymous=False):
+def message_input(b, *, chat=False, anonymous=False, uploads=False):
     limit = 1000 if chat else 1600
     body = limited(b.get("text", ""), limit, "text", multiline=True)
     photos = b.get("photos", [])
-    if (
-        not isinstance(photos, list)
-        or len(photos) > 5
-        or any(type(x) is not int or x not in range(1, 7) for x in photos)
-    ):
-        field_errors({"photos": "Выбери до пяти тестовых фотографий."})
+    if not isinstance(photos, list) or len(photos) > 5:
+        field_errors({"photos": "Выбери до пяти фотографий на сообщение."})
+    seen = set()
+    for item in photos:
+        if type(item) is int and 1 <= item <= 6:
+            continue  # Historical samples and the isolated broadcast simulator.
+        if not uploads or not isinstance(item, dict) or set(item) != {"upload"}:
+            field_errors({"photos": "Выбери фото заново."})
+        n = identifier(item["upload"])
+        if n in seen:
+            field_errors({"photos": "Это фото уже добавлено."})
+        seen.add(n)
     if anonymous and photos:
         raise Problem(422, "ANONYMOUS", "В анонимной переписке нельзя отправлять фотографии.")
     if not body and not photos:

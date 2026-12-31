@@ -1,6 +1,6 @@
 """Local-only queue. 'Delivered' means visible in the simulated inbox, never a network call."""
 
-from . import rental, reports, safety, stock, talk, tasks, work
+from . import bot_queue, rental, reports, safety, stock, talk, tasks, work
 from .access import expire, maintenance, rights
 from .directory import summary_tick, sync
 from .registration import reminders
@@ -31,11 +31,16 @@ def deliver(c, *, local_reviewer=None):
 
 def tick(c):
     expire(c)
-    safety.tick(c)
+    if c.operations:
+        from .bot_ops_safety import tick as safe_backup
+
+        safe_backup(c, enabled=True)
+    else:
+        safety.tick(c)
     talk.tick(c)
     if maintenance(c):
         return
-    if c.one("SELECT next_check FROM sync_state")[0] <= c.now:
+    if not c.links and c.one("SELECT next_check FROM sync_state")[0] <= c.now:
         sync(c, scheduled=True)
     rental.tick(c)
     stock.tick(c)
@@ -44,5 +49,6 @@ def tick(c):
     reports.tick(c)
     reminders(c)
     summary_tick(c)
+    bot_queue.notices(c)
     deliver(c)
     c.sql("DELETE FROM sessions WHERE expires<=?", c.wall)

@@ -1,4 +1,4 @@
-"""One simulated organisation sheet. Reads never make a nickname an account binding."""
+"""Import validated directory snapshots and reconcile linked profiles."""
 
 import json
 
@@ -6,6 +6,7 @@ from .access import allow
 from .affiliations import current_units
 from .common import (
     AFFILIATIONS,
+    EXTERNAL,
     FORM,
     LEVELS,
     MB,
@@ -20,6 +21,8 @@ from .common import (
     iso,
     names,
     packed,
+    participant_level,
+    strings,
     validate,
 )
 from .store import Context
@@ -32,24 +35,88 @@ class SheetUnavailable(Exception):
     pass
 
 
+def import_sheet(c: Context, raw: dict) -> int:
+    """Replace the cached sheet only after validating the entire candidate in the writer transaction.
+
+    The caller fetches complete data and may call sync(c, scheduled=True) in the same transaction.
+    This entry point is never exposed to an onboarding client.
+    """
+    rows, _ = _parse_sheet(c, raw, importing=True)
+    data = packed(raw)
+    if c.sql("UPDATE mock_sheet SET data=? WHERE id=1 AND data<>?", data, data).rowcount:
+        c.changed()
+    return len(rows)
+
+
 def read_sheet(c: Context):
-    raw = json.loads(c.one("SELECT data FROM mock_sheet")[0])
-    if not raw.get("available"):
+    return _parse_sheet(c, json.loads(c.one("SELECT data FROM mock_sheet")[0]))
+
+
+_LEVEL_NAMES = {
+    "ссф": EXTERNAL,
+    "ссо": EXTERNAL,
+    "со": EXTERNAL,
+    "со/ссф": EXTERNAL,
+    "стажер": "Стажёр",
+    "активист": "Активист",
+    "ментор": "Активист",
+    "пенсия": "Активист",
+    "глава": "Глава",
+    "руководитель": "Глава",
+}
+
+
+def _source_profile(c, row, importing):
+    if not strings(row["org"]) or not strings(row["unit"]):
+        raise ValueError
+    if not all(clean(name) == name for name in (*row["org"], *row["unit"])):
+        raise ValueError
+    if importing and (MB in row["org"]) != bool(row["unit"]):
+        raise ValueError
+    levels = row["level"] if isinstance(row["level"], list) else [row["level"]]
+    if not levels or not strings(levels) or not all(clean(v) for v in levels):
+        raise ValueError
+    mapped = [_LEVEL_NAMES.get(clean(v).casefold().replace("ё", "е")) for v in levels]
+    if None in mapped:
+        if importing:
+            raise ValueError
+        level = None
+    else:
+        level = max(mapped, key=(*LEVELS, "Глава").index)
+    head = level == "Глава" and MB in row["org"]
+    level = participant_level(row["org"], "Активист" if head else level)
+    disabled = level not in LEVELS or level not in c.cfg["levels"]
+    row["level"] = c.cfg["levels"][0] if disabled else level
+    # The five-column directory omits faculty/squad. Only the affected member
+    # requires review. lookup, name matching, bind and sync all check affiliation_errors.
+    info = validate(row, c.cfg, source=True, allow_incomplete=True)
+    return info, disabled, head
+
+
+def _parse_sheet(c, raw, *, importing=False):
+    if not isinstance(raw, dict) or not isinstance(raw.get("rows"), list):
+        raise SheetUnavailable("Неверный формат таблицы.")
+    if importing and set(raw) != {"available", "complete", "header", "rows"}:
+        raise SheetUnavailable("Неверный состав снимка таблицы.")
+    if raw.get("available") is not True:
         raise SheetUnavailable("Таблица недоступна.")
     if not raw.get("rows"):
         raise SheetUnavailable("Таблица пуста.")
-    if not raw.get("complete"):
+    if raw.get("complete") is not True:
         raise SheetUnavailable("Получена неполная таблица.")
     cfg = c.cfg["sync"]
     header = raw.get("header", [])
     rows = {}
     canonical = []
+    links = dict(c.all("SELECT sheet_key,telegram_id FROM directory_links"))
     try:
-        if not isinstance(header, list) or len(set(header)) != len(header):
+        if not strings(header) or len(set(header)) != len(header):
             raise ValueError
         columns = cfg["columns"]
         indices = {k: header.index(columns[k]) for k in REQUIRED_COLUMNS}
         indices.update({k: header.index(columns[k]) for k in AFFILIATIONS if columns.get(k) in header})
+        if importing and (len(header) != len(SOURCE_COLUMNS) or len(indices) != len(header)):
+            raise ValueError
         if len(set(indices.values())) != len(indices):
             raise ValueError
         # A legacy row may omit just the trailing optional cells. Never shift
@@ -61,11 +128,18 @@ def read_sheet(c: Context):
         for line in raw["rows"]:
             if not isinstance(line, list):
                 raise ValueError
-            if len(line) == legacy and tail_only:
+            if not importing and len(line) == legacy and tail_only:
                 line = [*line, *([""] * (len(header) - legacy))]
             if len(line) != len(header):
                 raise ValueError
-            row = current_units({k: line[i] for k, i in indices.items()})
+            row = {k: line[i] for k, i in indices.items()}
+            if importing and any(
+                not isinstance(v, str)
+                for k, v in row.items()
+                if k not in ("telegram", "org", "unit", "level")
+            ):
+                raise ValueError
+            row = current_units(row, submitted=importing)
             for k in AFFILIATIONS:
                 if row.get(k) in (None, ""):
                     row.pop(k, None)
@@ -73,24 +147,33 @@ def read_sheet(c: Context):
             key, tid, username = row.pop("id"), row.pop("telegram"), row.pop("username")
             if (
                 not clean(key)
+                or clean(key) != key
+                or len(key) > 256
                 or key in rows
                 or (tid is not None and (type(tid) is not int or not 0 < tid < 2**52))
             ):
                 raise ValueError
-            if username and not NICK_PATTERN.fullmatch(username):
+            if not isinstance(username, str) or (username and not NICK_PATTERN.fullmatch(username)):
                 raise ValueError
-            disabled = row.get("level") not in LEVELS or row.get("level") not in c.cfg["levels"]
-            if disabled:
-                if not clean(row.get("level")):
-                    raise ValueError
-                row["level"] = c.cfg["levels"][0]
-            info = validate(row, c.cfg, source=True, allow_incomplete=True)
+            if importing and tid is None and not username:
+                raise ValueError
+            source_level = row["level"]
+            info, disabled, head = _source_profile(c, row, importing)
+            # A row claimed by nick+name is permanently tied to the original Telegram ID.
+            # A conflicting explicit ID must be reviewed, never substituted.
+            if key in links:
+                if tid is None:
+                    tid = links[key]
+                elif tid != links[key]:
+                    disabled = True
             rows[key] = {
                 "key": key,
                 "telegram": tid,
                 "username": username or "",
                 "data": info,
                 "disabled": disabled,
+                **({"head": True} if head else {}),
+                **({"sourceLevel": source_level} if source_level != info["level"] else {}),
             }
     except (IndexError, KeyError, ValueError, TypeError, Problem) as e:
         raise SheetUnavailable(
@@ -115,6 +198,55 @@ def candidates(rows, u):
 
 def row_token(row):
     return digest(packed(row))
+
+
+def initial_name_match(c: Context, data):
+    """Only a first submission can use the current session's authenticated username.
+
+    Never send candidate names or hints about which name component matched to the applicant.
+    """
+    u = c.me
+    nick = (getattr(c, "signed_username", None) or "").casefold()
+    if not nick or nick != u["username"].casefold() or u["verified"] or u["sheet_key"]:
+        return None
+    try:
+        rows, _ = read_sheet(c)
+    except SheetUnavailable:
+        return None
+    if candidates(rows, u):
+        return None
+    options = [r for r in rows.values() if r["username"].casefold() == nick]
+    if len(options) != 1:
+        return None
+    row = options[0]
+    if row["telegram"] is not None or not _available(c, u, row):
+        return None
+
+    def full_name(person):
+        return tuple(clean(person.get(k)).casefold() for k in ("last", "first", "middle"))
+
+    name = full_name(data)
+    if full_name(row["data"]) != name or sum(full_name(r["data"]) == name for r in rows.values()) != 1:
+        return None
+    if c.one("SELECT 1 FROM directory_links WHERE telegram_id=?", u["telegram_id"]):
+        return None
+    # A roster without a stable row key may assign a different key after a rename.
+    # A confirmed profile (including an archived one) must not be claimed again.
+    for known in c.sql(
+        "SELECT username,profile FROM users WHERE verified IS NOT NULL AND id!=?", u["id"]
+    ):
+        if known["username"].casefold() == nick or full_name(json.loads(known["profile"])) == name:
+            return None
+    return row
+
+
+def _available(c, u, row):
+    return not (
+        row["disabled"]
+        or set(row["data"]["org"]) & set(c.cfg["disabledOrgs"])
+        or affiliation_errors(row["data"], c.cfg)
+        or c.one("SELECT 1 FROM users WHERE sheet_key=? AND id!=?", row["key"], u["id"])
+    )
 
 
 def lookup(c: Context):
@@ -165,6 +297,7 @@ def review_matches(c, u, data):
                 "key": row["key"],
                 "username": row["username"],
                 "data": shown,
+                "head": bool(row.get("head")),
                 "relation": (
                     "Несколько записей с этим ID" if len(linked) > 1 else "Совпадает Telegram ID"
                 )
@@ -173,9 +306,7 @@ def review_matches(c, u, data):
                 if nick
                 else "Только ФИО",
                 "exact": strong,
-                "eligible": bool(
-                    strong and not row["disabled"] and not affiliation_errors(row["data"], c.cfg)
-                ),
+                "eligible": bool(strong and _available(c, u, row)),
                 "token": row_token(row),
                 "disabled": row["disabled"],
                 "diff": differences(
@@ -213,21 +344,7 @@ def selection_signature(options, selection):
 
 
 def same_choice(options, choice):
-    selected, signature = choice["selection"], choice["signature"]
-    if selection_signature(options, selected) == signature:
-        return True
-    # A previous manual decision was signed over complete source rows, including
-    # the old department name. Compare the old spelling without rewriting history.
-    if selected is not None:
-        return False
-    legacy = []
-    for row in options:
-        data = row["data"]
-        if "Прод" in data.get("unit", []):
-            units = ["Дизайн" if x == "Прод" else x for x in data["unit"]]
-            row = {**row, "data": {**data, "unit": units}}
-        legacy.append(row)
-    return selection_signature(legacy, None) == signature
+    return selection_signature(options, choice["selection"]) == choice["signature"]
 
 
 def remember_choice(c, u, selection, rows):
@@ -252,17 +369,32 @@ def carry_profile_draft(c, u):
     )
 
 
+def sheet_snapshot(row):
+    return {
+        **row["data"],
+        "username": row["username"],
+        **({"head": True} if row.get("head") else {}),
+    }
+
+
 def save_profile(c, u, data, *, source=None, row=None):
     reset_dispute = row is not None or source == "manual"
     if row:
         source = "sheet"
         key = row["key"]
-        snapshot = packed({**row["data"], "username": row["username"]})
+        snapshot = packed(sheet_snapshot(row))
+        previous_head = bool(json.loads(u["sheet_snapshot"] or "{}").get("head"))
+        head = bool(row.get("head"))
+        if head != previous_head:
+            # Only a change of the directory role can replace a separate manual decision.
+            # Staff, its audit metadata and all restrictions are independent.
+            c.sql("UPDATE grants SET head=? WHERE user_id=?", head, u["id"])
     elif source == "manual":
         key = snapshot = None
     else:
         source, key, snapshot = u["source"], u["sheet_key"], u["sheet_snapshot"]
     p = {k: v for k, v in data.items() if k in FORM and k != "note" and v}
+    p["level"] = participant_level(p["org"], p.get("level"))
     if not p.get("level") or p["level"] not in LEVELS:
         conflict("Проверь уровень участника.")
     c.sql(
@@ -404,9 +536,10 @@ def sync(c: Context, scope=None, *, scheduled=False):
                 continue
             row = options[0]
             previous = current_units(json.loads(u["sheet_snapshot"]))
-            new = {**row["data"], "username": row["username"]}
+            new = sheet_snapshot(row)
             delta = differences(previous, new, (*FORM, "username"))
-            if not delta:
+            head_changed = bool(previous.get("head")) != bool(new.get("head"))
+            if not delta and not head_changed:
                 matched += 1
                 if prior_issue:
                     c.sql("DELETE FROM discrepancies WHERE user_id=?", u["id"])
@@ -445,6 +578,10 @@ def sync(c: Context, scope=None, *, scheduled=False):
                 c.sql("DELETE FROM discrepancies WHERE user_id=?", u["id"])
                 c.changed()
             actual = differences(profile, proposed)
+            if head_changed:
+                old_head = bool(c.one("SELECT head FROM grants WHERE user_id=?", u["id"])[0])
+                if old_head != bool(new.get("head")):
+                    actual["head"] = ["Глава" if old_head else None, "Глава" if not old_head else None]
             if actual:
                 save_profile(c, u, proposed, row=row)
             else:
@@ -549,11 +686,7 @@ def bind(c, u, token):
     except SheetUnavailable as exc:
         conflict(str(exc))
     row = next((r for r in candidates(rows, u) if row_token(r) == token and not r["disabled"]), None)
-    if (
-        not row
-        or affiliation_errors(row["data"], c.cfg)
-        or c.one("SELECT 1 FROM users WHERE sheet_key=? AND id!=?", row["key"], u["id"])
-    ):
+    if not row or not _available(c, u, row):
         conflict("Связь с аккаунтом не подтверждена.")
     save_profile(c, u, row["data"], row=row)
     remember_choice(c, u, row["key"], rows)

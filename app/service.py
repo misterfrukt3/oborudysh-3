@@ -39,7 +39,17 @@ def read(c: Context, path):
         return extension(prefix).read(c, parts)
     match path.split("/"):
         case ["bootstrap"] | ["registration"]:
-            return registration.bootstrap(c)
+            data = registration.bootstrap(c)
+            if c.links:
+                data["connected"] = True
+                if data["rights"]["senior"]:
+                    data["integrations"] = {
+                        "work": bool(c.links.work),
+                        "history": bool(c.links.history),
+                        "reports": c.links.reports,
+                        "directory": c.links.directory,
+                    }
+            return data
         case ["changes"]:
             s = registration.stage(c)[0]
             return {
@@ -58,6 +68,10 @@ def read(c: Context, path):
             a = registration.get_application(c, number(n))
             return registration.card(c, a, staff=c.uid != a["user_id"])
         case ["backups"]:
+            if c.operations:
+                from .bot_ops_safety import state
+
+                return state(c, enabled=True)
             return safety.state(c)
         case ["people"]:
             return people.people(c)
@@ -116,6 +130,10 @@ def command(c, method, path, b):
             return settings.publish(c, doc, b)
         case ("POST", ["sync"]):
             only(b)
+            if c.links:
+                from .bot_exchange import request
+
+                return request(c, "membersync")
             return directory.sync(c)
         case ("PUT", ["test-table"]) if c.demo:
             # Closed fixture adapter: no real URL, arbitrary file name or service credentials.
@@ -171,7 +189,12 @@ def execute(c: Context, token, transport, csrf, method, path, body, key, role=No
         if signature != old["fingerprint"]:
             raise Problem(409, "KEY_CONFLICT", "Ключ уже использован для другого действия.")
         return json.loads(old["result"])
-    result = {"ok": True, **command(c, method, parts, body)}
+    if c.operations and path == "backups" and method == "POST":
+        from .bot_ops_safety import save
+
+        result = {"ok": True, **save(c, body, enabled=True, key=key)}
+    else:
+        result = {"ok": True, **command(c, method, parts, body)}
     if path == "training/reset" and result.get("fresh"):
         # The new scenario has no old sessions or account records.
         return result

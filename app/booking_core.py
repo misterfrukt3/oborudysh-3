@@ -86,6 +86,131 @@ def notice(c, row, message, *, staff=False, event="update", omit_actor=True):
         )
 
 
+def notice_keys(row, *, owner):
+    n, v = row["id"], row["version"]
+    # Some operation keys identify the version submitted by the actor, others
+    # the resulting version. Invitations are independent of these status changes.
+    if owner:
+        return {
+            f"booking:{n}:{v}:update": None,
+            f"work-offer:{n}:{v - 1}": None,
+            f"work-permit:{n}:{v - 1}": None,
+        }
+    return {
+        f"booking:{n}:{v}:details": "review" if json.loads(row["data"]).get("repeat") else "change",
+        f"booking:{n}:{v}:keep_time": "change",
+        f"booking:decision:{n}:{v}": "review" if v > 1 else None,
+        f"assignment:{n}:{v - 1}": "assign",
+        f"staff-transfer:{n}:{v}": "assign",
+        f"work-submit:{n}:{v - 1}": "photo",
+        f"work-review:{n}:{v}": "review",
+        f"booking:{n}:{v - 1}:close": "cancel" if row["status"] == "cancelled" else "change",
+        f"booking:{n}:{v - 1}:correct": "change",
+        f"booking:{n}:{v - 1}:replacement": "change",
+        f"booking:{n}:{v - 1}:eta": "delay",
+    }
+
+
+def staff_notification_enabled(c, job, category):
+    from .reports_config import options
+
+    if category is None:
+        return True
+    settings = options(c, "personal", job["recipient"])
+    return settings["updated"] <= job["created"] and category in settings["data"]["events"]
+
+
+def current_notice(c, job):
+    """Direct jobs may wait through several operations before their first attempt."""
+    event = job["event_key"]
+    if event.startswith("desk-taken:"):
+        return staff_notification_enabled(c, job, "assign")
+    route = re.fullmatch(r"(?:booking|work)/(\d+)", job["route"])
+    if not route:
+        return True
+    if invite := re.fullmatch(r"transfer:(reject:)?(\d+)", event):
+        transfer = c.one(
+            """SELECT t.* FROM transfers t JOIN bookings b ON b.id=t.booking_id
+               WHERE t.id=? AND b.id=? AND b.closed_at IS NULL""",
+            invite[2],
+            route[1],
+        )
+        return bool(
+            transfer
+            and transfer["sender" if invite[1] else "recipient"] == job["recipient"]
+            and bool(invite[1]) == (transfer["ended"] is not None)
+            and staff_notification_enabled(c, job, "assign")
+        )
+    if not event.startswith(
+        (
+            "booking:",
+            "assignment:",
+            "staff-transfer:",
+            "work-offer:",
+            "work-permit:",
+            "work-submit:",
+            "work-review:",
+        )
+    ):
+        return True
+    row = c.one("SELECT * FROM bookings WHERE id=?", route[1])
+    owner = not job["staff_only"]
+    if not row:
+        return False
+    keys = notice_keys(row, owner=owner)
+    if event not in keys:
+        return False
+    if owner:
+        return row["user_id"] == job["recipient"] and (rights(c)["member"] or can_return(row, c.now))
+    if event.startswith("booking:decision:"):
+        from .schedule import settings
+
+        if (
+            row["status"] != "pending"
+            or not rights(c)[settings(c)[row["kind"]].get("approval", "admin")]
+        ):
+            return False
+    return staff_notification_enabled(c, job, keys[event])
+
+
+def merge_notice(c, row, recipient, item, *, prefix=""):
+    """Keep a single Telegram delivery for one booking action and one recipient.
+
+    The operation can create a direct notification before the scheduler builds a
+    richer event. Only take over notifications without a transport job. Retain the
+    source text for subsequent rebuilds, including read-only checks before a retry.
+    """
+    if not c.links:
+        return True
+    keys = notice_keys(row, owner=recipient == row["user_id"])
+    notices = c.all(
+        """SELECT o.*, d.status FROM outbox o LEFT JOIN bot_delivery d ON d.code='outbox:'||o.id
+           WHERE o.recipient=? AND o.event_key IN (SELECT value FROM json_each(?)) ORDER BY o.id""",
+        recipient,
+        packed(list(keys)),
+    )
+    if not notices:
+        return True
+    # Never widen a senior-only notice to an ordinary admin report, or bypass a
+    # pending send, a rate limit or a lost receipt via another delivery path.
+    separate = False
+    for msg in notices:
+        if msg["delivered"] is not None or msg["status"] or msg["staff_only"] == 1:
+            separate = True
+        elif msg["discarded"] is None and not hasattr(c, "report_probe"):
+            c.sql("UPDATE outbox SET discarded=? WHERE id=?", c.now, msg["id"])
+            c.changed()
+    if separate:
+        return False
+    direct = notices[0]
+    extra = item["text"].removeprefix(prefix).lstrip(". ")
+    item["text"] = direct["message"]
+    if extra and extra not in item["text"]:
+        item["text"] += "\n" + extra
+    item["route"] = direct["route"]
+    return True
+
+
 def record(c, row, event, details):
     event_id = c.sql(
         """INSERT INTO booking_events(booking_id,version,actor,at,event,detail)

@@ -1,10 +1,10 @@
-"""Напоминания по актуальным назначениям и реальному остатку. Транспорт только локальный."""
+"""Напоминания по актуальным назначениям с проверкой перед каждой отправкой."""
 
 import json
 from collections import defaultdict
 
 from . import access, schedule, stock_engine
-from .booking_core import assigned, name
+from .booking_core import assigned, merge_notice, name
 from .common import digest
 from .reports_channel import contact, models
 from .reports_config import VISITS, clock, date_id, options, reminder_time, render
@@ -112,36 +112,112 @@ def heading(c, row, cfg, slot, at):
     )
 
 
-def risk(c, s, row):
-    eta = row["extra"].get("eta")
-    if not row["late"] and (not eta or eta <= row["ends"]):
-        return []
-    models_held = {str(x["model_id"]) for x in row["held"]}
-    result = []
+def risk(c, s, row, ready):
+    """Recheck the current composition and spare units, including on delivery retry."""
+    latest = max(ready.values())
     for nxt in s["rows"]:
         if (
             nxt["kind"] != "equipment"
             or nxt["status"] not in ("approved", "pending")
             or nxt["id"] == row["id"]
+            or nxt["ends"] <= c.now
         ):
             continue
-        if nxt["starts"] >= max(eta or 0, c.now) + stock_engine.PREP or nxt["ends"] <= c.now:
+        at = max(nxt["starts"], c.now)
+        if at >= latest:
             continue
         fields = json.loads(nxt["items"])
-        for mid in fields.keys() & models_held:
+        for mid in fields:
+            if at >= ready.get(mid, 0):
+                continue
             model = stock_engine.models(c, int(mid))
             if not model:
                 continue
-            at = nxt["starts"]
             need = stock_engine.demand(c, at, at + 60, nxt["id"], int(mid))
             free = stock_engine.stock_intervals(model[0], need, at, at + 60)
             if min(t["available"] for t in free) < fields[mid]:
-                result.append(nxt)
+                yield nxt, mid
                 break
-    return result
 
 
-def owner_notices(c, s, row, opt, staff_opts, groups):
+def delay_notices(c, s, staff_opts, groups):
+    # Сдача снимает претензию к автору. Занятость номера до приёма остаётся.
+    sources = {}
+    ready = defaultdict(dict)
+    for row in s["rows"]:
+        if row["kind"] != "equipment" or not row["held"]:
+            continue
+        eta = 0 if row["status"] == "returned" else row["extra"].get("eta") or 0
+        if c.now < row["ends"] and eta <= row["ends"]:
+            continue
+        n = row["id"]
+        sources[n] = row
+        for item in row["held"]:
+            ready[n][str(item["model_id"])] = max(c.now, eta) + stock_engine.PREP
+    # Между двумя проверками сотрудник мог принять часть выдачи или закрыть её
+    # целиком. В прогноз входит только действующий остаток подготовки.
+    for receipt in c.all(
+        f"""SELECT b.id,b.kind,b.ref_no,b.receiver,b.curator,b.status,
+                   u.model_id,max(h.received) AS received
+            FROM holdings h JOIN bookings b ON b.id=h.booking_id JOIN units u ON u.id=h.unit_id
+            WHERE h.received>? AND h.received>b.ends AND b.kind='equipment' AND {stock_engine.ELIGIBLE}
+            GROUP BY h.booking_id,u.model_id""",
+        c.now - stock_engine.PREP,
+    ):
+        n = receipt["id"]
+        sources.setdefault(n, dict(receipt))
+        ready[n].setdefault(str(receipt["model_id"]), receipt["received"] + stock_engine.PREP)
+    threatened = set()
+    notified = set()
+    for n, row in sources.items():
+        waiting = {str(item["model_id"]) for item in row.get("held", [])}
+        for nxt, mid in risk(c, s, row, ready[n]):
+            threatened.add(n)
+            key = f"risk:{n}:{nxt['id']}:{nxt['starts']}"
+            text = (
+                f"{ref(nxt)} · выдача {fmt(nxt['starts'])} под угрозой. На подготовку нужно 30 минут."
+            )
+            if mid not in waiting:
+                detail = f"Техника по заявке «{ref(row)}» принята и ещё на подготовке."
+            elif row["status"] == "returned":
+                detail = f"Автор сообщил о сдаче по заявке «{ref(row)}». Нужен приём."
+            else:
+                detail = f"Ожидается возврат по заявке «{ref(row)}»."
+            for owner in {assigned(row, "receiver"), nxt["owners"]["opener"]} - {None}:
+                if owner in staff_opts and "delay" in staff_opts[owner]["data"]["events"]:
+                    add(
+                        groups,
+                        owner,
+                        "event",
+                        key + ":" + str(owner),
+                        line(c, nxt, key, "Возможна задержка", text + " " + detail),
+                    )
+            # Заявителю достаточно одной подсказки без номеров чужих броней.
+            holder_key = f"risk:{nxt['id']}:{nxt['starts']}:holder"
+            if holder_key in notified or seen(c, key + ":holder"):
+                continue
+            if access.rights(c, c.user(nxt["user_id"]))["member"]:
+                notified.add(holder_key)
+                add(
+                    groups,
+                    nxt["user_id"],
+                    "owner",
+                    holder_key,
+                    entry(
+                        holder_key,
+                        "Возможна задержка",
+                        text,
+                        f"booking/{nxt['id']}",
+                        number=nxt["id"],
+                        displayNo=nxt["ref_no"],
+                        kind=nxt["kind"],
+                        version=nxt["version"],
+                    ),
+                )
+    return threatened
+
+
+def owner_notices(c, row, opt, staff_opts, groups, threatened):
     n = row["id"]
     cfg = opt["data"]
     starts = row["starts"]
@@ -213,45 +289,8 @@ def owner_notices(c, s, row, opt, staff_opts, groups):
                     delay=True,
                 )
         forecast = data.get("eta")
-        danger = risk(c, s, row)
-        if danger:
-            for nxt in danger:
-                key = f"risk:{n}:{nxt['id']}:{nxt['starts']}"
-                text = f"{ref(nxt)} · выдача {fmt(nxt['starts'])} под угрозой. На подготовку нужно 30 минут."
-                for owner in {receiver, nxt["owners"]["opener"]} - {None}:
-                    if "delay" in staff_opts[owner]["data"]["events"]:
-                        add(
-                            groups,
-                            owner,
-                            "event",
-                            key + ":" + str(owner),
-                            line(
-                                c,
-                                nxt,
-                                key,
-                                "Возможна задержка",
-                                text + f" Ожидается возврат по заявке «{ref(row)}».",
-                            ),
-                        )
-                if access.rights(c, c.user(nxt["user_id"]))["member"]:
-                    add(
-                        groups,
-                        nxt["user_id"],
-                        "owner",
-                        key + ":holder",
-                        entry(
-                            key,
-                            "Возможна задержка",
-                            text,
-                            f"booking/{nxt['id']}",
-                            number=nxt["id"],
-                            displayNo=nxt["ref_no"],
-                            kind=nxt["kind"],
-                            version=nxt["version"],
-                        ),
-                    )
         if row["late"]:
-            if receiver and not danger and "delay" in staff_opts[receiver]["data"]["events"]:
+            if receiver and n not in threatened and "delay" in staff_opts[receiver]["data"]["events"]:
                 key = f"late:{n}:{receiver}:{ends}"
                 text = f"{ref(row)} · {fmt(ends)} · {contact(c, uid)} · {describe(row['held'])}"
                 if forecast:
@@ -325,8 +364,10 @@ def events(c, s, staff_opts, groups, channel):
         staff_kind = "change"
         label = e["event"]
         text = ref(e) + " · " + label
+        prefix = text
         if d.get("reason"):
             text += ". " + d["reason"]
+        owner_prefix = text
         if d.get("summary"):
             text += ". " + d["summary"]
         if e["due"]:
@@ -391,6 +432,12 @@ def events(c, s, staff_opts, groups, channel):
                 body = doc("Нужно повторно согласовать", c.now, "orders/repeat", "Проверить изменения")
                 body["items"] = [line(c, e, key, "Проверить изменения", text)]
                 deliver(c, "attention", None, body, run=key + ":channel", due=e["at"])
+        if c.links and label in ("Предложена передача", "Отказ от передачи коллеге"):
+            # The invitation and the reply have dedicated recipients and buttons.
+            targets.clear()
+        if c.links and label == "Визиты приняты в рубке":
+            # The desk has already collected each previous employee's visits into one notice.
+            targets.difference_update(d.get("previous", {}).values())
         for ident in (targets & set(staff_opts)) - {uid}:
             opt = staff_opts[ident]
             if staff_kind not in opt["data"]["events"] or opt["updated"] > e["at"]:
@@ -406,7 +453,8 @@ def events(c, s, staff_opts, groups, channel):
                 detail=f"work/{n}",
                 chat=f"chat/{n}",
             )
-            add(groups, ident, "event", key + ":" + str(ident), item)
+            if merge_notice(c, e, ident, item, prefix=prefix):
+                add(groups, ident, "event", key + ":" + str(ident), item)
         if (
             action == "eta"
             or e["event"] == "Прогноз прибытия"
@@ -423,6 +471,12 @@ def events(c, s, staff_opts, groups, channel):
             and e["starts"] - interval * 60 <= e["at"] < e["starts"]
             and e["starts"] > c.now
         ):
+            reminders = groups.get((uid, "owner", ""), [])
+            for item in reminders:
+                if item["key"] == f"owner:{n}:start:{e['starts']}":
+                    if not merge_notice(c, e, uid, item):
+                        reminders.remove(item)
+                    break
             continue
         if repeat:
             text += " Заявка снова на рассмотрении."
@@ -439,22 +493,49 @@ def events(c, s, staff_opts, groups, channel):
         )
         if action in ("issue", "extra", "exchange"):
             item["dispute"] = True
-        add(groups, uid, "owner", key + ":owner", item)
+        if merge_notice(c, e, uid, item, prefix=owner_prefix):
+            add(groups, uid, "owner", key + ":owner", item)
+
+
+def current(c, part):
+    """Rebuild the scheduled message with today's rules before sending or retrying."""
+    if part["mode"] in ("manual", "publish", "test"):
+        return json.loads(part["body"])
+    # Use the same scheduling decisions as tick, without advancing any live job.
+    # The probe is scoped to this transaction, and deliver() only collects its candidate.
+    c.report_probe = {"run": part["run"], "due": part["due"]}
+    try:
+        tick(c)
+        candidate = c.report_probe.get("body")
+    finally:
+        del c.report_probe
+    if not candidate:
+        return None
+    original = json.loads(part["body"])
+    if not candidate["items"]:
+        return original if all(i["key"] == "empty" for i in original["items"]) else None
+    by_key = {i["key"]: i for i in candidate["items"]}
+    return {**candidate, "items": [by_key[i["key"]] for i in original["items"] if i["key"] in by_key]}
 
 
 def tick(c):
+    from . import reports_alerts
+
     s = snapshot(c)
     channel = options(c, "channel")
     cfg = channel["data"]
     groups = defaultdict(list)
-    c.report_live = set()
+    if not hasattr(c, "report_probe"):
+        c.report_live = set()
     staff_opts = {uid: options(c, "personal", uid) for uid in s["staff"]}
     for uid, opt in staff_opts.items():
         admin_visits(c, s, uid, opt, groups)
+    threatened = delay_notices(c, s, staff_opts, groups)
     for r in s["rows"]:
         if "owners" in r:
-            owner_notices(c, s, r, channel, staff_opts, groups)
+            owner_notices(c, r, channel, staff_opts, groups, threatened)
     events(c, s, staff_opts, groups, cfg)
+    reports_alerts.escalate(c, s["staff"])
     flush(c, groups)
     for period in PERIODS:
         due = midnight(c.now) + clock(cfg[period + "Time"])
@@ -486,5 +567,7 @@ def tick(c):
                     due=monthly_due,
                     audience="senior" if ident else "admin",
                 )
+    if hasattr(c, "report_probe"):
+        return
     expire(c)
     c.sql("UPDATE report_health SET tick=?", c.now)

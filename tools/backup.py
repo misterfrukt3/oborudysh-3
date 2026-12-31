@@ -362,6 +362,12 @@ def _summary(report):
         f"всего {photos['bytes']} байт. Встроенных фото реестра {photos['stock']}, "
         f"образцов в переписках {photos['samples']}."
     )
+    if "talk" in photos:
+        print(
+            f"Фото переписок {photos['talk']}, черновиков {photos['talkDrafts']}, "
+            f"всего {photos['talkBytes']} байт. Ссылок на закрытые вложения {photos['talkRemote']}, "
+            f"нужна повторная загрузка для {photos['talkLost']} снимков."
+        )
 
 
 def _print_saved(record):

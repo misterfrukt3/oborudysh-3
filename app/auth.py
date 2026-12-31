@@ -87,6 +87,15 @@ def login(ctx: Context, body, secret, invited_only=False, trusted_username=None)
     if transport not in ("cookie", "memory"):
         bad()
     user = verify(body.get("initData"), secret, ctx.wall)
+    signed_username = user.get("username")
+    if (
+        invited_only
+        and ctx.links
+        and ctx.one("SELECT 1 FROM connected_instance WHERE bot_id=?", ctx.links.bot_id)
+    ):
+        # A signed direct Mini App launch is also a valid first contact in this
+        # instance. This path cannot insert into the invitation-only stand.
+        ctx.sql("INSERT OR IGNORE INTO test_guests VALUES(?,?,'manual')", user["id"], ctx.now)
     if invited_only and not ctx.one("SELECT 1 FROM test_guests WHERE telegram_id=?", user["id"]):
         raise Problem(403, "INVITE", "Вход по приглашению. Открой личную ссылку от владельца теста.")
     if (
@@ -126,12 +135,13 @@ def login(ctx: Context, body, secret, invited_only=False, trusted_username=None)
     until = ctx.wall + SESSION_TTL
     ctx.sql("DELETE FROM sessions WHERE expires<=?", ctx.wall)
     ctx.sql(
-        "INSERT INTO sessions VALUES (?,?,?,?,?)",
+        "INSERT INTO sessions(hash,user_id,csrf_hash,expires,transport,signed_username) VALUES (?,?,?,?,?,?)",
         digest(token),
         uid,
         digest(csrf),
         until,
         ("tg:" if invited_only else "local:") + transport,
+        signed_username,
     )
     return {
         "csrf": csrf,
@@ -153,3 +163,4 @@ def authenticate(ctx: Context, token, transport, csrf):
     if csrf is not None and (not csrf or not hmac.compare_digest(s["csrf_hash"], digest(csrf))):
         raise Problem(403, "CSRF", "Не удалось подтвердить действие. Открой приложение заново.")
     ctx.signed_in(s["user_id"])
+    ctx.signed_username = s["signed_username"]

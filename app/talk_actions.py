@@ -1,6 +1,6 @@
 """Transactional actions on one support question or booking conversation."""
 
-from . import access
+from . import access, talk_media
 from .common import (
     Problem,
     bad,
@@ -51,7 +51,11 @@ def message(c, t, b, req, *, initial=False):
     source = req.get("source", "app")
     if source not in ("app", "bot") or (source == "bot" and not owner):
         bad()
-    body, samples = message_input(req, chat=bool(b), anonymous=t["anonymous"])
+    body, photos = message_input(req, chat=bool(b), anonymous=t["anonymous"], uploads=True)
+    if photos:
+        talk_media.ensure_enabled(c)
+        if c.links and any(type(item) is int for item in photos):
+            bad("Выбери фото с устройства. Учебные образцы доступны только на стенде.")
     answer = None
     if req.get("reply") is not None:
         answer = c.one(
@@ -94,7 +98,7 @@ def message(c, t, b, req, *, initial=False):
         answer["id"] if answer else None,
         source,
     ).lastrowid
-    attach(c, mid, samples)
+    attach(c, mid, photos, t, private=private, initial=initial)
     if not private:
         if owner:
             waiting = t["waiting"] if t["waiting"] is not None else c.now
@@ -109,7 +113,9 @@ def message(c, t, b, req, *, initial=False):
             )
             if t["closed"]:
                 event(c, t, "Обсуждение продолжено")
-            if initial:
+            # A private Telegram draft gets its registration number and reply
+            # keyboard from private_questions.submit in the same transaction.
+            if initial and not (c.links and source == "bot"):
                 queue(c, t, "Вопрос зарегистрирован.", author=True, key=f"accepted:{t['id']}")
             # Link to the authorized view. Staff notifications omit the body and the author's identity.
             queue(c, t, "Новый вопрос" if initial else "Новое сообщение автора", message=mid)
@@ -148,7 +154,7 @@ def ask(c, req):
             field_errors({"subject": "Выбери обычного администратора."})
     elif subject is not None:
         bad()
-    message_input(req, anonymous=anonymous)
+    message_input(req, anonymous=anonymous, uploads=True)
     n = public_id(c, "thread")
     c.sql(
         """INSERT INTO talk_threads(id,owner,topic,title,related,anonymous,subject,origin,created,waiting)

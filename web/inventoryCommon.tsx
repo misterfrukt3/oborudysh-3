@@ -112,8 +112,8 @@ export const levels: Record<string, string> = {
   'СО/ССФ': 'ССФ',
   Стажёр: 'Стажёр',
   Активист: 'Активист',
-  special: 'Главы и администраторы Media Tech',
-  senior: 'Старшие администраторы',
+  special: 'Главы и администраторы',
+  senior: 'Администраторы',
 }
 export const states: Record<string, string> = {
   ready: 'Готов',

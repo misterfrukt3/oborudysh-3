@@ -19,6 +19,7 @@ import {
   fullName,
   labels,
   levelName,
+  unitName,
   Loading,
   Modal,
   Notice,
@@ -127,7 +128,6 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
   const { b, send, busy } = useApp()
   const action = mode.name
   const [staff, setStaff] = useState(u.staff),
-    [tech, setTech] = useState(u.mediaTech),
     [head, setHead] = useState(u.head)
   const [level, setLevel] = useState('')
   const [reason, setReason] = useState(''),
@@ -199,7 +199,7 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
             },
           }
         : {}),
-      ...(action === 'rights' ? { staff, mediaTech: staff !== 'none' && tech, head } : {}),
+      ...(action === 'rights' ? { staff, head } : {}),
       ...(action === 'restrict'
         ? {
             scopes: sel,
@@ -248,7 +248,6 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
                 value={staff}
                 onChange={(e) => {
                   setStaff(e.target.value as Staff)
-                  if (e.target.value === 'none') setTech(false)
                 }}
               >
                 {Object.entries(staffName).map(([v, n]) => (
@@ -262,17 +261,15 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
               <input type="checkbox" checked={head} onChange={(e) => setHead(e.target.checked)} />
               Глава
             </label>
-            {staff !== 'none' && (
-              <label className="check">
-                <input type="checkbox" checked={tech} onChange={(e) => setTech(e.target.checked)} />
-                Media Tech
-              </label>
-            )}
             <div className="subcard">
               <b>После изменения</b>
-              <p>{grants({ staff, head, mediaTech: tech })}</p>
+              <p>{grants({ staff, head, mediaTech: staff !== 'none' })}</p>
               <p>
-                {head || tech ? 'Есть право на специальную технику.' : 'Нет права на специальную технику.'}{' '}
+                {staff !== 'none'
+                  ? 'Доступна вся техника.'
+                  : head
+                    ? 'Доступна специальная техника.'
+                    : 'Техника доступна по уровню участника.'}{' '}
                 Ограничения сохраняются.
               </p>
             </div>
@@ -412,11 +409,7 @@ function ExactMatch({
       </summary>
       {row.disabled && <Notice>В таблице указан неактивный уровень.</Notice>}
       {!!missing.length && <Notice>Для привязки заполни в таблице {missing.join(' и ')}.</Notice>}
-      <Facts
-        data={data}
-        username={row.username}
-        label={person.head && !row.disabled ? 'Глава' : undefined}
-      />
+      <Facts data={data} username={row.username} label={row.head && !row.disabled ? 'Глава' : undefined} />
       {(row.eligible || !!Object.keys(diff).length) && (
         <DiffRows diff={diff} before="Профиль" after="Таблица" />
       )}
@@ -513,7 +506,7 @@ function Details({ id }: { id: number }) {
                     </div>
                   )}
                   {action('rights', 'primary')}
-                  {u.source === 'manual' && action('level')}
+                  {u.source === 'manual' && u.profile?.org.includes('Media BMSTU') && action('level')}
                   <div className="stack tight">
                     <h3>Сверка данных</h3>
                     <small>
@@ -722,7 +715,12 @@ export default function People() {
             {more && (
               <div className="stack tight">
                 {Object.entries({
-                  org: b.config.organizations,
+                  org: [
+                    ...new Set([
+                      ...b.config.organizations,
+                      ...(data?.items.flatMap((u) => u.profile?.org || []) || []),
+                    ]),
+                  ],
                   faculty: b.config.faculties,
                   squad: b.config.squads,
                   unit: b.config.departments,
@@ -753,7 +751,7 @@ export default function People() {
                       <option value="">{title}</option>
                       {all.map((x) => (
                         <option key={x} value={x}>
-                          {k === 'level' ? levelName(x) : x}
+                          {k === 'level' ? levelName(x) : k === 'unit' ? unitName(x) : x}
                         </option>
                       ))}
                     </select>

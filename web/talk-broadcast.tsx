@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Megaphone, X } from 'lucide-react'
 import { Button, date, Loading, Modal, Notice, PageTitle, Submit, Tag, useApp, useLoad } from './ui'
 import { proposedAudience, offerAudience, Picker, SampleTile, TextBox, usePen } from './talk-shared'
+import { PhotoPreview, usePhotos, type DraftPhoto } from './talk-photos'
 import type { Person } from './talk-shared'
 
 const labels = {
@@ -46,7 +47,7 @@ type Filters = Partial<Record<Exclude<Key, 'has'>, Value[]>> & { has?: string }
 type Options = Record<Exclude<Key, 'has' | 'dates' | 'booking' | 'model'>, string[]> & {
   model: { id: number; name: string }[]
 }
-type Draft = { text: string; photos: number[]; mode: 'all' | 'groups' | ''; filters: Filters }
+type Draft = { text: string; photos: DraftPhoto[]; mode: 'all' | 'groups' | ''; filters: Filters }
 type BookingRef = { id: number; displayNo: number; kind: string; label: string }
 type Batch = Draft & {
   bookingRefs: BookingRef[]
@@ -57,8 +58,19 @@ type Batch = Draft & {
   count: number
   delivered: number
   failed: number
+  retryable: number
+  pending: number
+  check: number
+  skipped: number
+  photosExpired: boolean
   excluded: number[]
-  audience: (Person & { delivered: string | null; attempts: number })[]
+  audience: (Person & {
+    delivered: string | null
+    attempts: number
+    state: string | null
+    album: boolean
+    retryable: boolean
+  })[]
 }
 type Config = { options: Options; history: Batch[] }
 const clean: Draft = { text: '', photos: [], mode: '', filters: {} }
@@ -294,6 +306,16 @@ function Conditions({
   )
 }
 
+function outcome(u: Batch['audience'][number], connected: boolean) {
+  if (u.delivered) return (connected ? 'Отправлено · ' : 'Доставлено · ') + date(u.delivered)
+  const prefix = u.album ? 'Текст отправлен. Альбом ' : 'Сообщение '
+  if (u.state === 'check') return prefix + 'нужно проверить в Telegram'
+  if (u.state === 'waiting' || u.state === 'sending') return prefix + 'в очереди'
+  if (u.state === 'skipped') return prefix + 'пропущено'
+  if (!u.retryable) return 'Повтор недоступен'
+  return u.album ? 'Текст отправлен. Повторим только фото' : 'Не доставлено'
+}
+
 function Preview({
   batch: x,
   options,
@@ -307,9 +329,17 @@ function Preview({
   open: (n: number) => void
   done: () => void
 }) {
-  const { busy, send } = useApp()
+  const { b, busy, send, go } = useApp()
+  const [loaded, mark] = useState<number[]>([])
+  const seen = !x.photosExpired && x.photos.every((v) => typeof v === 'number' || loaded.includes(v.upload))
   const [excluded, set] = useState(x.excluded)
-  const [confirm, review] = useState(false)
+  const retryIds = x.audience.filter((u) => u.retryable).map((u) => u.id)
+  const [confirm, review] = useState<{ version: number; retryIds: number[] } | null>(null)
+  const stale =
+    !!confirm &&
+    (x.version !== confirm.version ||
+      retryIds.length !== confirm.retryIds.length ||
+      retryIds.some((id, i) => id !== confirm.retryIds[i]))
   const [error, fail] = useState('')
   const changed = excluded.length !== x.excluded.length || excluded.some((id) => !x.excluded.includes(id))
   const total = x.audience.length - excluded.length
@@ -323,13 +353,18 @@ function Preview({
     if (r?.number) open(r.number)
   }
   const submit = async () => {
-    if (changed || busy) return
+    if (changed || busy || !seen || !confirm || stale) return
     const r = await send(
       '/talk/broadcasts/' + x.number,
-      { action: x.sent ? 'retry' : 'send', version: x.version, confirm: true },
+      {
+        action: x.sent ? 'retry' : 'send',
+        version: confirm.version,
+        confirm: true,
+        ...(x.sent ? { retryIds: confirm.retryIds } : {}),
+      },
       { onError: (e) => fail(e.message) },
     )
-    review(false)
+    review(null)
     if (r) {
       done()
       fail('')
@@ -344,12 +379,31 @@ function Preview({
       <div className="tk-post">
         <Megaphone size={18} />
         <p className="tk-copy">{x.text}</p>
-        {!!x.photos.length && (
-          <div className="tk-pics">
-            {x.photos.map((v, i) => (
-              <SampleTile sample={v} key={i} />
-            ))}
-          </div>
+        {x.photosExpired ? (
+          <small>Фото недоступны. Для отправки создай новую рассылку.</small>
+        ) : (
+          !!x.photos.length && (
+            <div className="tk-pics">
+              {x.photos.map((v, i) =>
+                typeof v === 'number' ? (
+                  <SampleTile sample={v} key={i} />
+                ) : (
+                  <PhotoPreview
+                    item={v}
+                    n={i + 1}
+                    key={v.upload}
+                    readOnly
+                    ready={() =>
+                      mark((previous) => (previous.includes(v.upload) ? previous : [...previous, v.upload]))
+                    }
+                  />
+                ),
+              )}
+            </div>
+          )
+        )}
+        {b.connected && x.photos.length > 0 && x.text.length > 1024 && !x.sent && (
+          <small>Сначала отправим длинный текст, затем отдельным сообщением фото.</small>
         )}
       </div>
       <b>{x.mode === 'all' ? 'Всем подтверждённым участникам' : 'По группам'}</b>
@@ -358,13 +412,26 @@ function Preview({
         <>
           <div className="tk-results">
             <div>
-              <strong>{x.delivered}</strong>Доставлено
+              <strong>{x.delivered}</strong>
+              {b.connected ? 'Отправлено' : 'Доставлено'}
             </div>
             <div>
-              <strong>{x.failed}</strong>Не доставлено
+              <strong>{x.failed}</strong>
+              {b.connected ? 'Ошибки' : 'Не доставлено'}
             </div>
           </div>
-          <small>Доставка на стенде не означает, что сообщение прочитали.</small>
+          {!!x.pending && <small>В очереди · {x.pending}</small>}
+          {!!x.skipped && <small>Пропущено · {x.skipped}</small>}
+          {!!x.check && (
+            <Button kind="secondary" onClick={() => go('deliveries')}>
+              Проверить отправки в Telegram · {x.check}
+            </Button>
+          )}
+          <small>
+            {b.connected
+              ? 'В число отправленных входят только подтверждённые сообщения. Прочтение неизвестно.'
+              : 'Доставка на стенде не означает, что сообщение прочитали.'}
+          </small>
         </>
       )}
       <h3>Получатели · {total}</h3>
@@ -384,11 +451,7 @@ function Preview({
               <b>{u.name}</b> {u.username && '@' + u.username}
               {x.sent && (
                 <small className="tk-block">
-                  {excluded.includes(u.id)
-                    ? 'Исключён'
-                    : u.delivered
-                      ? 'Доставлено · ' + date(u.delivered)
-                      : 'Не доставлено'}
+                  {excluded.includes(u.id) ? 'Исключён' : outcome(u, !!b.connected)}
                 </small>
               )}
             </span>
@@ -397,12 +460,15 @@ function Preview({
       </div>
       {error && <Notice tone="error">{error}</Notice>}
       {changed ? (
-        <Button disabled={busy} onClick={() => void recalc()}>
+        <Button disabled={busy || !seen} onClick={() => void recalc()}>
           Пересчитать список
         </Button>
       ) : (
-        (!x.sent || x.failed > 0) && (
-          <Button disabled={busy || !total} onClick={() => review(true)}>
+        (!x.sent || x.retryable > 0) && (
+          <Button
+            disabled={busy || !total || !seen}
+            onClick={() => review({ version: x.version, retryIds })}
+          >
             {x.sent ? 'Повторить для неуспешных' : 'Перейти к отправке'}
           </Button>
         )
@@ -412,19 +478,35 @@ function Preview({
       </Button>
       {confirm && (
         <Modal
-          title={x.sent ? 'Повторить недоставленные?' : 'Отправить на стенде?'}
+          title={
+            x.sent
+              ? 'Повторить недоставленные?'
+              : b.connected
+                ? 'Отправить в Telegram?'
+                : 'Отправить на стенде?'
+          }
           close={() => {
-            if (!busy) review(false)
+            if (!busy) review(null)
           }}
         >
+          {stale && <Notice tone="error">Статус изменился. Закрой окно и проверь список снова.</Notice>}
           <p>
-            Получателей · {x.sent ? x.failed : x.count}. Реальные сообщения в Telegram отправлены не будут.
+            Получателей · {x.sent ? x.retryable : x.count}. Фото · {x.photos.length}.{' '}
+            {b.connected
+              ? 'Бот отправит сообщение каждому в личный чат.'
+              : 'Реальные сообщения в Telegram отправлены не будут.'}
           </p>
+          {x.sent && x.audience.some((u) => u.album && u.retryable) && (
+            <small>Тем, кто уже получил текст, отправим только фото.</small>
+          )}
           <p className="tk-copy">{x.text}</p>
-          <Button disabled={busy} onClick={() => void submit()}>
+          <Button
+            disabled={busy || !seen || stale || (x.sent ? !x.retryable : !total)}
+            onClick={() => void submit()}
+          >
             {busy ? 'Отправляем…' : 'Подтвердить отправку'}
           </Button>
-          <Button kind="plain" disabled={busy} onClick={() => review(false)}>
+          <Button kind="plain" disabled={busy} onClick={() => review(null)}>
             Отмена
           </Button>
         </Modal>
@@ -434,9 +516,11 @@ function Preview({
 }
 
 export default function Broadcast() {
-  const { b, send, busy } = useApp()
+  const { b, send } = useApp()
   const config = useLoad<Config>('/talk/broadcasts', b.revision)
   const [draft, set, clear] = usePen<Draft>('broadcast', clean)
+  const uploads = usePhotos(draft.photos, (photos) => set({ ...draft, photos }), { broadcast: true })
+  const samples = draft.photos.filter((x): x is number => typeof x === 'number')
   const [bookings, choose] = useState(() => proposedAudience(b.me.id))
   useEffect(() => {
     offerAudience([])
@@ -446,7 +530,7 @@ export default function Broadcast() {
   const [error, fail] = useState('')
   const batch = useLoad<Batch>(id ? '/talk/broadcasts/' + id : null, b.revision)
   const preview = async () => {
-    if (!draft.mode || busy) return
+    if (!draft.mode || uploads.blocked) return
     fail('')
     const r = await send('/talk/broadcasts', draft, {
       onError: (e) => fail(Object.values(e.fields)[0] || e.message),
@@ -462,7 +546,11 @@ export default function Broadcast() {
   return (
     <div className="tk narrow stack">
       <PageTitle title="Рассылки" back />
-      <Notice>Учебная отправка. Сообщения появятся только в локальном чате бота.</Notice>
+      <Notice>
+        {b.connected
+          ? 'После подтверждения бот отправит сообщение в личные чаты выбранных участников.'
+          : 'Учебная отправка. Сообщения появятся только в локальном чате бота.'}
+      </Notice>
       {id ? (
         batch.data ? (
           <Preview
@@ -489,14 +577,17 @@ export default function Broadcast() {
               void preview()
             }}
           >
-            <fieldset disabled={busy} className="tk-fields stack">
+            <fieldset disabled={uploads.blocked} className="tk-fields stack">
               <TextBox
                 title="Сообщение"
                 value={draft.text}
                 set={(text) => set({ ...draft, text })}
                 limit={1600}
               />
-              <Picker value={draft.photos} set={(photos) => set({ ...draft, photos })} />
+              {(b.connected || !samples.length) && uploads.panel}
+              {!b.connected && samples.length === draft.photos.length && (
+                <Picker value={samples} set={(photos) => set({ ...draft, photos })} />
+              )}
               <h3>Кому отправить</h3>
               {!!bookings.length && (
                 <div className="subcard stack">
@@ -555,7 +646,9 @@ export default function Broadcast() {
               )}
             </fieldset>
             {error && <Notice tone="error">{error}</Notice>}
-            <Submit disabled={!draft.mode || !draft.text.trim()}>Посмотреть получателей</Submit>
+            <Submit disabled={uploads.blocked || !draft.mode || !draft.text.trim()}>
+              Посмотреть получателей
+            </Submit>
           </form>
           {!!opt.history.length && (
             <div className="panel stack">
@@ -572,7 +665,9 @@ export default function Broadcast() {
                 >
                   <small>
                     №{x.number} · {date(x.at)} ·{' '}
-                    {x.sent ? 'Доставлено ' + x.delivered + ' из ' + x.count : 'Предпросмотр'}
+                    {x.sent
+                      ? (b.connected ? 'Отправлено ' : 'Доставлено ') + x.delivered + ' из ' + x.count
+                      : 'Предпросмотр'}
                   </small>
                   <strong className="tk-truncate">{x.text}</strong>
                 </button>

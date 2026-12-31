@@ -37,12 +37,14 @@ class FakeBot:
 
     async def send_photo(self, tid, photo, caption, reply_markup):
         self.messages.append((tid, caption, reply_markup))
+        return SimpleNamespace(message_id=len(self.messages), chat=SimpleNamespace(id=tid))
 
     async def set_chat_menu_button(self, *, chat_id, menu_button):
         self.menu.append((chat_id, menu_button))
 
     async def send_message(self, tid, message, reply_markup):
         self.messages.append((tid, message, reply_markup))
+        return SimpleNamespace(message_id=len(self.messages), chat=SimpleNamespace(id=tid))
 
 
 async def simulate(bot, event):

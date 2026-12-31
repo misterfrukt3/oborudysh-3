@@ -12,7 +12,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import auth, jobs, safety, service
+from . import auth, jobs, safety, service, talk_channel
 from .access import expire
 from .common import ROOT, Problem, bad, hidden, packed
 from .phone import HEADER as ROLE_HEADER
@@ -62,9 +62,11 @@ async def boundary(req, handler):
             check_origin(req)
             gateway = req.app.get(GATEWAY)
             if gateway and req.path == "/health" and req.method == "GET":
-                response = web.json_response({"ready": bool(gateway.live), "test": True})
+                response = web.json_response(
+                    {"ready": bool(gateway.live), "test": not bool(gateway.links)}
+                )
             elif gateway and (not gateway.live or not gateway.bot):
-                raise Problem(503, "CLOSED", "Вход в тестовую версию пока закрыт.")
+                raise Problem(503, "CLOSED", "Вход временно закрыт. Попробуй позже.")
             else:
                 response = await handler(req)
         except web.HTTPException as e:
@@ -130,7 +132,9 @@ async def api(req):
         bad("Передай параметры в теле запроса.")
     path = req.path.removeprefix(PREFIX)
     method = req.method
-    if method == "POST" and re.fullmatch(r"work/[1-9][0-9]{0,15}/photos", path):
+    if method == "POST" and (
+        path == "talk/photos" or re.fullmatch(r"work/[1-9][0-9]{0,15}/photos", path)
+    ):
         req = req.clone(client_max_size=2 * 1024 * 1024)
     body = await parse_body(req) if method in ("POST", "PUT") else {}
     phone = req.app.get(PHONE)
@@ -212,10 +216,12 @@ async def api(req):
             return await dispatch_api(room, role_params, reviewer=False)
     if phone and phone.owner and method == "GET" and path in ("bootstrap", "changes"):
         personal = await phone.check(store, params)
-    return await dispatch_api(store, params, reviewer=req.app[REVIEWER], personal=personal)
+    return await dispatch_api(
+        store, params, reviewer=req.app[REVIEWER], personal=personal, gateway=req.app.get(GATEWAY)
+    )
 
 
-async def dispatch_api(store, params, *, reviewer, personal=False):
+async def dispatch_api(store, params, *, reviewer, personal=False, gateway=None):
     method, path = params[3:5]
 
     def respond(data):
@@ -237,6 +243,10 @@ async def dispatch_api(store, params, *, reviewer, personal=False):
     if rental:
         await store.call(jobs.rental.tick)
     data = await store.call(service.execute, *params)
+    if isinstance(data, talk_channel.Remote):
+        if not gateway or method != "GET":
+            hidden()
+        data = await talk_channel.retrieve(store, params, gateway.bot, gateway.talk_channel, data)
     if method != "GET" and not preview and store.demo and not reviewer:
         await store.call(jobs.deliver)
     return respond(data)
@@ -301,7 +311,10 @@ async def index(req):
 
         html = html.replace(
             'data-mode="telegram"',
-            'data-mode="telegram" data-bot="' + escape(req.app[GATEWAY].bot_name, quote=True) + '"',
+            'data-mode="telegram" data-bot="'
+            + escape(req.app[GATEWAY].bot_name, quote=True)
+            + '"'
+            + (' data-connected="true"' if req.app[GATEWAY].links else ""),
         )
         html = html.replace(
             "<head>", '<head><script src="https://telegram.org/js/telegram-web-app.js?65"></script>', 1
@@ -379,7 +392,26 @@ def create_app(
     if gateway:
         app[GATEWAY] = gateway
     before = safety.before_start(Path(path)) if demo and not reviewer else None
-    app[STORE] = Store(Path(path), demo=demo, clock=clock, training_inventory=gateway is not None)
+    links = getattr(gateway, "links", None)
+    if links and (phone or links.media != gateway.talk_channel):
+        raise ValueError("Для подключения внешних сервисов нужен отдельный экземпляр.")
+    app[STORE] = Store(
+        Path(path), demo=demo, clock=clock, training_inventory=gateway is not None and not links
+    )
+    app[STORE].links = links
+    app[STORE].operations = bool(gateway and gateway.operations)
+    if gateway:
+        try:
+            if links:
+                from .connected import check_binding
+
+                app[STORE].run(check_binding, links)
+            elif app[STORE].run(lambda c: bool(c.one("SELECT 1 FROM connected_instance"))):
+                raise ValueError("Этот экземпляр нельзя открыть через тестовый бот.")
+            app[STORE].run(talk_channel.configure, getattr(gateway, "talk_channel", None))
+        except Exception:
+            app[STORE].close()
+            raise
     if before:
         try:
             safety.ready(Path(path), before)

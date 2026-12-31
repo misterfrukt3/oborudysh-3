@@ -76,9 +76,24 @@ async def test_review_preserves_private_correction(env, actor, decision, status)
     assert "Личная правка" not in str(reviewed)
 
 
-@pytest.mark.parametrize(("actor", "action"), [("manual", "level"), ("member", "manual")])
-async def test_change_of_level_or_confirmation_source_keeps_profile_draft(env, actor, action):
+async def test_external_only_user_cannot_gain_activist_from_level_edit(env):
+    user, senior = await env.actor("manual"), await env.actor("senior")
+    before = (await user.get())["me"]
+    path = "/registration/drafts/profile"
+    await save_partial(user, path, {k: v for k, v in before["profile"].items() if k != "level"})
+    draft = await user.get(path)
+    await senior.manage(user, {"action": "level", "level": "Активист"}, 422)
+    assert (await user.get())["me"] == before
+    assert await user.get(path) == draft
+
+
+@pytest.mark.parametrize("action", ["level", "manual"])
+async def test_change_of_level_or_confirmation_source_keeps_profile_draft(env, action):
+    actor = "member"
     member, senior = await env.actor(actor), await env.actor("senior")
+    if action == "level":
+        card = await senior.get(f"/people/{member.uid}")
+        await senior.manage(member, {"action": "manual", "token": card["sync"]["manualToken"]})
     before = await member.get()
     profile = before["me"]["profile"]
     path = "/registration/drafts/profile"
@@ -89,8 +104,8 @@ async def test_change_of_level_or_confirmation_source_keeps_profile_draft(env, a
         await senior.manage(member, {"action": action, "token": card["sync"]["manualToken"]})
         expected = profile
     else:
-        await senior.manage(member, {"action": action, "level": "Активист"})
-        expected = {**profile, "level": "Активист"}
+        await senior.manage(member, {"action": action, "level": "Стажёр"})
+        expected = {**profile, "level": "Стажёр"}
     reopened = await env.actor(actor)
     new_base = (await reopened.get())["me"]["profileVersion"]
     await check_handoff(member, reopened, path, saved, new_base)

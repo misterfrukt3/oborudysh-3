@@ -4,6 +4,7 @@
   font-family: M;
   src: url('/art/montserrat-cyrillic.woff2') format('woff2');
   font-weight: 100 900;
+  size-adjust: 96.5%;
   unicode-range: U+0400-052F, U+2116;
   font-display: swap;
 }
@@ -11,16 +12,17 @@
   font-family: M;
   src: url('/art/montserrat-latin.woff2') format('woff2');
   font-weight: 100 900;
+  size-adjust: 96.5%;
   unicode-range: U+0000-024F, U+2000-206F, U+20AC;
   font-display: swap;
 }
 :root[data-mode='telegram'] {
   --face-heading: M, system-ui, sans-serif;
-  --heading-weight: 685;
+  --heading-weight: 610;
 }
-:root[data-mode='telegram'] :is(h1, h2, h3, .brand, .launch-grid b) {
-  letter-spacing: -0.035em;
+:root[data-mode='telegram'] :is(h1, h2, h3, .brand, .launch-grid b, .profile-about .identity b) {
+  letter-spacing: -0.032em;
 }
 :root[data-mode='telegram'] .brand {
-  letter-spacing: -0.045em;
+  letter-spacing: -0.04em;
 }

@@ -20,12 +20,17 @@ class Conversation:
     def __init__(self, tg):
         self.g, self.http, self.store, self.adapter = tg
         self.api = self.g.bot
-        self.api.send_message = AsyncMock()
+        self.api.send_message = AsyncMock(side_effect=self.receipt)
         self.api.answer_callback_query = AsyncMock()
         self.output = ""
         self.buttons = {}
         self.to = None
         self.last = None
+
+    def receipt(self, tid, text, **kwargs):
+        return SimpleNamespace(
+            message_id=self.api.send_message.await_count, chat=SimpleNamespace(id=tid)
+        )
 
     def callback(self, key, tid=USER["id"], chat="private"):
         return SimpleNamespace(
@@ -265,7 +270,7 @@ async def test_chat_writes_survive_retry_and_private_gateway_restart(chat):
     assert await chat.adapter.question()
     assert not await chat.adapter.question()
     assert (await chat.store.call(telegram.pending))["notifications"] == 1
-    chat.api.send_message.side_effect = None
+    chat.api.send_message.side_effect = chat.receipt
     alt = Store(chat.store.path, demo=False, clock=lambda: NOW + 46)
     try:
         g = telegram.Gateway(origin=ORIGIN + "/stand", bot=chat.api, live=True)

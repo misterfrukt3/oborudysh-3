@@ -23,7 +23,7 @@ export type Impact = {
   team: { id: number; name: string; senior: boolean }[]
 }
 export function Responsibilities({ u }: { u: Person }) {
-  const { go, send, busy } = useApp()
+  const { b, go, send, busy } = useApp()
   const view = u.impact
   if (!view) return null
   return (
@@ -33,8 +33,9 @@ export function Responsibilities({ u }: { u: Person }) {
           <Tag>Задача старшего</Tag>
           <b>Проверить служебные каналы</b>
           <p>
-            Проверь, какие каналы ещё доступны сотруднику. В тестовой версии удаление участников
-            имитируется.
+            {b.connected
+              ? 'Проверь, какие служебные каналы ещё доступны сотруднику. Если нужно, убери его из них в Telegram и подтверди проверку здесь.'
+              : 'Проверь доступ сотрудника к служебным каналам. На тестовом стенде состав каналов имитируется.'}
           </p>
           <Button
             disabled={busy}

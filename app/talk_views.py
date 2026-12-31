@@ -1,6 +1,6 @@
 """One projection for the list, history search, dashboards and direct links."""
 
-from . import access
+from . import access, talk_media
 from .booking_core import booking_label
 from .common import hidden, iso, packed
 from .talk_core import (
@@ -250,11 +250,19 @@ def listing(c, query=""):
 
 def message_view(c, t, m, expires):
     def photos():
-        for p in c.all("SELECT * FROM talk_photos WHERE message=? ORDER BY slot", m["id"]):
+        if t["anonymous"]:
+            return
+        for p in c.all(
+            """SELECT p.*,a.state FROM talk_photos p LEFT JOIN talk_media a ON a.photo=p.id
+                WHERE p.message=? ORDER BY p.slot""",
+            m["id"],
+        ):
             removed = p["removed"] or (expires and expires <= c.now)
             status = (
                 "expired"
                 if removed
+                else p["state"]
+                if p["state"] in ("review", "lost", "sending")
                 else "sent"
                 if p["delivered"]
                 else "retry"
@@ -265,7 +273,9 @@ def message_view(c, t, m, expires):
                 "id": p["id"],
                 "status": status,
                 "slot": p["slot"],
-                "available": not removed and (bool(p["delivered"]) or c.uid == m["sender"]),
+                "available": not removed
+                and status != "lost"
+                and (bool(p["delivered"]) or c.uid == m["sender"]),
             }
 
     reply = None
@@ -389,6 +399,7 @@ def detail(c, t, b, page):
             "author": person(c, b["user_id"]),
             "handler": person(c, assigned(c, None, b)),
         }
+    data["photosEnabled"] = not data["anonymous"] and talk_media.enabled(c)
     data["about"] = booking_info(c, b)
     if t and t["related"] and access.rights(c)["member"]:
         data["related"] = booking_info(c, booking(c, t["related"]))

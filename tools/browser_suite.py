@@ -71,6 +71,7 @@ async def run(name):
             "clock-ui",
             "dates-ui",
             "affiliations-ui",
+            "roles-directory-ui",
             "manual-profile-ui",
             "draft-review-ui",
             "settings-ui",
@@ -85,9 +86,11 @@ async def run(name):
             "resilience-ui",
             "receipts-ui",
             "recipient-ui",
+            "recipient-history-ui",
             "catalog-ui",
             "live-stock-ui",
             "studio-refresh-ui",
+            "booking-offers-ui",
             "time-rollover-ui",
             "gear-refresh-ui",
         }:
@@ -96,7 +99,7 @@ async def run(name):
             for engine in ("chromium", "webkit"):
                 now = parse_day("2027-01-25" if name == "dates-ui" else "2027-01-18") + 9 * 3600
                 control = None
-                if name in {"time-rollover-ui", "draft-review-ui"}:
+                if name in {"time-rollover-ui", "draft-review-ui", "recipient-history-ui"}:
                     # The time source is private to this process and browser test.
                     # Neither the public API nor the host clock has a test override.
                     control = directory / f"{engine}.clock"
@@ -209,6 +212,7 @@ if __name__ == "__main__":
             "clock-ui",
             "dates-ui",
             "affiliations-ui",
+            "roles-directory-ui",
             "manual-profile-ui",
             "draft-review-ui",
             "settings-ui",
@@ -223,9 +227,11 @@ if __name__ == "__main__":
             "resilience-ui",
             "receipts-ui",
             "recipient-ui",
+            "recipient-history-ui",
             "catalog-ui",
             "live-stock-ui",
             "studio-refresh-ui",
+            "booking-offers-ui",
             "time-rollover-ui",
             "gear-refresh-ui",
         ],

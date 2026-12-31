@@ -119,6 +119,7 @@ export type Booking = Brief &
     receiving: Contact | null
     actualOpener?: string
     actualReceiver?: string
+    actualReceived?: string | null
     movements: {
       model: string
       number: number | null
@@ -135,6 +136,7 @@ export type Booking = Brief &
       curator: number | null
       canDecide: boolean
       canPropose: boolean
+      canKeepTime: boolean
       canDecline: boolean
       canCancel: boolean
       saturday: boolean

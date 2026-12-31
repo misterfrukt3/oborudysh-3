@@ -1,9 +1,9 @@
-"""08.13. Preview a frozen audience, then record simulated deliveries. Never invoke a bot."""
+"""08.13. Freeze the audience, then queue confirmed deliveries or simulate them locally."""
 
 import json
 from datetime import datetime
 
-from . import access
+from . import access, bot_queue, broadcast_media, talk_media
 from .booking_core import booking_label
 from .common import bad, conflict, hidden, iso, only, packed, require_version
 from .talk_core import FINAL, identifier, message_input, number, person
@@ -131,29 +131,27 @@ def matches_booking(row, f):
     return True
 
 
-def audience(c, f):
-    out = []
-    for row in c.all(
-        "SELECT id FROM users WHERE verified IS NOT NULL AND archived IS NULL ORDER BY id"
+def matches_recipient(c, uid, f):
+    """Use the same filter for a full preview and a single private delivery."""
+    u = c.user(uid)
+    if not u or u["archived"] is not None or not access.rights(c, u)["member"]:
+        return False
+    data = json.loads(u["profile"] or "{}")
+    if ("staff" in f and u["staff"] not in f["staff"]) or (
+        "level" in f and data.get("level") not in f["level"]
     ):
-        uid = row["id"]
-        u = c.user(uid)
-        if not access.rights(c, u)["member"]:
-            continue
-        data = json.loads(u["profile"])
-        if ("staff" in f and u["staff"] not in f["staff"]) or (
-            "level" in f and data.get("level") not in f["level"]
-        ):
-            continue
-        if any(k in f and not set(f[k]).intersection(data.get(k) or []) for k in ("org", "unit")):
-            continue
-        if "has" in f or any(k in f for k in BOOKING_KEYS):
-            rows = c.sql("SELECT * FROM bookings WHERE user_id=?", uid)
-            match = any(matches_booking(r, f) for r in rows)
-            if match == (f.get("has") == "none"):
-                continue
-        out.append(uid)
-    return out
+        return False
+    if any(k in f and not set(f[k]).intersection(data.get(k) or []) for k in ("org", "unit")):
+        return False
+    if "has" in f or any(k in f for k in BOOKING_KEYS):
+        rows = c.sql("SELECT * FROM bookings WHERE user_id=?", uid)
+        return any(matches_booking(r, f) for r in rows) != (f.get("has") == "none")
+    return True
+
+
+def audience(c, f):
+    rows = c.sql("SELECT id FROM users WHERE verified IS NOT NULL AND archived IS NULL ORDER BY id")
+    return [uid for (uid,) in rows if matches_recipient(c, uid, f)]
 
 
 def batch(c, n):
@@ -163,32 +161,80 @@ def batch(c, n):
     return x
 
 
+def receipts(c, n):
+    # A confirmed text may have a separate, still unconfirmed album. Only the
+    # last stage is actionable. A missing transport target is never a success.
+    rows = c.all(
+        """SELECT r.recipient,r.delivered,r.attempts,
+           coalesce(p.status,q.status) AS state,coalesce(p.chat,q.chat) AS chat,
+           coalesce(p.id,q.id) AS job,p.id IS NOT NULL AS album
+           FROM talk_recipients r
+           LEFT JOIN bot_delivery q ON q.code='broadcast:'||r.batch||':'||r.recipient
+               AND q.kind='broadcast' AND q.owner=r.recipient
+           LEFT JOIN bot_delivery p ON p.code=q.code||':photos' AND q.status='sent'
+               AND p.kind='broadcast' AND p.owner=r.recipient AND p.chat=q.chat
+           WHERE r.batch=? ORDER BY r.recipient""",
+        n,
+    )
+    out = {}
+    for row in rows:
+        state = "sent" if row["delivered"] else "failed"
+        if c.links and not row["delivered"]:
+            state = row["state"] or "skipped"
+            if state == "sent":
+                state = "check"
+        out[row["recipient"]] = {**row, "state": state}
+    return out
+
+
+def eligible(c, uid, receipt, current):
+    return (
+        receipt["state"] == "failed"
+        and uid in current
+        and (not c.links or receipt["chat"] == bot_queue.target(c, uid))
+    )
+
+
 def view(c, row, *, full=False):
     data = json.loads(row["data"])
+    data.pop("photosRemovedAt", None)
     selection = json.loads(row["audience"])
     excluded = json.loads(row["excluded"])
-    receipts = {
-        x["recipient"]: x for x in c.all("SELECT * FROM talk_recipients WHERE batch=?", row["id"])
-    }
+    results = receipts(c, row["id"])
+    states = [r["state"] for r in results.values()]
     out = {
         "number": row["id"],
         "version": row["version"],
         "at": iso(row["at"]),
         "sent": iso(row["sent"]),
         "count": len(selection) - len(excluded),
-        "delivered": sum(1 for x in receipts.values() if x["delivered"]),
-        "failed": sum(1 for x in receipts.values() if not x["delivered"]),
+        "delivered": states.count("sent"),
+        "failed": states.count("failed"),
+        "pending": states.count("waiting") + states.count("sending"),
+        "check": states.count("check"),
+        "skipped": states.count("skipped"),
         **data,
     }
     if full:
         if "bookingRefs" not in out:
             out["bookingRefs"] = booking_refs(c, out["filters"].get("booking"))
         out["excluded"] = excluded
+        out["photosExpired"] = not broadcast_media.available(
+            c, data["photos"], row["actor"], row["id"] if row["sent"] else None
+        )
+        retryable = set()
+        if out["failed"] and not out["photosExpired"]:
+            current = set(audience(c, data["filters"]))
+            retryable = {uid for uid, r in results.items() if eligible(c, uid, r, current)}
+        out["retryable"] = len(retryable)
         out["audience"] = [
             {
                 **person(c, uid),
-                "delivered": iso(receipts[uid]["delivered"]) if uid in receipts else None,
-                "attempts": receipts[uid]["attempts"] if uid in receipts else 0,
+                "delivered": iso(results[uid]["delivered"]) if uid in results else None,
+                "attempts": results[uid]["attempts"] if uid in results else 0,
+                "state": results[uid]["state"] if uid in results else None,
+                "album": bool(uid in results and results[uid]["album"]),
+                "retryable": uid in retryable,
             }
             for uid in selection
         ]
@@ -215,7 +261,8 @@ def read(c, n=None):
 def preview(c, req):
     access.allow(c, "senior")
     only(req, "text", "photos", "mode", "filters", "excluded")
-    text, photos = message_input(req)
+    text, photos = message_input(req, uploads=True)
+    broadcast_media.validate(c, photos)
     if not text:
         bad("Напиши текст сообщения.")
     filters = criteria(c, req.get("mode"), req.get("filters", {}))
@@ -224,6 +271,10 @@ def preview(c, req):
     if not isinstance(excluded, list) or any(identifier(x) not in ids for x in excluded):
         bad("Проверь исключённых людей.")
     data = {"text": text, "photos": photos, "mode": req["mode"], "filters": filters}
+    if photos and isinstance(photos[0], dict):
+        # A missing field denotes a legacy batch, null means the originals are
+        # required in every snapshot until the cleanup transaction records its time.
+        data["photosRemovedAt"] = None
     if "booking" in filters:
         data["bookingRefs"] = booking_refs(c, filters["booking"])
         if len(data["bookingRefs"]) != len(filters["booking"]):
@@ -243,7 +294,9 @@ def send(c, n, req):
     access.allow(c, "senior")
     row = batch(c, n)
     require_version(req, row["version"])
-    only(req, "version", "action", "confirm")
+    only(req, "version", "action", "confirm", "retryIds")
+    if "retryIds" in req and (req.get("action") != "retry" or not isinstance(req["retryIds"], list)):
+        bad()
     if req.get("confirm") is not True:
         bad("Сначала проверь сообщение и список адресатов.")
     data = json.loads(row["data"])
@@ -264,19 +317,56 @@ def send(c, n, req):
         c.sql("UPDATE talk_broadcasts SET sent=? WHERE id=?", c.now, n)
     elif req.get("action") != "retry" or not row["sent"]:
         conflict()
-    pending = c.all("SELECT * FROM talk_recipients WHERE batch=? AND delivered IS NULL", n)
-    if not pending:
-        conflict("Нет неотправленных сообщений.")
-    for target in pending:
-        uid = target["recipient"]
-        ok = uid in current and not fault(c, "broadcast", uid)
-        c.sql(
+    retry = req["action"] == "retry"
+    broadcast_media.confirm(c, n, data["photos"], retry=retry)
+    allowed = (set(current) & set(json.loads(row["audience"]))) - set(json.loads(row["excluded"]))
+    results = receipts(c, n)
+    targets = [
+        uid
+        for uid, r in results.items()
+        if uid in allowed and (not retry or eligible(c, uid, r, allowed))
+    ]
+    if "retryIds" in req and sorted(identifier(uid) for uid in req["retryIds"]) != targets:
+        conflict("Список для повтора изменился. Проверь получателей ещё раз.")
+    queued = 0
+    for uid in targets:
+        receipt = results[uid]
+        if c.links:
+            if retry:
+                # The transport reconciles ambiguous results separately. Never reset
+                # an unconfirmed, pending, skipped or already accepted operation.
+                queued += c.sql(
+                    """UPDATE bot_delivery SET status='waiting',not_before=0,error=NULL
+                       WHERE id=? AND status='failed'""",
+                    receipt["job"],
+                ).rowcount
+            elif tid := bot_queue.target(c, uid):
+                job = bot_queue.enqueue(
+                    c,
+                    f"broadcast:{n}:{uid}",
+                    "broadcast",
+                    tid,
+                    {"batch": n},
+                    owner=uid,
+                    gate="member",
+                    expires=c.now + talk_media.QUEUE_TTL if data["photos"] else None,
+                )
+                queued += int(job is not None)
+            continue
+        ok = not fault(c, "broadcast", uid)
+        queued += c.sql(
             """UPDATE talk_recipients SET attempts=attempts+1,delivered=?
                 WHERE batch=? AND recipient=? AND delivered IS NULL""",
             c.now if ok else None,
             n,
             uid,
-        )
+        ).rowcount
+    if retry and not queued:
+        conflict("Нет сообщений, которые можно отправить повторно.")
     c.sql("UPDATE talk_broadcasts SET version=version+1 WHERE id=?", n)
-    c.audit(None, "Имитация рассылки", {"number": n, "count": len(pending)})
+    c.audit(
+        None,
+        "Рассылка поставлена в очередь" if c.links else "Имитация рассылки",
+        {"number": n, "count": queued},
+    )
     return {"number": n, "version": row["version"] + 1}

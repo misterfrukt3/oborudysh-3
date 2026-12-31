@@ -278,7 +278,10 @@ def test_draft_category_and_batch_units_check_versions_and_duplicates(exercise):
             specs={"Мощность": "20 Вт"},
         )
         entry = next(m for m in stock.catalog(c) if m["id"] == model_id)
-        assert not entry["allowed"] and entry["total"] == 1 and matches(entry, "20 Вт")
+        assert entry["allowed"] and entry["total"] == 1 and matches(entry, "20 Вт")
+        with pytest.raises(Problem) as denied:
+            stock.check(c, {str(model_id): 1}, NOW, NOW + 3600, user=c.user(who(c, "member")))
+        assert denied.value.status == 403
         stock.check(c, {str(model_id): 1}, NOW, NOW + 3600, user=c.user(who(c, "head")))
         post(c, f"categories/{category}", {"version": 1, "data": {"visible": False}}, "PUT")
         assert model_id not in {m["id"] for m in stock.catalog(c)}

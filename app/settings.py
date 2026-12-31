@@ -51,7 +51,7 @@ def validate_settings(c, cfg):
             errors[key] = "Проверь список. Убери повторы и пустые названия."
     field_errors(errors)
     if any(reserved_unit(name) for name in cfg["departments"]):
-        errors["departments"] = "Media Tech можно назначить только администратору в разделе «Люди»."
+        errors["departments"] = "В Media Tech входят все администраторы. Выбери контентный отдел."
     if set(cfg["levels"]) - set(LEVELS):
         errors["levels"] = "Можно включать только действующие уровни."
     if set(cfg["disabledOrgs"]) - set(cfg["organizations"]) or not {MB, OTHER}.issubset(
@@ -98,8 +98,11 @@ def validate_settings(c, cfg):
     ):
         bad()
     cols = sync["columns"]
+    from .directory import SOURCE_COLUMNS
+
     if (
         not isinstance(cols, dict)
+        or (c.links and set(cols) != set(SOURCE_COLUMNS))
         or set(cols) - AFFILIATIONS.keys() != set(c.cfg["sync"]["columns"]) - AFFILIATIONS.keys()
         or not string_list(list(cols.values()))
     ):
@@ -162,7 +165,12 @@ def update(c, b):
     validate_settings(c, cfg)
     changed = [k for k in cfg if cfg[k] != c.cfg[k]]
     c.sql("UPDATE settings SET version=version+1,data=?", packed(cfg))
-    if cfg["sync"]["interval"] != c.cfg["sync"]["interval"]:
+    if c.links and cfg["sync"]["columns"] != c.cfg["sync"]["columns"]:
+        # A previous import cannot safely be read under a different mapping even
+        # if the same set of column names was merely permuted.
+        c.sql("UPDATE mock_sheet SET data=json_set(data,'$.available',json('false'))")
+        c.sql("UPDATE sync_state SET next_check=?", c.now)
+    elif cfg["sync"]["interval"] != c.cfg["sync"]["interval"]:
         c.sql("UPDATE sync_state SET next_check=?", c.now + cfg["sync"]["interval"] * 60)
     if cfg["sync"]["summaryMinutes"] != c.cfg["sync"]["summaryMinutes"]:
         c.sql("UPDATE sync_state SET next_summary=?", c.now + cfg["sync"]["summaryMinutes"] * 60)

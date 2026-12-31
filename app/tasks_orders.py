@@ -4,10 +4,10 @@ import json
 import re
 import unicodedata
 
-from . import rental_views
+from . import access, rental_views, reports_digest
 from .booking_core import key, profile_name, team
 from .common import bad, clean, hidden, limited, names, only, packed
-from .schedule import DAY, parse_day
+from .schedule import DAY, parse_day, settings
 
 PAGE = 20
 SORTS = {
@@ -23,12 +23,20 @@ SORTS = {
 }
 IDS = ("user", "staff", "approved", "issued", "received", "model", "instance")
 FLAGS = ("mine", "unclaimed", "problem", "help")
-ORDERS = ("active", "archive", "first", "repeat", "check", "priority", "unclaimed")
+ORDERS = ("active", "archive", "first", "repeat", "check", "priority", "unclaimed", "attention")
 SEARCH = ("people", "active", "held", "studio", "archive")
 HELD = "EXISTS(SELECT 1 FROM holdings h WHERE h.booking_id=b.id AND h.received IS NULL)"
 PROBLEM = "(b.status='problem' OR EXISTS(SELECT 1 FROM work_cases w WHERE w.booking_id=b.id AND w.resolved IS NULL))"
-REPEAT = """(EXISTS(SELECT 1 FROM work_reviews r WHERE r.booking_id=b.id AND r.state='pending')
-            OR (b.status='pending' AND json_extract(b.data,'$.repeat') IS 1))"""
+REPEAT = f"""(EXISTS(SELECT 1 FROM work_reviews r WHERE r.booking_id=b.id AND r.state='pending')
+            OR (b.status='pending' AND json_extract(b.data,'$.repeat') IS 1
+            AND (b.approved_at IS NOT NULL OR EXISTS(SELECT 1 FROM booking_events
+                WHERE booking_id=b.id AND {reports_digest.APPROVAL_EVIDENCE}))))"""
+# Срок ожидания начинается с последней подачи на решение. Правка комментария
+# не сбрасывает этот момент, а время до выдачи всегда берём из текущей версии.
+AGE = "coalesce(json_extract(b.data,'$.submittedAt'),b.created)"
+PRIORITY = f"""CASE WHEN b.kind='equipment' AND b.status='pending' THEN
+               CASE WHEN b.starts<:soon THEN 3 WHEN {AGE}<=:late THEN 2
+                    WHEN {AGE}<=:waiting THEN 1 ELSE 0 END ELSE 0 END"""
 
 
 def norm(value):
@@ -86,13 +94,18 @@ def applicants(c, body):
     return {"ids": [row["user_id"] for row in rows]}
 
 
+def _person_matches(needle, profile, first_name, username):
+    p = json.loads(profile or "{}")
+    return matches(needle, names(p) or first_name, username, *p.get("org", []), *p.get("unit", []))
+
+
 def search_users(c, needle):
     return [
-        p
+        person_view(u)
         for u in c.all(
             "SELECT id,username,first_name,profile FROM users WHERE verified IS NOT NULL AND archived IS NULL"
         )
-        if (p := person_view(u)) and matches(needle, p["name"], p["username"], *p["org"], *p["units"])
+        if not needle or _person_matches(needle, u["profile"], u["first_name"], u["username"])
     ]
 
 
@@ -299,6 +312,15 @@ def clauses(c, f, group, search):
         where.append("b.status='returned'")
     if group == "priority":
         where.append("json_array_length(b.data,'$.reconfirm')>0")
+    if not search and group != "archive":
+        limits = settings(c)["priority"]
+        args.update(
+            soon=c.now + 3600 * limits["soon"],
+            late=c.now - 3600 * limits["late"],
+            waiting=c.now - 3600 * limits["waiting"],
+        )
+        if group == "attention":
+            where.append(f"({PRIORITY})>=2")
     if search:
         if group == "studio":
             where.append("b.kind!='equipment'")
@@ -366,8 +388,17 @@ def _search_page(c, f, group, offset):
     totals = ", ".join(
         f"count(*) FILTER(WHERE {condition}) AS {name}" for name, condition in groups.items()
     )
+    count_keys = list(groups)
+    # On a booking tab we need a count, not a second copy of the whole directory.
+    # A reference such as №12 never searches for a person.
+    if group != "people" and "refno" not in args:
+        c.db.create_function("task_person", 4, _person_matches, deterministic=True)
+        totals += """, (SELECT count(*) FROM authors WHERE listed AND
+                         task_person(:q,profile,first_name,username)) AS people"""
+        count_keys.append("people")
     query = f"""WITH authors AS MATERIALIZED (
-        SELECT id,profile,task_required(:q,username,json_extract(profile,'$.first'),
+        SELECT id,profile,first_name,username,verified IS NOT NULL AND archived IS NULL AS listed,
+               task_required(:q,username,json_extract(profile,'$.first'),
                json_extract(profile,'$.middle'),json_extract(profile,'$.last'),
                json_extract(profile,'$.org'),json_extract(profile,'$.unit')) AS required FROM users),
         found_models AS MATERIALIZED (
@@ -393,13 +424,16 @@ def _search_page(c, f, group, offset):
         FROM totals LEFT JOIN bookings b ON b.id IN page_ids LEFT JOIN users u ON u.id=b.user_id
         ORDER BY {order}"""
     result = c.db.execute(query, args).fetchall()
-    return {k: result[0][k] for k in groups}, [r for r in result if r["id"] is not None]
+    return {k: result[0][k] for k in count_keys}, [r for r in result if r["id"] is not None]
 
 
 def orders(c, b):
     only(b, "view", "group", "filters", "page")
     search = b["view"] == "search"
     group = b.get("group", "people" if search else "active")
+    if not search and group == "decisions":
+        access.allow(c, "senior", conceal=True)
+        return {"items": reports_digest.decisions(reports_digest.snapshot(c))}
     page = b.get("page", 0)
     if group not in (SEARCH if search else ORDERS) or type(page) is not int or not 0 <= page <= 1000000:
         bad()
@@ -407,7 +441,11 @@ def orders(c, b):
     offset = page * PAGE
     c.db.create_function("task_match", -1, matches, deterministic=True)
     needle = norm(f.get("query", ""))
-    people = search_users(c, needle) if search and not reference(f.get("query", "")) else []
+    people = (
+        search_users(c, needle)
+        if search and (group == "people" or not needle) and not reference(f.get("query", ""))
+        else []
+    )
     if search and needle:
         counts, records = _search_page(c, f, group, offset)
     else:
@@ -421,8 +459,15 @@ def orders(c, b):
             where, args = clauses(c, f, group, search)
             args.update(limit=PAGE, offset=offset)
             order = SORTS[f.get("sort", "nearest")]
+            if (
+                not search
+                and "sort" not in f
+                and (group in ("first", "repeat", "attention") or f.get("status") == "pending")
+            ):
+                order = "CASE WHEN decision_rank>=2 THEN decision_rank ELSE 0 END DESC," + order
+            rank = "0" if search or group == "archive" else PRIORITY
             records = c.db.execute(
-                "SELECT b.*,u.first_name,u.profile"
+                f"SELECT b.*,u.first_name,u.profile,{rank} AS decision_rank"
                 + where
                 + " ORDER BY "
                 + order
@@ -433,6 +478,12 @@ def orders(c, b):
         counts = {"people": len(people), **counts}
     rows = rental_views.briefs(c, records)
     for row, item in zip(records, rows, strict=True):
+        if not search and (rank := row["decision_rank"]):
+            submitted = json.loads(row["data"]).get("submittedAt") or row["created"]
+            item["decisionPriority"] = {1: "waiting", 2: "priority", 3: "urgent"}[rank]
+            item["waitingHours"] = max(0, (c.now - submitted) // 3600)
+            if rank == 3:
+                item["urgent"] = True
         item.update(
             applicant=row["user_id"],
             user=profile_name(row),

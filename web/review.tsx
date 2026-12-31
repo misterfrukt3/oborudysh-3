@@ -71,7 +71,7 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
     setReason('')
     setErrors({})
     setTemplate('')
-    setLevel('')
+    setLevel(a.data.org.includes('Media BMSTU') ? '' : 'СО/ССФ')
   }
   const clear = (key: string) =>
     setErrors((old) => {
@@ -179,10 +179,14 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
                   title="Уровень доступа"
                   group
                   errors={errors}
-                  hint="Выбери уровень самостоятельно. Административные права не изменятся."
+                  hint={
+                    a.data.org.includes('Media BMSTU')
+                      ? 'Выбери подтверждённый уровень. Административные права не изменятся.'
+                      : 'Участникам сторонних организаций доступен уровень ССФ.'
+                  }
                 >
                   <Radio
-                    items={b.config.levels}
+                    items={a.data.org.includes('Media BMSTU') ? b.config.levels : ['СО/ССФ']}
                     value={level}
                     name="approved-level"
                     onChange={(v) => {
@@ -386,7 +390,7 @@ export function Review({ number }: { number: number }) {
                 {r.disabled && (
                   <Notice>Уровень из таблицы отключён. Автоматически подтвердить его нельзя.</Notice>
                 )}
-                <Facts data={r.data} username={r.username} label={a.head ? 'Глава' : undefined} />
+                <Facts data={r.data} username={r.username} label={r.head ? 'Глава' : undefined} />
                 <DiffRows diff={r.diff} before="Анкета" after="Таблица" />
               </section>
             ))

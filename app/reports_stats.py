@@ -17,8 +17,8 @@ SECTIONS = ("overview", "gear", "rooms", "people", "staff", "support", "quality"
 DAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 CLOSED = ("closed", "declined", "cancelled", "expired")
 LABELS = {
-    "assigned": "Назначения",
-    "approval": "Согласования",
+    "assigned": "Кураторства",
+    "approval": "Первичные согласования",
     "repeat": "Повторные согласования",
     "issue": "Выдачи",
     "take": "Приёмы",
@@ -28,6 +28,22 @@ LABELS = {
     "receive628": "Приёмы 628",
     "support": "Обращения",
     "solved": "Решённые проблемы",
+}
+
+ACTIONS = {
+    "assigned": "Кураторство",
+    "approval": "Первичное согласование",
+    "repeat": "Повторное согласование",
+    "issue": "Выдача",
+    "take": "Приём",
+    "open626": "Открытие 626",
+    "receive626": "Приём 626",
+    "open628": "Открытие 628",
+    "receive628": "Приём 628",
+    "support": "Ответ на обращение",
+    "solved": "Проблема решена",
+    "points": "Баллы",
+    "declined": "Отказ",
 }
 
 
@@ -480,103 +496,209 @@ def rooms(c, rows, a, b, kind):
     return data, result
 
 
-def staff(c, rows, a, b, global_scope):
-    details = defaultdict(list)
-    for act in operations(c, a, b):
-        if act["booking"] not in rows:
-            continue
-        act["link"] = f"booking/{act['booking']}"
-        details[act["uid"]].append(act)
+def staff_events(c, rows, a, b, global_scope):
+    """Фактические исполнители за период. Доступ проверяем до попадания записи в отчёт."""
+    for act in operations(c, a, b, for_report=True):
+        if act["booking"] in rows:
+            yield {**act, "link": f"booking/{act['booking']}"}
+    # Подтверждение фактического держателя выполняет сам заявитель, даже если
+    # он сотрудник. Оно не относится к решениям старших по проблемам.
     for dec in c.all(
-        """SELECT d.*,k.booking_id FROM work_decisions d JOIN work_cases k ON d.case_id=k.id
-             WHERE d.at>=? AND d.at<? AND k.resolved=d.at""",
+        """SELECT d.*,k.booking_id FROM work_cases k JOIN work_decisions d
+           ON d.id=(SELECT max(id) FROM work_decisions WHERE case_id=k.id)
+           WHERE k.resolved>=? AND k.resolved<? AND d.at=k.resolved AND d.verdict!='handover'""",
         a,
         b,
     ):
         if dec["booking_id"] in rows:
-            details[dec["actor"]].append(
-                {"at": dec["at"], "kind": "solved", "link": f"work/{dec['booking_id']}"}
-            )
+            yield {
+                "uid": dec["actor"],
+                "at": dec["at"],
+                "kind": "solved",
+                "booking": dec["booking_id"],
+                "link": f"work/{dec['booking_id']}",
+                "case": dec["case_id"],
+            }
     if global_scope:
-        seen = set()
+        # Из переписки не берём текст, заголовок, адресата жалобы и данные автора.
+        # Повторный ответ учитываем в рабочих днях, само обращение считаем один раз.
+        allowed = {}
         for t in c.all(
-            """SELECT t.*,m.sender,m.at FROM talk_messages m JOIN talk_threads t ON t.id=m.thread
-               WHERE m.private=0 AND m.at>=? AND m.at<? AND m.sender!=t.owner AND t.booking_id IS NULL ORDER BY m.at""",
+            """SELECT t.id,t.owner,t.subject,m.sender,min(m.at) AS at
+               FROM talk_messages m JOIN talk_threads t ON t.id=m.thread
+               WHERE m.private=0 AND m.at>=? AND m.at<? AND m.sender!=t.owner AND t.booking_id IS NULL
+               GROUP BY t.id,m.sender,(m.at+10800)/86400 ORDER BY at""",
             a,
             b,
         ):
-            pair = t["id"], t["sender"]
-            if pair not in seen and talk_core.staff_access(c, t, c.uid):
-                details[t["sender"]].append(
-                    {"at": t["at"], "kind": "support", "link": f"talk/{t['id']}"}
-                )
-                seen.add(pair)
-    scores = Counter()
+            if t["id"] not in allowed:
+                allowed[t["id"]] = talk_core.staff_access(c, t, c.uid)
+            if allowed[t["id"]]:
+                yield {"uid": t["sender"], "at": t["at"], "kind": "support", "link": f"talk/{t['id']}"}
     for r in c.all("SELECT * FROM report_scores WHERE at>=? AND at<?", a, b):
         if global_scope or r["booking"] in rows:
-            scores[r["uid"]] += r["amount"]
-    staff_ids = (
-        set(details)
-        | set(scores)
-        | {r[0] for r in c.all("SELECT user_id FROM grants WHERE staff!='none'")}
-    )
-    result = []
-    links = []
-    top = []
-    for uid in sorted(staff_ids, key=lambda x: name(c, x) or ""):
-        events = details[uid]
-        count = Counter(e["kind"] for e in events)
-        handled = count["approval"] + count["repeat"] + count["declined"]
-        if handled:
-            top.append((uid, count["declined"], handled))
-        count["assigned"] = len({e["booking"] for e in events if e["kind"] == "assigned"})
-        given = sum(e["amount"] for e in events if e["kind"] == "issue")
-        received = sum(e["amount"] for e in events if e["kind"] == "take")
-        days = len({date_id(e["at"]) for e in events if e["at"]})
-        result.append(
-            [
-                name(c, uid),
-                *[count[k] for k in LABELS],
-                days,
-                given,
-                received,
-                round(given / count["issue"], 2) if count["issue"] else 0,
-                round(received / count["take"], 2) if count["take"] else 0,
-                scores[uid] / 1000,
-            ]
-        )
-        links.append(sorted({e["link"] for e in events}))
-    top.sort(key=lambda t: -t[1])
-    reasons = Counter()
-    breakdown = Counter()
-    for e in c.all("SELECT * FROM booking_events WHERE at>=? AND at<?", a, b):
-        if e["booking_id"] not in rows:
+            yield {
+                "uid": r["uid"],
+                "at": r["at"],
+                "kind": "points",
+                "link": "scores",
+                "score": r["id"],
+                "amount": r["amount"],
+                "reason": r["reason"],
+                "booking": r["booking"],
+                "day": r["day"],
+            }
+
+
+def staff_source(e, actor, rows):
+    """В расшифровку попадают только данные действия, без внутреннего журнала и контактов."""
+    kind = e["kind"]
+    source = {"actor": actor, "at": iso(e["at"]), "link": e["link"], "action": ACTIONS[kind]}
+    if e.get("booking"):
+        source["label"] = ref(rows[e["booking"]])
+    elif kind == "support":
+        source["label"] = "Обращение №" + e["link"].split("/")[1]
+    if kind == "solved":
+        source["label"] += f" · Проблема №{e['case']}"
+    if kind in ("issue", "take"):
+        source["units"] = e["amount"]
+        if e.get("event") == "exchange":
+            source["action"] += " при обмене"
+        elif e.get("event") == "extra":
+            source["action"] = "Довыдача"
+    if kind == "points":
+        source.update(score=e["score"], points=e["amount"] / 1000)
+    for field in ("version", "reason", "day"):
+        if e.get(field):
+            source[field] = e[field]
+    return source
+
+
+def staff_values(groups, events):
+    issues, takes = groups["issue"], groups["take"]
+    given = sum(events[i]["amount"] for i in issues)
+    received = sum(events[i]["amount"] for i in takes)
+    return [
+        *[len(groups[k]) for k in LABELS],
+        len(groups["days"]),
+        given,
+        received,
+        round(given / len(issues), 2) if issues else 0,
+        round(received / len(takes), 2) if takes else 0,
+        sum(events[i]["amount"] for i in groups["points"]) / 1000,
+    ]
+
+
+def staff(c, rows, a, b, global_scope, *, summary=False):
+    events = list(staff_events(c, rows, a, b, global_scope))
+    active = {e["uid"] for e in events if e["kind"] != "points"}
+    data = {
+        "Работали в периоде": len(active),
+        "Баллы команды": sum(e["amount"] for e in events if e["kind"] == "points") / 1000,
+    }
+    if summary:
+        return data, []
+    staff_ids = {e["uid"] for e in events} | {
+        r[0] for r in c.all("SELECT user_id FROM grants WHERE staff!='none'")
+    }
+    names = {uid: name(c, uid) or f"Сотрудник {uid}" for uid in staff_ids}
+    duplicate = Counter(names.values())
+    names = {uid: f"{s} · {uid}" if duplicate[s] > 1 else s for uid, s in names.items()}
+    # Общее хранилище действий. Все показатели, включая итоги команды, ссылаются
+    # на те же записи по индексу. У одной заявки может быть несколько приёмов.
+    events.sort(key=lambda e: (e["at"] or parse_day(e["day"]), e.get("version", 0)), reverse=True)
+    records = [staff_source(e, names[e["uid"]], rows) for e in events]
+    by_person = defaultdict(list)
+    for i, e in enumerate(events):
+        by_person[e["uid"]].append(i)
+    team = defaultdict(list)
+    result, groups, top = [], [], []
+    reasons = defaultdict(list)
+    breakdown = defaultdict(list)
+    for uid in sorted(staff_ids, key=names.get):
+        person = defaultdict(list)
+        days, handled, unique = set(), set(), set()
+        for i in by_person[uid]:
+            e = events[i]
+            key = e["kind"]
+            if key != "points":
+                day = date_id(e["at"]) if e["at"] else e["day"]
+                if day not in days:
+                    days.add(day)
+                    person["days"].append(i)
+            if key in ("assigned", "support"):
+                pair = key, e["link"]
+                if pair in unique:
+                    continue
+                unique.add(pair)
+            person["all"].append(i)
+            person[key].append(i)
+            if key in ("approval", "repeat", "declined") and e["booking"] not in handled:
+                handled.add(e["booking"])
+                person["reviewed"].append(i)
+            if key == "declined":
+                reasons[e["reason"]].append(i)
+                breakdown["Отказ администратора"].append(i)
+        result.append([names[uid], *staff_values(person, events)])
+        groups.append(person)
+        for k, ids in person.items():
+            team[k].extend(ids)
+        if person["declined"]:
+            top.append((names[uid], person["declined"], person["reviewed"]))
+    if result:
+        result.append(["Команда", *staff_values(team, events)])
+        groups.append(team)
+    top.sort(key=lambda t: -len(t[1]))
+    for e in c.all(
+        """SELECT booking_id,actor,at,version,
+                  json_extract(detail,'$.changes.status[1]') AS status,
+                  json_type(detail,'$.teamUnavailable')='true' AS unavailable,
+                  json_extract(detail,'$.reason') AS reason FROM booking_events
+           WHERE at>=? AND at<? AND status IN ('correction','expired','cancelled') ORDER BY at DESC""",
+        a,
+        b,
+    ):
+        row = rows.get(e["booking_id"])
+        if not row:
             continue
-        d = json.loads(e["detail"])
-        status = d.get("changes", {}).get("status", [None, None])[1]
-        if status == "declined":
-            reasons[d.get("reason") or "Без причины"] += 1
-            breakdown["Отказ администратора"] += 1
-        elif status == "correction":
-            breakdown["На доработку"] += 1
-        elif status == "expired":
-            breakdown["Истёк срок доработки"] += 1
-        elif status == "cancelled":
-            breakdown[
-                "Отменено автором"
-                if e["actor"] == rows[e["booking_id"]]["user_id"]
-                else "Отменено командой"
-            ] += 1
-    totals = [sum(v) for v in zip(*(row[1:] for row in result), strict=True)] if result else []
-    if totals:
-        totals[-3] = round(totals[-5] / totals[3], 2) if totals[3] else 0
-        totals[-2] = round(totals[-4] / totals[4], 2) if totals[4] else 0
-        totals[-1] = sum(scores.values()) / 1000
-        result.append(["Команда", *totals])
-    return {
-        "Работали в периоде": sum(bool(v) for v in details.values()),
-        "Баллы команды": sum(scores.values()) / 1000,
-    }, [
+        if e["status"] == "correction":
+            label = "На доработку"
+        elif e["status"] == "expired":
+            label = "Истёк срок доработки"
+        elif e["actor"] == row["user_id"]:
+            label = "Отменено автором"
+        elif e["unavailable"]:
+            label = "Команда недоступна"
+        else:
+            label = "Другие отмены команды"
+        breakdown[label].append(len(records))
+        records.append(
+            {
+                "link": f"booking/{row['id']}",
+                "label": ref(row),
+                "action": label,
+                "at": iso(e["at"]),
+                "version": e["version"],
+                "reason": e["reason"],
+            }
+        )
+
+    def links(indices):
+        return sorted({records[i]["link"] for i in indices})
+
+    def breakdown_table(title, columns, categories):
+        order = sorted(categories.items(), key=lambda pair: -len(pair[1]))
+        total = sum(len(ids) for _, ids in order)
+        return table(
+            title,
+            columns,
+            [[label, len(ids), ratio(len(ids), total)] for label, ids in order],
+            [links(ids) for _, ids in order],
+            sourceKeys=["all"] * 3,
+            sources=[{"all": ids} for _, ids in order],
+        )
+
+    return data, [
         table(
             "Работа команды",
             [
@@ -590,20 +712,28 @@ def staff(c, rows, a, b, global_scope):
                 "Баллы",
             ],
             result,
-            links,
+            [links(group["all"]) for group in groups],
+            sourceKeys=["all", *LABELS, "days", "issue", "take", "issue", "take", "points"],
+            sources=groups,
+            records=records,
+            note="Выбери число, чтобы открыть записи. Рабочие дни команды суммируются по сотрудникам. "
+            "В среднем составе учитываются все операции, включая частичные приёмы и обмены.",
         ),
         table(
             "Топ по отказам",
             ["Сотрудник", "Отказов", "Рассмотрено", "Доля, %"],
-            [[name(c, uid), count, n, ratio(count, n)] for uid, count, n in top],
-            [[e["link"] for e in details[uid] if e["kind"] == "declined"] for uid, _, _ in top],
+            [
+                [person, len(rejected), len(reviewed), ratio(len(rejected), len(reviewed))]
+                for person, rejected, reviewed in top
+            ],
+            [links(rejected) for _, rejected, _ in top],
+            sourceKeys=["declined", "declined", "reviewed", "reviewed"],
+            sources=[{"declined": rejected, "reviewed": reviewed} for _, rejected, reviewed in top],
+            note="Доля отказов среди заявок, которые сотрудник согласовал или отклонил за период. "
+            "Каждую заявку считаем один раз, даже после повторного согласования.",
         ),
-        table(
-            "Причины отказов",
-            ["Причина", "Число", "Доля, %"],
-            [[r, n, ratio(n, sum(reasons.values()))] for r, n in reasons.most_common()],
-        ),
-        table("Другие исходы и доработка", ["Тип", "Количество"], breakdown.most_common()),
+        breakdown_table("Причины отказов", ["Причина", "Число", "Доля, %"], reasons),
+        breakdown_table("Другие исходы и доработка", ["Тип", "Количество", "Доля, %"], breakdown),
     ]
 
 
@@ -611,11 +741,11 @@ def calculate(c, rows, a, b, section, kind, org, unit):
     if section == "support":
         return support(c, a, b)
     global_scope = not unit and not org and kind == "all"
+    if section == "staff":
+        return staff(c, rows, a, b, global_scope)
     data = metrics(c, rows, a, b, unit, org)
     tables = []
-    if section == "staff":
-        data, tables = staff(c, rows, a, b, global_scope)
-    elif section == "gear":
+    if section == "gear":
         extra, tables = usage(
             c, rows, a, b, include_drafts=not org and not unit and kind in ("equipment", "all")
         )
@@ -707,7 +837,7 @@ def report(c, parts):
     sec, a, b, p, q, kind, org, unit = scope(parts)
     if sec == "support" and (org or unit or kind != "all"):
         bad("Статистика поддержки доступна только без отбора по участникам.")
-    key = digest(packed(["displayNo", c.uid, parts]))
+    key = digest(packed(["staffRecords1" if sec == "staff" else "displayNo", c.uid, parts]))
     cached = c.one(
         "SELECT body FROM report_snapshots WHERE key=? AND revision=? AND updated>?",
         key,
@@ -718,7 +848,10 @@ def report(c, parts):
         return json.loads(cached[0])
     rows = select(c, kind, org, unit) if sec != "support" else {}
     current, tables = calculate(c, rows, a, b, sec, kind, org, unit)
-    prev, _ = calculate(c, rows, p, q, sec, kind, org, unit)
+    if sec == "staff":
+        prev, _ = staff(c, rows, p, q, not unit and not org and kind == "all", summary=True)
+    else:
+        prev, _ = calculate(c, rows, p, q, sec, kind, org, unit)
     for t in tables:
         t["linkLabels"] = {
             link: ref(rows[int(link.split("/")[1])])
@@ -736,6 +869,8 @@ def report(c, parts):
         "metrics": [[label, n, prev.get(label)] for label, n in current.items()],
         "tables": tables,
     }
+    if sec == "staff":
+        result["records"] = tables[0].pop("records")
     if sec == "overview":
         result["months"] = outcomes(rows, a, b)
         result["catalog"] = catalog(c)

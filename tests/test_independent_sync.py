@@ -339,7 +339,7 @@ def test_leaving_media_removes_departments_but_keeps_other_membership(trial):
     assert t.sync()["changed"] == 1
     card = t.card("member")
     assert card["profile"]["org"] == ["СО"] and "unit" not in card["profile"]
-    assert set(t.report()["runs"][0]["changes"][0]["diff"]) == {"org", "unit"}
+    assert set(t.report()["runs"][0]["changes"][0]["diff"]) == {"org", "unit", "level"}
 
 
 def test_manual_profile_keeps_verification_until_senior_binds_current_row(trial):
@@ -374,7 +374,7 @@ def test_manual_profile_keeps_verification_until_senior_binds_current_row(trial)
     t.manage("manual", "bind", token=token)
     after = t.card("manual")
     assert after["id"] == before["id"] and after["registeredAt"] == before["registeredAt"]
-    assert after["source"] == "sheet" and after["profile"]["level"] == "Активист"
+    assert after["source"] == "sheet" and after["profile"]["level"] == "СО/ССФ"
     assert not t.report()["issues"] and t.report()["manual"] == 0
     assert t.sync()["changed"] == 0
     with pytest.raises(Problem) as denied:

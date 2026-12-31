@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { ChartColumn, ChevronRight, Coins, Send } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ChartColumn, ChevronDown, ChevronRight, Coins, Send } from 'lucide-react'
 import { Button, date, Loading, Modal, Notice, useApp, useLoad } from './ui'
 import {
   Choices,
@@ -14,7 +14,23 @@ import {
 } from './reports-common'
 
 type Metric = string | number | null
+type Source = {
+  link: string
+  label?: string
+  actor?: string
+  action: string
+  at: string | null
+  day?: string
+  reason?: string
+  version?: number
+  units?: number
+  points?: number
+  score?: string
+}
 type Table = {
+  note?: string
+  sourceKeys?: string[]
+  sources?: Record<string, number[]>[]
   title: string
   columns: string[]
   rows: Metric[][]
@@ -31,6 +47,7 @@ type Report = {
   section: string
   metrics: [string, number | null, number | null][]
   tables: Table[]
+  records?: Source[]
   months?: { values: [string, ...number[]] }[]
   catalog?: Category[]
 }
@@ -113,10 +130,166 @@ function range(today: string, first: string, f: Filters) {
   }
   return { start, end, before, until }
 }
-function DataTable({ table: t, open = false }: { table: Table; open?: boolean }) {
+const format = (v: Metric) =>
+  typeof v === 'number' ? v.toLocaleString('ru-RU', { maximumFractionDigits: 3 }) : (v ?? '—')
+
+function SourceList({
+  table: t,
+  records,
+  selection: [row, col],
+  close,
+}: {
+  table: Table
+  records: Source[]
+  selection: [number, number]
+  close: () => void
+}) {
   const { go } = useApp()
+  const [limit, more] = useState(20)
+  const [, filterJournal] = useSelection('journal', { q: '', from: '', to: '', kind: '', state: '' })
+  const key = t.sourceKeys![col]
+  const ids = [...(t.sources?.[row]?.[key] || [])].sort((a, b) => a - b)
+  const title =
+    key === 'reviewed'
+      ? 'Рассмотренные заявки'
+      : key === 'declined'
+        ? 'Отказы'
+        : col === 0
+          ? 'Исходные записи'
+          : t.columns[col]
+  const open = (source: Source) => {
+    if (source.score) filterJournal({ q: source.score, from: '', to: '', kind: '', state: '' })
+    close()
+    go(source.link)
+  }
+  return (
+    <Modal title={title} close={close}>
+      <div className="rp-sources stack tight">
+        <strong>{t.rows[row][0]}</strong>
+        <small>
+          {col > 0 && t.columns[col] + ' · ' + format(t.rows[row][col]) + '. '}
+          Записей · {ids.length}
+        </small>
+        {key === 'reviewed' && <small>Последнее решение сотрудника по каждой заявке за период.</small>}
+        {key === 'days' && <small>Последнее действие каждого сотрудника за рабочий день.</small>}
+        {ids.slice(0, limit).map((id) => {
+          const s = records[id]
+          return (
+            <button type="button" className="rp-source" key={id} onClick={() => open(s)}>
+              <span className="stack compact">
+                <strong>{s.label || (s.day ? 'Итоги за ' + dayText(s.day) : 'Начисление')}</strong>
+                <span>
+                  {s.action}
+                  {s.units !== undefined && ' · ' + s.units + ' шт.'}
+                  {s.points !== undefined && ' · ' + format(s.points)}
+                  {s.version && ' · версия ' + s.version}
+                </span>
+                {s.actor && s.actor !== t.rows[row][0] && <small>{s.actor}</small>}
+                <small>
+                  {s.at ? date(s.at, true) : 'Бронь на ' + dayText(s.day!) + ' · время открытия неизвестно'}
+                </small>
+                {s.reason && <span>{s.reason}</span>}
+                {s.score && <small>Открыть в журнале баллов</small>}
+              </span>
+              <ChevronRight size={18} />
+            </button>
+          )
+        })}
+        {limit < ids.length && (
+          <Button kind="secondary" onClick={() => more(limit + 20)}>
+            Показать ещё
+          </Button>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+// При возврате из карточки восстанавливаем только геометрию четырёх таблиц.
+// Смена пользователя, ревизии или фильтров исключает прежние номера строк.
+const positions = new Map<
+  string,
+  {
+    scope: string
+    sections: boolean[]
+    left: number
+    top: number
+    limit: number
+  }
+>()
+
+function DataTable({
+  table: t,
+  open = false,
+  records,
+  path,
+}: {
+  table: Table
+  open?: boolean
+  records?: Source[]
+  path?: string
+}) {
+  const { b, go } = useApp()
   const [selected, select] = useState<string[]>()
-  const [limit, more] = useState(40)
+  const [selection, inspect] = useState<[number, number]>()
+  const root = useRef<HTMLDetailsElement>(null)
+  const scope = records ? JSON.stringify([b.me.id, b.training?.generation, b.revision, path]) : ''
+  const saved = positions.get(t.title)
+  const [limit, more] = useState(saved?.scope === scope ? saved.limit : 40)
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!scope || !el) return
+    const scroll = el.querySelector<HTMLElement>('.rp-scroll')
+    const sections = [el, ...el.querySelectorAll<HTMLDetailsElement>('details')]
+    const prior = positions.get(t.title)
+    if (prior?.scope === scope) {
+      sections.forEach((s, i) => {
+        s.open = prior.sections[i] ?? s.open
+      })
+      scroll?.scrollTo(prior.left, prior.top)
+    }
+    return () => {
+      positions.set(t.title, {
+        scope,
+        sections: [el, ...el.querySelectorAll<HTMLDetailsElement>('details')].map((s) => s.open),
+        left: scroll?.scrollLeft || 0,
+        top: scroll?.scrollTop || 0,
+        limit: Math.max(40, el.querySelectorAll('tbody tr').length),
+      })
+    }
+  }, [scope, t.title])
+  const staff = !!t.sourceKeys?.includes('days')
+  const count = staff && t.rows.length ? t.rows.length - 1 : t.rows.length
+  const indices = Array.from({ length: Math.min(count, limit) }, (_, i) => i)
+  if (staff && t.rows.length) indices.unshift(count)
+  const metric = (row: number, col: number, compact = false) => {
+    const value = format(t.rows[row][col])
+    const label = col ? t.columns[col] : t.title
+    const text =
+      compact && col ? (
+        <>
+          <span>{label}</span>
+          <strong>{value}</strong>
+        </>
+      ) : (
+        value
+      )
+    const key = t.sourceKeys![col]
+    return t.sources?.[row][key]?.length ? (
+      <button
+        type="button"
+        className="rp-metric"
+        aria-label={col ? t.rows[row][0] + ' · ' + label + ' · ' + value : label + ' · ' + value}
+        aria-haspopup="dialog"
+        onClick={() => inspect([row, col])}
+      >
+        {text}
+        {!col && <ChevronRight size={14} />}
+      </button>
+    ) : (
+      <span className="rp-metric">{text}</span>
+    )
+  }
   const max = t.heat ? Math.max(1, ...t.rows.flatMap((r) => r.slice(1).map(Number))) : 1
   const openLinks = (links: string[]) => {
     const targets = [...new Set(links)]
@@ -124,14 +297,54 @@ function DataTable({ table: t, open = false }: { table: Table; open?: boolean })
     else select(targets)
   }
   return (
-    <details className="panel rp-details" open={open || undefined}>
+    <details
+      ref={root}
+      className={'panel rp-details' + (t.sources ? ' rp-breakdown' : '')}
+      open={open || undefined}
+    >
       <summary>
-        {t.title} · {t.rows.length}
+        {t.title} · {count}
+        {t.sources && <ChevronDown size={18} />}
       </summary>
+      {t.note && <p className="rp-note">{t.note}</p>}
       {!t.rows.length ? (
         <p>Нет данных за этот период.</p>
       ) : (
         <>
+          {t.sources && (
+            <div className="rp-compact-rows" aria-label={t.title}>
+              {indices.map((idx) => {
+                const row = t.rows[idx]
+                const fields = (
+                  <div className="rp-compact-fields">
+                    {row.slice(1).map((_, i) => (
+                      <div key={i}>{metric(idx, i + 1, true)}</div>
+                    ))}
+                  </div>
+                )
+                return staff ? (
+                  <details className="rp-staff-card" key={idx}>
+                    <summary>
+                      <span>
+                        {row[0]}
+                        <small>
+                          Выдачи · {row[t.sourceKeys!.indexOf('issue')]} · Приёмы ·{' '}
+                          {row[t.sourceKeys!.indexOf('take')]}
+                        </small>
+                      </span>
+                      <ChevronDown size={18} />
+                    </summary>
+                    {fields}
+                  </details>
+                ) : (
+                  <div key={idx} className="rp-staff-card">
+                    {metric(idx, 0)}
+                    {fields}
+                  </div>
+                )
+              })}
+            </div>
+          )}
           <div
             className={'rp-scroll' + (t.heat ? ' rp-heat' : '')}
             role="region"
@@ -149,9 +362,9 @@ function DataTable({ table: t, open = false }: { table: Table; open?: boolean })
                 </tr>
               </thead>
               <tbody>
-                {t.rows.slice(0, limit).map((row, idx) => (
+                {indices.map((idx) => (
                   <tr key={idx}>
-                    {row.map((v, i) => (
+                    {t.rows[idx].map((v, i) => (
                       <td
                         key={i}
                         style={
@@ -166,7 +379,9 @@ function DataTable({ table: t, open = false }: { table: Table; open?: boolean })
                             : undefined
                         }
                       >
-                        {!i && t.links[idx]?.length ? (
+                        {t.sources ? (
+                          metric(idx, i)
+                        ) : !i && t.links[idx]?.length ? (
                           <button
                             type="button"
                             className="textlink"
@@ -185,12 +400,15 @@ function DataTable({ table: t, open = false }: { table: Table; open?: boolean })
               </tbody>
             </table>
           </div>
-          {limit < t.rows.length && (
+          {limit < count && (
             <Button kind="secondary" onClick={() => more(limit + 80)}>
               Показать ещё
             </Button>
           )}
         </>
+      )}
+      {selection && records && t.sources?.[selection[0]] && (
+        <SourceList records={records} table={t} selection={selection} close={() => inspect(undefined)} />
       )}
       {selected && (
         <Modal title="Исходные записи" close={() => select(undefined)}>
@@ -426,6 +644,12 @@ function ReportScreen({ options }: { options: Options }) {
               />
             </div>
             {f.unit && <small>Показатели просрочек по отделам исключены.</small>}
+            {section === 'staff' && (f.org || f.unit || f.kind !== 'all') && (
+              <small>
+                С этими фильтрами учитываем только работу и баллы по выбранным броням. Обращения и бонус дня
+                исключены.
+              </small>
+            )}
           </>
         )}
         <button type="button" className="textlink" onClick={() => apply(initial)}>
@@ -464,7 +688,7 @@ function ReportScreen({ options }: { options: Options }) {
             </div>
           )}
           {x.tables.map((t, i) => (
-            <DataTable key={t.title} table={t} open={i === 0} />
+            <DataTable key={path + t.title} table={t} open={i === 0} records={x.records} path={path} />
           ))}
           <div className="rp-actions">
             <DownloadBook path={'/reports/excel/' + path} />

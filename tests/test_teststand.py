@@ -16,7 +16,7 @@ from app.http import STORE
 
 @pytest.fixture
 async def ready(tmp_path, monkeypatch):
-    s = stand.Stand(tmp_path / "sandbox.sqlite")
+    s = stand.Stand(tmp_path / "telegram-test.sqlite")
     s.g.origin = "https://test-stand.invalid"
     s.tunnel.ready.set()
     key = secrets.token_urlsafe(34)

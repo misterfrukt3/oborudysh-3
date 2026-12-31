@@ -125,6 +125,7 @@ export type Card = {
   senior: boolean
   actions: string[]
   hints: Record<string, string>
+  previousStudio?: { number: number; displayNo: number }
   items?: Record<string, number>
   held: Piece[]
   limit: number

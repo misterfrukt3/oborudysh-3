@@ -12,6 +12,10 @@ esac
 # A full run always uses all engines and fresh loopback servers.
 unset SUITE ENGINE WIDTH THEME CASE TEST_ENGINE TEST_WIDTH WORK_ENGINE WORK_WIDTH HANDOFF_ENGINE HANDOFF_WIDTH
 unset TASKS_IN_MEMORY TASKS_WIDTH STOCK_IN_MEMORY STOCK_WIDTH REPORT_ONLY REPORT_ENGINES REPORT_BUILD BASE_URL
+unset TALK_MEDIA_ENGINES TALK_MEDIA_BUILD
+unset ORDER_BUILD ORDER_ENGINES STUDIO_BUILD STUDIO_ENGINES
+unset ALERTS_BUILD ALERTS_ENGINES
+unset CONNECTED_BUILD CONNECTED_ENGINES
 ./tools/npm.sh run build
 function ob3_run_server_tests() {
   .venv/bin/ruff check app tools tests
@@ -29,11 +33,13 @@ function ob3_run_bridge_tests() {
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-roles-ui
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-roles-race
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-equipment-ui
+  AIOHTTP_NOSENDFILE=1 .venv/bin/python tests/test_connected_browser.py
 }
 function ob3_run_foundation_tests() {
   node tests/browser.mjs
   .venv/bin/python -m tools.browser_suite independent-ui
   .venv/bin/python -m tools.browser_suite affiliations-ui
+  .venv/bin/python -m tools.browser_suite roles-directory-ui
   .venv/bin/python -m tools.browser_suite manual-profile-ui
   .venv/bin/python -m tools.browser_suite draft-review-ui
   .venv/bin/python -m tools.browser_suite settings-ui
@@ -46,9 +52,11 @@ function ob3_run_rental_tests() {
   .venv/bin/python -m tools.browser_suite dates-ui
   .venv/bin/python -m tools.browser_suite schedule-ui
   .venv/bin/python -m tools.browser_suite studio-refresh-ui
+  .venv/bin/python -m tools.browser_suite booking-offers-ui
   .venv/bin/python -m tools.browser_suite time-rollover-ui
   .venv/bin/python -m tools.browser_suite gear-refresh-ui
   .venv/bin/python -m tools.browser_suite recipient-ui
+  .venv/bin/python -m tools.browser_suite recipient-history-ui
   .venv/bin/python -m tools.browser_suite catalog-ui
   .venv/bin/python -m tools.browser_suite live-stock-ui
   .venv/bin/python -m tools.browser_suite cart-preview-ui
@@ -66,6 +74,8 @@ function ob3_run_operations_tests() {
   node tests/work-ui.mjs
   .venv/bin/python -m tools.browser_suite work-settings-ui
   node tests/handoff-ui.mjs
+  .venv/bin/python tests/test_studio_opening_browser.py
+  .venv/bin/python tests/test_order_priority_browser.py
 }
 function ob3_run_training_tests() {
   node tests/training-ui.mjs
@@ -75,6 +85,9 @@ function ob3_run_pilot_tests() {
   ob3_run_rental_tests
   ob3_run_operations_tests
   .venv/bin/python tests/test_reports_browser.py
+  AIOHTTP_NOSENDFILE=1 .venv/bin/python tests/test_alerts_browser.py
+  .venv/bin/python tests/test_staff_metrics_browser.py
+  .venv/bin/python tests/test_talk_media_browser.py
   ob3_run_training_tests
 }
 function ob3_check_guides() {
@@ -98,7 +111,11 @@ case "$mode" in
   pilot) ob3_run_pilot_tests ;;
   rental) ob3_run_rental_tests ;;
   operations) ob3_run_operations_tests ;;
-  communication) .venv/bin/python tests/test_reports_browser.py ;;
+  communication)
+    .venv/bin/python tests/test_reports_browser.py
+    AIOHTTP_NOSENDFILE=1 .venv/bin/python tests/test_alerts_browser.py
+    .venv/bin/python tests/test_staff_metrics_browser.py
+    .venv/bin/python tests/test_talk_media_browser.py ;;
   training) ob3_run_training_tests ;;
   resilience)
     .venv/bin/python -m tools.browser_suite resilience-ui

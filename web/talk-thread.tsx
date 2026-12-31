@@ -13,9 +13,10 @@ import {
   X,
 } from 'lucide-react'
 import { command } from './api'
+import { OfflinePhotos, usePhotos, type DraftPhoto } from './talk-photos'
 import { Back, Button, date, Loading, Modal, Notice, ObjectLink, Submit, Tag, useApp, useLoad } from './ui'
 import { caption, day, time } from './bookingTypes'
-import { bookLabel, delivery, Photo, Picker, TextBox, topicLabel, usePen } from './talk-shared'
+import { bookLabel, delivery, Photo, TextBox, topicLabel, usePen } from './talk-shared'
 import type { Booking, Conversation, Message, Person } from './talk-shared'
 
 function Contact({ who, label }: { who?: Person | null; label: string }) {
@@ -55,16 +56,8 @@ function AboutBooking({ booking: v }: { booking: Booking }) {
     </div>
   )
 }
-function ThreadHeader({
-  d,
-  images,
-  pick,
-}: {
-  d: Conversation
-  images: number[]
-  pick: (v: number[]) => void
-}) {
-  const { go, busy } = useApp()
+function ThreadHeader({ d }: { d: Conversation }) {
+  const { go } = useApp()
   const [expanded, toggle] = useState(() => matchMedia('(min-width:1160px)').matches)
   const person = d.mine
     ? d.handler?.name || 'Команда Оборудыша'
@@ -124,12 +117,6 @@ function ThreadHeader({
             <Button kind="secondary" onClick={() => go('ask/' + d.booking)}>
               Задать вопрос о брони
             </Button>
-          )}
-          {!!d.booking && !d.closed && (
-            <div className="stack tight">
-              <small>Тестовая версия · эти снимки не засчитываются при возврате.</small>
-              <Picker value={images} set={pick} disabled={busy} />
-            </div>
           )}
         </div>
       </details>
@@ -296,6 +283,7 @@ function Rating({ d, act }: { d: Conversation; act: (o: object) => Promise<boole
 }
 
 function Bubble({ item: m, onReply }: { item: Message; onReply?: (m: Message) => void }) {
+  const { b } = useApp()
   return (
     <article
       className={'tk-msg ' + (m.self ? 'tk-self ' : '') + (m.private ? 'tk-note ' : '')}
@@ -332,7 +320,11 @@ function Bubble({ item: m, onReply }: { item: Message; onReply?: (m: Message) =>
           </time>
           {m.source === 'bot' ? ' · Telegram' : ''}
         </small>
-        {m.delivery && <small>{delivery[m.delivery]}</small>}
+        {m.delivery && (
+          <small>
+            {b.connected && m.delivery === 'sent' ? 'Уведомление доставлено' : delivery[m.delivery]}
+          </small>
+        )}
         {onReply && (
           <button
             type="button"
@@ -477,7 +469,7 @@ function History({
     </div>
   )
 }
-const blank = { text: '', photos: [] as number[] }
+const blank = { text: '', photos: [] as DraftPhoto[] }
 function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (page: string) => void }) {
   const { b, go, send, busy, toast } = useApp()
   const [publicText, change, clear] = usePen('answer.' + d.route, blank)
@@ -486,7 +478,8 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
   const [quote, setQuote] = useState<Message>()
   const [error, fail] = useState('')
   const [reopen, setOpen] = useState(false)
-  const [bot, channel] = useState(d.mine && !d.booking && d.source === 'bot')
+  const [simulate, channel] = useState(d.mine && !d.booking && d.source === 'bot')
+  const bot = !b.connected && simulate
   const editor = useRef<HTMLFormElement>(null)
   const internal = privateMode && !d.mine
   const { text, photos } = internal ? privateText : publicText
@@ -495,6 +488,10 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
     replace({ text, photos, ...patch })
     fail('')
   }
+  const uploads = usePhotos(photos, (next) => update({ photos: next }), {
+    ...(d.booking ? { booking: d.booking } : { thread: d.number }),
+    private: internal,
+  })
   const act = async (data: object) => {
     if (busy) return false
     fail('')
@@ -510,13 +507,18 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
     return false
   }
   const submit = async () => {
-    if (busy) return
-    if (!text.trim() && !photos.length) {
+    if (uploads.blocked) return
+    if (!text.trim() && !(d.photosEnabled && photos.length)) {
       fail('Напиши сообщение.')
       return
     }
     fail('')
-    const body = { text, photos, version: d.version, ...(quote ? { reply: quote.id } : {}) }
+    const body = {
+      text,
+      photos: d.photosEnabled ? photos : [],
+      version: d.version,
+      ...(quote ? { reply: quote.id } : {}),
+    }
     const r = await send(
       bot ? '/talk/bot' : base,
       bot
@@ -535,6 +537,7 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
     }
   }
   const reply = (m: Message) => {
+    if (uploads.blocked) return
     setQuote(m)
     mode(m.private)
     requestAnimationFrame(() => editor.current?.querySelector('textarea')?.focus())
@@ -545,7 +548,8 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
   return (
     <div className="tk-detail-wrap">
       <div className="tk-side stack tight">
-        <ThreadHeader d={d} images={photos} pick={(v) => update({ photos: v })} />
+        <ThreadHeader d={d} />
+        {!!d.booking && !d.closed && (d.photosEnabled ? uploads.panel : <OfflinePhotos />)}
         <Manage d={d} key={d.version} act={act} />
         {error && <Notice tone="error">{error}</Notice>}
       </div>
@@ -592,7 +596,7 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
               void submit()
             }}
           >
-            <fieldset disabled={busy} className="tk-fields stack tight">
+            <fieldset disabled={uploads.blocked} className="tk-fields stack tight">
               {!d.mine && (
                 <div className="chips">
                   <button
@@ -690,11 +694,11 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
                 )}
               </div>
               {!d.closed && <small className="tk-hint">Enter отправит · Shift+Enter для переноса</small>}
-              {!d.anonymous && !d.booking && <Picker value={photos} set={(v) => update({ photos: v })} />}
-              {d.booking && photos.length > 0 && (
-                <small>Выбрано фотографий · {photos.length}. Изменить можно в сведениях о брони.</small>
+              {!d.anonymous && !d.booking && (d.photosEnabled ? uploads.panel : <OfflinePhotos />)}
+              {d.booking && d.photosEnabled && photos.length > 0 && (
+                <small>Выбрано фотографий · {photos.length}. Изменить можно вверху чата.</small>
               )}
-              {d.mine && !d.booking && (
+              {!b.connected && d.mine && !d.booking && (
                 <label className="check">
                   <input type="checkbox" checked={bot} onChange={(e) => channel(e.target.checked)} />
                   Ответить через тестовый бот
@@ -703,7 +707,9 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
             </fieldset>
             {error && <span className="error">{error}</span>}
             {(internal || d.closed) && (
-              <Submit>{internal ? 'Сохранить комментарий' : 'Отправить и открыть снова'}</Submit>
+              <Submit disabled={uploads.blocked}>
+                {internal ? 'Сохранить комментарий' : 'Отправить и открыть снова'}
+              </Submit>
             )}
           </form>
         )}
@@ -735,7 +741,7 @@ export default function Thread({
   if (!load.data) return <Loading error={load.error} retry={load.retry} />
   return (
     <div ref={root} className="tk-dialog">
-      <LiveDialog d={load.data} base={base} nav={nav} />
+      <LiveDialog key={load.data.route} d={load.data} base={base} nav={nav} />
     </div>
   )
 }

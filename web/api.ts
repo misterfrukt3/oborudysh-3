@@ -23,6 +23,8 @@ declare global {
   }
 }
 export const tg = window.Telegram?.WebApp
+// Only controls the label shown before bootstrap. Permissions come from the server.
+export const connectedClient = document.documentElement.dataset.connected === 'true'
 export const reviewer = document.documentElement.dataset.mode === 'reviewer'
 export const localClient = reviewer || document.documentElement.dataset.mode === 'local'
 export let demo = localClient

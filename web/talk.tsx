@@ -540,15 +540,17 @@ function Messenger() {
               <MessageCircle size={19} />
             </button>
           )}
-          <button
-            type="button"
-            className="round"
-            title="Личный чат с ботом"
-            aria-label="Личный чат с ботом"
-            onClick={() => open('bot')}
-          >
-            <Bot size={19} />
-          </button>
+          {!b.connected && (
+            <button
+              type="button"
+              className="round"
+              title="Личный чат с ботом"
+              aria-label="Личный чат с ботом"
+              onClick={() => open('bot')}
+            >
+              <Bot size={19} />
+            </button>
+          )}
           {b.rights.senior && !mine && (
             <>
               <button
@@ -602,7 +604,7 @@ function Messenger() {
           )}
         </div>
       </div>
-      {modal === 'bot' && (
+      {!b.connected && modal === 'bot' && (
         <Modal title="Сообщения бота" close={() => open('')}>
           <BotInbox close={() => open('')} />
         </Modal>

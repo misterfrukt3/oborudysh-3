@@ -2,6 +2,7 @@
 
 import json
 
+from . import bot_queue, reports_alerts
 from .booking_core import assigned, name
 from .common import conflict, iso, packed
 from .reports_config import fault
@@ -60,7 +61,7 @@ def tags(row):
     return f"#{resource} #{resource}_{row['ref_no']}"
 
 
-def card(c, row):
+def card(c, row, *, for_history=False):
     n = row["id"]
     data = json.loads(row["data"])
     gear = row["kind"] == "equipment"
@@ -97,6 +98,8 @@ def card(c, row):
     if data.get("eta") and row["status"] == "issued":
         lines.append("Обещанный возврат · " + fmt(data["eta"]))
     warnings = []
+    if not for_history and (signal := reports_alerts.reason(c, row)):
+        warnings.append(reports_alerts.TEXT[signal])
     if not row["closed_at"]:
         if row["status"] in ("pending", "approved", "correction"):
             if any(moscow(t).weekday() == 5 for t in (row["starts"], row["ends"])):
@@ -155,10 +158,13 @@ def history_tag(c, ev, row):
 
 
 def history(c):
+    if c.links and not c.links.history:
+        return
     for h in c.all(
         """SELECT s.*,b.kind,b.ref_no FROM channel_sim s JOIN bookings b
        ON b.id=json_extract(s.body,'$.number') WHERE s.target='history' AND s.sent IS NULL
-       AND s.retry<=? ORDER BY s.created,s.rowid LIMIT 150""",
+       AND s.retry<=? AND NOT EXISTS(SELECT 1 FROM bot_delivery d WHERE d.code='event:'||s.event_key)
+       ORDER BY s.created,s.rowid LIMIT 150""",
         c.now,
     ):
         ev = json.loads(h["body"])
@@ -185,7 +191,18 @@ def history(c):
                         }
                     ),
                 )
-        if fault(c, "history"):
+        if c.links:
+            if c.links.history:
+                c.sql("UPDATE channel_sim SET body=? WHERE event_key=?", packed(ev), h["event_key"])
+                bot_queue.enqueue(
+                    c,
+                    "event:" + h["event_key"],
+                    "history",
+                    c.links.history,
+                    {"key": h["event_key"]},
+                    gate="channel",
+                )
+        elif fault(c, "history"):
             c.sql(
                 "UPDATE channel_sim SET retry=?,attempts=attempts+1 WHERE event_key=?",
                 c.now + 60,
@@ -203,11 +220,52 @@ def history(c):
 
 def cards(c):
     history(c)
+    if not c.links or c.links.work:
+        reports_alerts.refresh(c)
+    if c.links:
+        # Each destination has a separate Telegram message id for this booking.
+        for chat in (c.links.work, c.links.history):
+            if not chat:
+                continue
+            for row in c.all(
+                """SELECT b.*,coalesce(a.revision,0) alert_rev FROM bookings b
+                   LEFT JOIN bot_cards r ON r.booking=b.id AND r.chat=?1
+                   LEFT JOIN report_alerts a ON a.booking=b.id AND ?1=?2
+                   WHERE (r.version IS NULL OR r.version!=b.version OR a.revision!=a.posted) AND NOT EXISTS
+                     (SELECT 1 FROM bot_delivery d WHERE d.code='card:'||?1||':'||b.id||':'||b.version
+                      ||coalesce(':a'||a.revision,''))
+                   AND NOT EXISTS (SELECT 1 FROM bot_delivery d WHERE d.kind='card'
+                       AND d.chat=?1 AND d.status IN ('sending','check')
+                       AND json_extract(d.body,'$.number')=b.id)
+                   ORDER BY b.updated LIMIT 150""",
+                chat,
+                c.links.work,
+            ):
+                n = row["id"]
+                if chat == c.links.work:
+                    c.sql(
+                        """INSERT INTO channel_sim(event_key,target,created,body) VALUES(?,'work',?,?)
+                           ON CONFLICT(event_key) DO UPDATE SET sent=NULL,body=excluded.body,retry=0""",
+                        f"work:{n}",
+                        c.now,
+                        packed(card(c, row)),
+                    )
+                suffix = f":a{row['alert_rev']}" if row["alert_rev"] else ""
+                bot_queue.enqueue(
+                    c,
+                    f"card:{chat}:{n}:{row['version']}{suffix}",
+                    "card",
+                    chat,
+                    {"number": n, "version": row["version"], "alert": row["alert_rev"]},
+                    gate="channel",
+                )
+        return
     for row in c.all(
-        """SELECT b.*,r.generation,s.event_key FROM bookings b LEFT JOIN report_cards r ON r.booking=b.id
+        """SELECT b.*,r.generation,s.event_key,a.revision alert_rev FROM bookings b LEFT JOIN report_cards r ON r.booking=b.id
+     LEFT JOIN report_alerts a ON a.booking=b.id
      LEFT JOIN channel_sim s ON s.event_key='work:'||b.id
      WHERE (r.version IS NULL OR r.version!=b.version OR s.event_key IS NULL
-         OR json_extract(r.body,'$.displayNo') IS NULL)
+         OR json_extract(r.body,'$.displayNo') IS NULL OR a.revision!=a.posted)
         AND coalesce(s.retry,0)<=? ORDER BY b.updated LIMIT 150""",
         c.now,
     ):
@@ -230,6 +288,8 @@ def cards(c):
             c.sql("UPDATE channel_sim SET retry=? WHERE event_key=?", c.now + 60, key)
             continue
         c.sql("UPDATE channel_sim SET sent=? WHERE event_key=?", c.now, key)
+        if row["alert_rev"]:
+            reports_alerts.posted(c, n, row["alert_rev"])
         c.sql(
             "INSERT OR REPLACE INTO report_cards VALUES(?,?,?,?,?)",
             n,
@@ -242,6 +302,8 @@ def cards(c):
 
 
 def remove(c, n, version):
+    if c.links:
+        conflict("Имитация доступна только на учебном стенде.")
     if not c.one("SELECT 1 FROM report_cards WHERE booking=? AND generation=?", n, version):
         conflict("Карточка уже изменилась.")
     c.sql("DELETE FROM channel_sim WHERE event_key=?", f"work:{n}")

@@ -66,15 +66,6 @@ def studio(c, row, b):
     if action == "open":
         expect(b)
         room = row["kind"]
-        if c.one(
-            "SELECT 1 FROM studio_blocks WHERE room=? AND removed IS NULL AND starts<=? AND ends>?",
-            room,
-            c.now,
-            c.now,
-        ):
-            conflict("Студия временно закрыта.")
-        if set(data(row).get("needs", [])) & blocked_needs(c, room):
-            conflict("Часть подготовки недоступна. Свяжись с автором.")
         return operation(
             c,
             row,
@@ -297,6 +288,7 @@ def detail(c, row):
     num = row["id"]
     available = []
     hints = {}
+    previous_studio = None
     for action in HANDLERS:
         if action in ("resolve", "reopen"):
             continue
@@ -305,6 +297,8 @@ def detail(c, row):
         except Problem as e:
             if e.status in (409, 422):
                 hints[action] = e.message
+            if isinstance(e, schedule.StudioInUse):
+                previous_studio = e.previous
         else:
             available.append(action)
     staged = {a: media.metadata(c, row, a) for a in available if a in media.PURPOSES}
@@ -388,6 +382,8 @@ def detail(c, row):
                 result["toReturn"].append({"reason": review["reason"], "items": describe(rejected)})
     if not user["admin"]:
         return result
+    if previous_studio:
+        result["previousStudio"] = previous_studio
     if "permit" in available:
         result["places"] = cfg["places"]
     if equipment_booking and any(

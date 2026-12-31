@@ -21,6 +21,7 @@ import {
   type CartSnapshot,
   cartDraft,
   caption,
+  day,
   type Counters,
   type Kind,
   type Period,
@@ -303,13 +304,18 @@ function CalendarLinks({ r }: { r: Booking }) {
     </details>
   )
 }
-type Action = (action: string, data?: object) => Promise<boolean>
+type Action = (action: string, data?: object, onOccupied?: () => void) => Promise<boolean>
+function visitNames(r: Booking, slot: string) {
+  if (slot === 'receiver' || r.issued) return 'Приём'
+  return titleSlot(r.kind, 'opener') + (slot === 'both' ? ' и приём' : '')
+}
 const labels: Record<string, string> = {
   decline: 'Отказать',
   cancel: 'Отменить заявку',
   cancel_staff: 'Отменить бронь',
   correct: 'Вернуть на доработку',
   propose: 'Предложить перенос',
+  keep_time: 'Оставить исходное время',
   transfer: 'Передать коллеге',
   assign: 'Назначить',
   release: 'Освободить',
@@ -340,6 +346,7 @@ function BookingDialog({
 }) {
   const { busy, b } = useApp()
   const [reason, set] = useState('')
+  const [teamUnavailable, setTeamUnavailable] = useState(false)
   const [target, pick] = useState('')
   const [options, change] = useState<(Period & { kind: Kind })[]>([
     { start: r.start, end: r.end, kind: r.kind },
@@ -362,12 +369,13 @@ function BookingDialog({
       ? staff?.history.find((event) => event.detail.approved && event.version > version)?.actor
       : null
   const pending = scheduling && !check
+  const actionLabel = action === 'answer_transfer' && slot !== 'both' ? 'Принять визит' : labels[action]
   const label =
     check?.warning && action !== 'transfer'
       ? other
         ? 'Назначить всё равно'
         : 'Взять всё равно'
-      : labels[action]
+      : actionLabel
   const reasonRequired = ['propose', 'correct', 'decline', 'cancel_staff'].includes(action)
   const [err, warning] = useState('')
   const suggestions = action === 'propose'
@@ -386,6 +394,7 @@ function BookingDialog({
     }
     const values = {
       ...(reasonRequired ? { reason } : {}),
+      ...(action === 'cancel_staff' && teamUnavailable ? { teamUnavailable: true } : {}),
       ...(suggestions ? { options } : {}),
       ...(action === 'answer_transfer'
         ? { invite, accept: true }
@@ -401,13 +410,34 @@ function BookingDialog({
   const cancel = action.startsWith('cancel')
   return (
     <Modal
-      title={labels[action] + ' · ' + kinds[r.kind] + ' №' + r.displayNo + '?'}
+      title={actionLabel + ' · ' + kinds[r.kind] + ' №' + r.displayNo + '?'}
       close={() => !busy && close()}
     >
       <b>{r.title}</b>
       <p>{period(r)}</p>
+      {['transfer', 'answer_transfer'].includes(action) && <b>{visitNames(r, slot)}</b>}
+      {action === 'keep_time' && (
+        <Notice>
+          Подтверди, что вы с автором договорились оставить это время. Предложение переноса закроется, бронь
+          и назначения сохранятся.{' '}
+          {r.approved ? 'Согласование останется в силе.' : 'Заявку ещё нужно согласовать.'}
+        </Notice>
+      )}
       {cancel && (
         <Notice>Резерв освободится.{r.links.length ? ' Связанная заявка сохранится.' : ''}</Notice>
+      )}
+      {action === 'cancel_staff' && (
+        <>
+          <small>Автор увидит причину. В отчёте эта запись попадёт в отмены.</small>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={teamUnavailable}
+              onChange={(e) => setTeamUnavailable(e.target.checked)}
+            />
+            Команда не может провести встречу
+          </label>
+        </>
       )}
       {action === 'decline' && (
         <div className="chips">
@@ -705,8 +735,7 @@ function TeamActions({
           {s.invitations.map((x) => (
             <div key={x.id} className="stack tight">
               <small>
-                {x.sender} предлагает передачу ·{' '}
-                {x.slot === 'both' ? 'Обе встречи' : titleSlot(r.kind, x.slot as Visit)}
+                {x.sender} предлагает передачу · {visitNames(r, x.slot)}
               </small>
               {x.recipient === b.me.id && (
                 <div className="chips">
@@ -733,6 +762,7 @@ function TeamActions({
               {date(h.at)} · {h.actor || 'Система'}
             </small>
             <b>{h.event}</b>
+            {h.detail.teamUnavailable === true && <small>Команда не может провести встречу</small>}
             {typeof h.detail.reason === 'string' && <ReadMore text={h.detail.reason} />}
             {Object.entries(h.detail.changes || {})
               .filter(([k]) =>
@@ -804,6 +834,133 @@ function TeamActions({
   )
 }
 
+function OfferOption({
+  r,
+  option,
+  index,
+  policy,
+  act,
+}: {
+  r: Booking
+  option: Period & { kind: Kind }
+  index: number
+  policy?: PolicyResponse
+  act: Action
+}) {
+  const { busy } = useApp()
+  const [conflicts, refresh] = useState(0)
+  const [choice, pick] = useState<Period>()
+  const room = option.kind === 'equipment' ? null : option.kind
+  const rule = room ? policy?.data[room] : null
+  const needs =
+    room && rule
+      ? r.needs.filter((x) => rule.needs.includes(x) && !policy?.blocked[room].includes(x))
+      : r.needs
+  const missing = r.needs.filter((x) => !needs.includes(x))
+  const planning = usePlanning(
+    conflicts && room && r.mine && r.canEdit && rule
+      ? { ...option, day: day(option.start), exclude: r.number, needs }
+      : null,
+    conflicts,
+  )
+  const occupied = () => {
+    pick(undefined)
+    refresh((count) => count + 1)
+  }
+  const plan = planning.data
+  const alternatives = plan?.suggestions || []
+  const checking = !!conflicts && (planning.pending || !!planning.error)
+  const current = choice && alternatives.some((x) => x.start === choice.start && x.end === choice.end)
+  const apply = async () => {
+    if (!current || checking || !room) return
+    // A suggested free slot is the author's edit. Only a proposal made by the
+    // employee can carry that employee's prior confirmation to the new time.
+    const offered = r.offer?.options.findIndex(
+      (x) => x.kind === room && x.start === choice.start && x.end === choice.end,
+    )
+    if (offered !== undefined && offered >= 0)
+      await act('accept_offer', { index: offered, needs }, occupied)
+    else await act('edit', { ...choice, kind: room, needs }, occupied)
+  }
+  return (
+    <div className="stack tight">
+      <b>
+        {kinds[option.kind]} · {period(option)}
+      </b>
+      {rule && option.kind !== r.kind && <p>{rule.equipment}</p>}
+      {!!missing.length && <p>Без опций · {missing.join(', ')}</p>}
+      {r.mine && r.canEdit && (
+        <>
+          {conflicts > 0 && (
+            <Notice>
+              {plan && !plan.error && !checking
+                ? 'Предложенное время снова свободно.'
+                : 'Это окно уже недоступно. Исходная бронь сохранена.'}
+            </Notice>
+          )}
+          {checking ? (
+            <Loading error={planning.error} retry={planning.retry} />
+          ) : plan?.error ? (
+            <>
+              {plan.code !== 'OCCUPIED' && <Notice tone="error">{plan.fields.start || plan.error}</Notice>}
+              {alternatives.length ? (
+                <>
+                  <b>Другие окна той же длительности</b>
+                  {alternatives.map((x) => (
+                    <Button key={x.start} kind="secondary" disabled={busy} onClick={() => pick(x)}>
+                      {kinds[option.kind]} · {period(x)}
+                    </Button>
+                  ))}
+                </>
+              ) : (
+                <small>
+                  На ближайшие даты нет окон такой длительности. Измени заявку или напиши в чат.
+                </small>
+              )}
+              <button className="textlink" disabled={busy} onClick={planning.retry}>
+                Обновить варианты
+              </button>
+            </>
+          ) : (
+            <Button
+              disabled={busy || (!!room && !rule)}
+              onClick={() =>
+                void act('accept_offer', { index, ...(room ? { needs } : {}) }, room ? occupied : undefined)
+              }
+            >
+              Принять время
+            </Button>
+          )}
+          {choice && (
+            <Modal title="Изменить время брони?" close={() => !busy && pick(undefined)}>
+              <small>
+                Сейчас · {kinds[r.kind]} · {period(r)}
+              </small>
+              <b>
+                {kinds[option.kind]} · {period(choice)}
+              </b>
+              {!!missing.length && <p>Без опций · {missing.join(', ')}</p>}
+              <Notice>
+                После переноса потребуется согласование. До сохранения за тобой остаётся исходная бронь.
+                {!!r.links.length && ' Проверь сроки связанной техники отдельно.'}
+              </Notice>
+              {!checking && !current && (
+                <Notice tone="error">Это окно уже недоступно. Выбери другое.</Notice>
+              )}
+              <Button kind="secondary" disabled={busy} onClick={() => pick(undefined)}>
+                Назад
+              </Button>
+              <Button disabled={busy || checking || !current} onClick={() => void apply()}>
+                Отправить на согласование
+              </Button>
+            </Modal>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 function BookingContents({ r }: { r: Booking }) {
   const gear = r.kind === 'equipment'
   const items = Object.entries(r.items)
@@ -864,7 +1021,7 @@ function BookingContents({ r }: { r: Booking }) {
 export default function BookingCard({ id }: { id: number }) {
   const { b, busy, go, send, toast } = useApp()
   const info = useLoad<Booking>('/rental/booking/' + id, b.revision)
-  const { data: policy } = useLoad<PolicyResponse>('/rental/policy', b.revision)
+  const rules = useLoad<PolicyResponse>('/rental/policy', b.revision)
   const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
   const [dialog, show] = useState<{ action: string; slot: string; version: number; invite?: number }>()
   const [copy, setCopy] = useState(''),
@@ -883,14 +1040,19 @@ export default function BookingCard({ id }: { id: number }) {
     show({ action, slot, version: r.version, invite })
     warn('')
   }
-  const act: Action = async (action, opts = {}) => {
+  const act: Action = async (action, opts = {}, onOccupied) => {
     const result = await send(
       '/rental/booking/' + id,
       { action, version: dialog?.version ?? r.version, ...opts },
       {
         onError: (e) => {
-          warn(Object.values(e.fields)[0] || e.message)
-          toast(e.message)
+          if (e.code === 'OCCUPIED' && onOccupied) {
+            warn('')
+            onOccupied()
+          } else {
+            warn(Object.values(e.fields)[0] || e.message)
+            toast(e.message)
+          }
           info.retry()
         },
       },
@@ -967,34 +1129,25 @@ export default function BookingCard({ id }: { id: number }) {
         <div className="subcard stack">
           <h3>Предложен перенос</h3>
           <ReadMore text={r.offer.reason} />
-          {r.offer.options.map((o, i) => {
-            const same = o.kind === r.kind,
-              rule = o.kind === 'equipment' ? null : policy?.data[o.kind]
-            const needs = rule ? r.needs.filter((x) => rule.needs.includes(x)) : r.needs
-            return (
-              <div key={i} className="stack tight">
-                <b>
-                  {kinds[o.kind]} · {period(o)}
-                </b>
-                {!same && rule && (
-                  <>
-                    <p>{rule.equipment}</p>
-                    {needs.length !== r.needs.length && (
-                      <p>Без опций · {r.needs.filter((x) => !needs.includes(x)).join(', ')}</p>
-                    )}
-                  </>
-                )}
-                {r.mine && (
-                  <Button
-                    disabled={busy}
-                    onClick={() => void act('accept_offer', { index: i, ...(gear ? {} : { needs }) })}
-                  >
-                    Принять время
-                  </Button>
-                )}
-              </div>
-            )
-          })}
+          {!gear && rules.error && <Loading error={rules.error} retry={rules.retry} />}
+          {r.offer.options.map((o, i) => (
+            <OfferOption
+              key={r.number + '-' + r.version + '-' + i}
+              r={r}
+              option={o}
+              index={i}
+              policy={rules.data}
+              act={act}
+            />
+          ))}
+          {r.staff?.canKeepTime && (
+            <>
+              <small>Если договорились с автором, закрой предложение переноса. Бронь сохранится.</small>
+              <Button kind="secondary" disabled={busy} onClick={() => open('keep_time')}>
+                Оставить исходное время
+              </Button>
+            </>
+          )}
         </div>
       )}
       {error && <Notice tone="error">{error}</Notice>}
@@ -1003,20 +1156,22 @@ export default function BookingCard({ id }: { id: number }) {
           {r.status === 'correction' ? 'Исправить заявку' : 'Изменить заявку'}
         </Button>
       )}
-      {!r.closed && ['issued', 'approved', 'returned', 'problem'].includes(r.status) && (
-        <Button arrow onClick={() => go('work/' + id)}>
-          <ClipboardCheck size={18} />
-          {r.staff
-            ? gear && r.status === 'approved'
-              ? 'Собрать комплект и выдать'
-              : 'Выдача и приём'
-            : r.canReturn
-              ? gear
-                ? 'Вернуть оборудование'
-                : 'Сдать студию'
-              : 'Передача и возврат'}
-        </Button>
-      )}
+      {!r.closed &&
+        !(r.offer && gear && r.status === 'approved') &&
+        ['issued', 'approved', 'returned', 'problem'].includes(r.status) && (
+          <Button arrow onClick={() => go('work/' + id)}>
+            <ClipboardCheck size={18} />
+            {r.staff
+              ? gear && r.status === 'approved'
+                ? 'Собрать комплект и выдать'
+                : 'Выдача и приём'
+              : r.canReturn
+                ? gear
+                  ? 'Вернуть оборудование'
+                  : 'Сдать студию'
+                : 'Передача и возврат'}
+          </Button>
+        )}
       <Button kind="secondary" onClick={() => go('chat/' + id)}>
         <MessageCircle size={18} />
         Чат заявки {counts?.bookings?.[r.number] ? '· ' + counts.bookings[r.number] : ''}
@@ -1144,8 +1299,18 @@ export default function BookingCard({ id }: { id: number }) {
                     </Button>
                   </>
                 )}
-                {r.actualOpener && <p>Открыл · {r.actualOpener}</p>}
-                {r.actualReceiver && <p>Принял · {r.actualReceiver}</p>}
+                {r.actualOpener && (
+                  <p>
+                    Открытие · {r.issued && date(r.issued) + ' · '}
+                    {r.actualOpener}
+                  </p>
+                )}
+                {r.actualReceiver && (
+                  <p>
+                    Приём · {r.actualReceived && date(r.actualReceived) + ' · '}
+                    {r.actualReceiver}
+                  </p>
+                )}
               </>
             )}
             {r.movements.map((m, i) => (

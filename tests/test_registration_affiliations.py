@@ -14,7 +14,7 @@ async def test_two_parents_draft_review_and_resubmission(env):
     author, senior = await env.actor(), await env.actor("senior")
     boot = await author.enroll()
     cfg = boot["config"]
-    assert "Прод" in cfg["departments"] and "Дизайн" not in cfg["departments"]
+    assert cfg["departments"] == ["Фотоотдел", "Видеоотдел", "Прод", "Дизайн", "SMM", "VFX"]
     assert len(cfg["faculties"]) >= 3 and len(cfg["squads"]) >= 3
     faculty, second = cfg["faculties"][:2]
     squad = cfg["squads"][0]
@@ -191,7 +191,7 @@ async def test_legacy_form_original_history_and_unfilled_child_review(env, drop_
     path = f"/applications/{n}"
     act = path + "/actions"
     current = await senior.get(path)
-    assert current["history"][0]["data"] == original and current["data"]["unit"] == ["Прод"]
+    assert current["history"][0]["data"] == original and current["data"]["unit"] == ["Дизайн"]
     await senior.cmd(
         act, {"version": 1, "action": "approve", "level": "Стажёр", "reason": "Проверено"}, 422
     )
@@ -203,7 +203,9 @@ async def test_legacy_form_original_history_and_unfilled_child_review(env, drop_
         form.pop("faculty")
     await author.cmd(act, {"action": "resubmit", "version": 2, "data": form})
     revised = await senior.get(path)
-    assert set(revised["history"][-1]["diff"]) == ({"org"} if drop_parent else {"faculty"})
+    assert set(revised["history"][-1]["diff"]) == (
+        {"org", "unit"} if drop_parent else {"faculty", "unit"}
+    )
     assert (
         json.loads(await env.scalar("SELECT data FROM application_versions WHERE version=1"))
         == original
@@ -221,7 +223,7 @@ async def test_legacy_form_original_history_and_unfilled_child_review(env, drop_
     assert (await author.get())["me"]["profile"] == form
 
 
-async def test_renaming_a_department_alone_cannot_answer_a_review(env):
+async def test_design_to_production_is_a_real_change(env):
     author, senior = await env.actor(), await env.actor("senior")
     data = {**FORM, "unit": ["Прод"]}
     n = (await author.submit(data))["number"]
@@ -230,12 +232,15 @@ async def test_renaming_a_department_alone_cannot_answer_a_review(env):
         lambda c: c.sql("UPDATE application_versions SET data=? WHERE version=1", packed(old)).rowcount
     )
     path = f"/applications/{n}/actions"
-    await author.cmd(path, {"version": 1, "action": "resubmit", "data": data}, 409)
+    await author.cmd(path, {"version": 1, "action": "resubmit", "data": old}, 409)
     await senior.cmd(
         path, {"version": 1, "action": "return", "fields": ["unit"], "reason": "Проверь отдел"}
     )
-    problem = await author.cmd(path, {"version": 2, "action": "resubmit", "data": data}, 422)
+    problem = await author.cmd(path, {"version": 2, "action": "resubmit", "data": old}, 422)
     assert set(problem["fields"]) == {"unit"}
+    await author.cmd(path, {"version": 2, "action": "resubmit", "data": data})
+    revised = await senior.get(f"/applications/{n}")
+    assert revised["history"][-1]["diff"] == {"unit": [["Дизайн"], ["Прод"]]}
 
 
 async def test_exact_lookup_both_details_change_after_preview_invalidates_token(env):
@@ -270,7 +275,7 @@ async def test_exact_lookup_both_details_change_after_preview_invalidates_token(
     )
 
 
-async def test_pending_draft_projects_renamed_department_without_filling_in_a_faculty(env):
+async def test_pending_draft_keeps_design_without_filling_in_a_faculty(env):
     author = await env.actor()
     boot = await author.enroll()
     path = "/registration/drafts/manual"
@@ -284,7 +289,7 @@ async def test_pending_draft_projects_renamed_department_without_filling_in_a_fa
         )
     )
     draft = await author.get(path)
-    assert draft["data"] == {**legacy, "unit": ["Прод"]}
+    assert draft["data"] == legacy
     saved = await env.scalar("SELECT data FROM registration_drafts WHERE user_id=?", author.uid)
     assert json.loads(saved) == legacy
     failure = await author.cmd(
@@ -439,7 +444,7 @@ async def test_media_tech_never_becomes_a_department(env, retired):
     senior, author, member = await env.actor("senior"), await env.actor(), await env.actor("member")
     initial = await author.enroll()
     departments = initial["config"]["departments"]
-    assert departments == ["Видеоотдел", "Фотоотдел", "Прод"]
+    assert departments == ["Фотоотдел", "Видеоотдел", "Прод", "Дизайн", "SMM", "VFX"]
     err = await senior.settings({"departments": [*departments, retired]}, 422)
     assert "departments" in err["fields"]
     assert (await senior.get("/settings"))["data"]["departments"] == departments

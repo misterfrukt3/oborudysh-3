@@ -135,8 +135,10 @@ function VisitSettings({
   )
 }
 function Receipt({ status }: { status: string }) {
-  const { go } = useApp()
+  const { b, go } = useApp()
   if (!status) return null
+  if (b.connected && status === 'waiting')
+    return <Notice>Сообщение в очереди на отправку в Telegram.</Notice>
   if (status === 'skipped') return <Notice>В выбранных разделах задач нет. Сводка пропущена.</Notice>
   if (status !== 'sent')
     return (
@@ -146,7 +148,9 @@ function Receipt({ status }: { status: string }) {
     )
   return (
     <Notice tone="success">
-      Сообщение появилось в личном чате учебного бота.{' '}
+      {b.connected
+        ? 'Сообщение доставлено в Telegram.'
+        : 'Сообщение появилось в личном чате учебного бота.'}{' '}
       <button className="textlink" type="button" onClick={() => go('inbox')}>
         Открыть уведомления
       </button>
@@ -182,7 +186,14 @@ function Preview({ personal, dirty = false }: { personal: boolean; dirty?: boole
         },
       },
     )
-    if (r) toast(r.status === 'sent' ? 'Опубликовано в учебном канале' : 'Проверь результат доставки')
+    if (r)
+      toast(
+        b.connected && r.status === 'waiting'
+          ? 'Сводка в очереди на публикацию'
+          : r.status === 'sent'
+            ? 'Опубликовано в учебном канале'
+            : 'Проверь результат доставки',
+      )
     approve(undefined)
   }
   const x = result.data
@@ -229,7 +240,7 @@ function Preview({ personal, dirty = false }: { personal: boolean; dirty?: boole
             {personal ? 'Получить сводку сейчас' : 'Отправить себе'}
           </Button>
           <Receipt status={status} />
-          {!personal && b.rights.senior && (
+          {!personal && b.rights.senior && (!b.connected || b.integrations?.work) && (
             <Button disabled={busy} kind="secondary" onClick={() => approve(x)}>
               Опубликовать в канал
             </Button>
@@ -241,7 +252,11 @@ function Preview({ personal, dirty = false }: { personal: boolean; dirty?: boole
       {confirm && (
         <Modal title="Опубликовать общую сводку?" close={() => approve(undefined)}>
           <div className="stack">
-            <Notice>Все администраторы увидят выпуск в учебном канале.</Notice>
+            <Notice>
+              {b.connected
+                ? 'Сводку увидят участники рабочего канала Telegram.'
+                : 'Все администраторы увидят выпуск в учебном канале.'}
+            </Notice>
             <Letter body={confirm} staff />
             <Button disabled={busy} onClick={publish}>
               Подтвердить публикацию

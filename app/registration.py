@@ -16,12 +16,15 @@ from .common import (
     differences,
     digest,
     field_errors,
+    fixture,
     hidden,
     iso,
+    level_name,
     names,
     note,
     only,
     packed,
+    participant_level,
     require_version,
     same,
     strings,
@@ -29,7 +32,7 @@ from .common import (
     validate,
     validate_draft,
 )
-from .directory import lookup, review_matches, row_token, save_profile
+from .directory import initial_name_match, lookup, review_matches, row_token, save_profile
 from .store import Context
 
 WAIT = 12 * 3600
@@ -71,9 +74,19 @@ def stage(c):
     return "manual", None, reason
 
 
+def form_config(c):
+    # A member can keep each of their verified communities in a profile edit.
+    # Do not publish names from other users' records to new applicants.
+    if not c.me["profile"]:
+        return c.cfg
+    orgs = json.loads(c.me["profile"]).get("org", [])
+    return {**c.cfg, "organizations": list(dict.fromkeys([*c.cfg["organizations"], *orgs]))}
+
+
 def public_config(c):
+    config = form_config(c)
     cfg = {
-        k: c.cfg[k]
+        k: config[k]
         for k in (
             "contacts",
             "fallback",
@@ -87,6 +100,14 @@ def public_config(c):
             "requireNote",
         )
     }
+    if c.links:
+        # A first installation has no operator contacts yet. The senior settings
+        # retain editable samples, but a member must not be sent to a sample account.
+        original = fixture("settings")
+        samples = {p["username"].casefold() for p in [original["fallback"], *original["contacts"]]}
+        cfg["contacts"] = [p for p in cfg["contacts"] if p["username"].casefold() not in samples]
+        if cfg["fallback"]["username"].casefold() in samples:
+            cfg["fallback"] = {"name": "Помощь", "username": ""}
     return {
         **cfg,
         "service": mode(c, "service"),
@@ -111,7 +132,9 @@ def bootstrap(c: Context):
         "rules": documents(c),
         "config": public_config(c),
         "matchReason": reason,
-        "match": {"data": row["data"], "token": row_token(row)} if row else None,
+        "match": {"data": row["data"], "token": row_token(row), "head": bool(row.get("head"))}
+        if row
+        else None,
         "application": card(c, current) if visible else None,
         "starts": starts(c),
         "needsConsent": needs_rules(c, c.uid),
@@ -194,6 +217,17 @@ def act(c, b):
         if not c.me["username"]:
             deny()
         data = validate(b.get("data"), c.cfg)
+        if s == "manual" and (match := initial_name_match(c, data)):
+            # Use only the verified source for the new profile. Form values cannot grant access.
+            c.sql(
+                "INSERT INTO directory_links(sheet_key,telegram_id) VALUES(?,?)",
+                match["key"],
+                c.me["telegram_id"],
+            )
+            save_profile(c, c.me, match["data"], row=match)
+            c.audit(c.uid, "Профиль подтверждён по нику и ФИО", {"level": match["data"]["level"]})
+            c.sql("DELETE FROM registration_drafts WHERE user_id=?", c.uid)
+            return {"version": c.me["version"] + 1, "status": "approved"}
         return submit(c, "registration", s, data)
     conflict("Переход недоступен. Проверь текущий шаг.")
 
@@ -292,7 +326,7 @@ def profile_change(c, b):
     latest_app = latest(c, c.uid)
     if latest_app and latest_app["status"] in ("pending", "correction"):
         conflict("Запрос уже отправлен. Открой его в профиле.")
-    data = validate(b.get("data"), c.cfg, change=True)
+    data = validate(b.get("data"), form_config(c), change=True)
     if not differences(current_units(json.loads(c.me["profile"])), data, PERSON):
         field_errors({"form": "Данные не изменились."})
     return submit(c, "change", "profile", data)
@@ -499,7 +533,7 @@ def resubmit(c, a, b):
         deny()
     check_draft(b, own_draft(c, f"application-{a['number']}", a["version"]))
     obj = card(c, a)
-    data = validate(current_units(b.get("data"), submitted=True), c.cfg, change=change)
+    data = validate(current_units(b.get("data"), submitted=True), form_config(c), change=change)
     explanation = note(b.get("explanation"))
     if units(explanation) > 2000:
         field_errors({"explanation": "Сократи пояснение до 2000 символов"})
@@ -572,8 +606,8 @@ def decide(c, a, b):
         else:
             if u["verified"] or not u["username"]:
                 conflict("Для подтверждения нужно актуальное имя пользователя Telegram.")
-            level = b.get("level")
-            if level not in c.cfg["levels"]:
+            level = participant_level(data["org"], b.get("level"))
+            if level not in c.cfg["levels"] or b.get("level", level) != level:
                 errors["level"] = "Выбери уровень доступа"
     else:
         only(b, "version", "action", "reason", "fields")
@@ -635,7 +669,7 @@ def decide(c, a, b):
     )
     message = f"Анкета №{n}. {label}."
     if action == "approve" and not change:
-        message += f" Уровень доступа — {level}."
+        message += f" Уровень доступа — {level_name(level)}."
     elif action != "approve":
         message += f" {reason}"
     c.notify(f"decision:{n}:{a['version']}", u["id"], message, f"application/{n}")

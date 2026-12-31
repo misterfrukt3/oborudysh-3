@@ -268,7 +268,9 @@ async function scenario(browser, engine, width, theme, kind) {
       await h1(expired, 'Привет, Анна!')
       await expired.close()
       for (const [role, grant, label] of [
-        ['admin', false, '11-администратор'],
+        ['manual', false, '11-допуск-ссф'],
+        ['admin', true, '11-администратор'],
+        ['senior', true, '11-старший'],
         ['tech', true, '12-медиа-тех'],
         ['head', true, '13-глава'],
       ]) {

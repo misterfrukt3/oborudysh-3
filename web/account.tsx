@@ -90,7 +90,7 @@ export function Access() {
         {b.me.staff !== 'none' && (
           <Tag>
             {staffName[b.me.staff]}
-            {b.me.mediaTech ? ' Media Tech' : ''}
+            {' Media Tech'}
           </Tag>
         )}
       </div>
@@ -191,6 +191,14 @@ export function Profile() {
   const { b, go, openHelp, send } = useApp()
   const active = b.application && ['pending', 'correction'].includes(b.application.status)
   const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
+  const inquiries = (
+    <Tile
+      icon={List}
+      label="Мои обращения"
+      caption={counts?.personal ? 'Есть новый ответ' : undefined}
+      action={() => go('talk/mine')}
+    />
+  )
   return (
     <div className="wide profile-227">
       <PageTitle title="Профиль" back />
@@ -207,7 +215,7 @@ export function Profile() {
             {b.rights.admin && (
               <p className="profile-staff">
                 {b.rights.senior ? 'Старший админ' : 'Админ'}
-                {b.me.mediaTech ? ' Media Tech' : ''}
+                {' Media Tech'}
               </p>
             )}
             {!active && b.me.profile?.org.includes('Media BMSTU') && !b.me.profile.unit?.length && (
@@ -229,13 +237,9 @@ export function Profile() {
         <section className="account-group profile-help">
           <h2>Помощь</h2>
           <div className="panel account-rows">
-            <Tile
-              icon={List}
-              label="Мои обращения"
-              caption={counts?.personal ? 'Есть новый ответ' : undefined}
-              action={() => go('talk/mine')}
-            />
+            {!!counts?.personal && inquiries}
             <Tile icon={MessageCircle} label="Задать вопрос" action={() => go('ask')} />
+            {!counts?.personal && inquiries}
             <Tile icon={HelpCircle} label="Помощь и правила" action={openHelp} />
           </div>
         </section>

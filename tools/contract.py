@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 25
 PILOT_VERSION = json.loads((OUTPUT.parents[1] / "package.json").read_text())["version"]
 T = {"type": "string"}
 INT = {"type": "integer"}
@@ -60,8 +60,6 @@ ROLE = enum(
     "me-head",
     "me-admin",
     "me-senior",
-    "me-tech",
-    "me-senior-tech",
     *json.loads((OUTPUT.parents[1] / "fixtures" / "actors.json").read_text()),
 )
 schemas = {
@@ -82,7 +80,7 @@ schemas = {
         fields={"type": "object", "additionalProperties": T},
     ),
     "Receipt": object_(
-        "ok", ok={"const": True}, number={"type": ["integer", "string"]}, version=INT, status=T
+        "ok", ok={"const": True}, number={"type": ["integer", "string"]}, version=INT, status=T, job=INT
     ),
     "Init": object_(
         "initData",
@@ -115,6 +113,7 @@ schemas = {
         data=ref("Data"),
         username=T,
         relation=T,
+        head=B,
         exact={**B, "description": "У строки совпал Telegram ID участника."},
         eligible={**B, "description": "Строку можно выбрать для привязки после проверки."},
         disabled={**B, "description": "Уровень неактивен. В data и diff его нет."},
@@ -201,10 +200,12 @@ schemas = {
         phoneRole=ROLE,
         training=object_(generation=T, offset=INT),
         demo=B,
+        connected=B,
+        integrations=object_(work=B, history=B, reports=B, directory=B),
         starts=L,
         needsConsent=B,
         config=object_(organizations=L, departments=L, faculties=L, squads=L, disabledOrgs=L, levels=L),
-        match={"anyOf": [object_("data token", data=ref("Data"), token=T), {"type": "null"}]},
+        match={"anyOf": [object_("data token", data=ref("Data"), token=T, head=B), {"type": "null"}]},
         inbox=array("Notification"),
         rules=array("Document"),
         application={"anyOf": [ref("Application"), {"type": "null"}]},
@@ -259,7 +260,6 @@ schemas = {
         ),
         staff=enum("none", "admin", "senior"),
         head=B,
-        mediaTech=B,
         reason=T,
         restriction=INT,
         check=INT,
@@ -393,6 +393,9 @@ schemas.update(
         "Confirm": object_("confirmed", confirmed=B),
         "Correction": object_("id amount reason", id=T, amount=INT, reason=T),
         "DeliveryCheck": object_("delivered", delivered=B),
+        "TransportCheck": object_(
+            "action attempts", action=enum("received", "retry", "discard"), attempts=INT, message=INT
+        ),
         "Generation": object_("generation", generation=INT),
         "Template": object_("data", data=OBJ),
         "Commands": object_("commands", commands=L),
@@ -414,6 +417,26 @@ schemas.update(
         "Projection": {**OBJ, "description": "Состав полей зависит от состояния и действующих прав."},
         "Collection": object_("items", items=ROWS),
         "VersionData": object_("version data", version=INT, data=OBJ),
+        "AlertSettings": object_(
+            "enabled channelHours seniorHours recipients",
+            enabled=B,
+            channelHours={**INT, "minimum": 1, "maximum": 720},
+            seniorHours={**INT, "minimum": 1, "maximum": 720},
+            recipients=IDS,
+        ),
+        "AlertUpdate": object_("version data", version=INT, data=ref("AlertSettings")),
+        "ReminderSettings": object_(
+            "version data alerts",
+            version=INT,
+            data=OBJ,
+            alerts=object_(
+                "version data team decisionHours",
+                version=INT,
+                data=ref("AlertSettings"),
+                decisionHours=INT,
+                team={"type": "array", "items": object_("id name", id=INT, name=T)},
+            ),
+        ),
         "NewRecord": object_("data", version=INT, data=OBJ),
         "File": object_(
             "file",
@@ -500,6 +523,7 @@ schemas.update(
             action=enum(
                 "edit",
                 "accept_offer",
+                "keep_time",
                 "cancel",
                 "approve",
                 "approve_take",
@@ -528,6 +552,7 @@ schemas.update(
             accept=B,
             invite=INT,
             options=ROWS,
+            teamUnavailable=B,
             index=INT,
         ),
         "StudioBlock": object_(
@@ -775,6 +800,26 @@ schemas.update(
             anonymous=B,
             route=T,
         ),
+        "TalkPhotos": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {"anyOf": [object_("upload", upload=INT), {**INT, "minimum": 1, "maximum": 6}]},
+            "description": "Ссылки на собственные загрузки. Числа 1–6 обозначают учебные образцы.",
+        },
+        "TalkUpload": {
+            "anyOf": [
+                object_(
+                    "image",
+                    image={**T, "maxLength": 1900000, "pattern": "^data:image/(jpeg|png);base64,"},
+                    booking=INT,
+                    thread=INT,
+                    private=B,
+                    broadcast=B,
+                ),
+                object_("remove", remove={**IDS, "minItems": 1, "maxItems": 5}),
+            ]
+        },
+        "TalkPhoto": object_(image=T, sample=INT, delivered=NSTR, expires=NSTR),
         "Question": object_(
             "topic",
             topic=T,
@@ -783,7 +828,7 @@ schemas.update(
             subject=NINT,
             related=NINT,
             confirm=B,
-            photos={"type": "array"},
+            photos=ref("TalkPhotos"),
         ),
         "DialogAction": object_(
             "action",
@@ -807,7 +852,7 @@ schemas.update(
             to=INT,
             solved=B,
             comment=T,
-            photos={"type": "array"},
+            photos=ref("TalkPhotos"),
         ),
         "BotAction": object_(
             "action",
@@ -817,10 +862,12 @@ schemas.update(
             confirm=B,
             text=T,
             data=ref("Question"),
+            photos=ref("TalkPhotos"),
+            reply=NINT,
         ),
-        "Broadcast": object_(text=T, mode=T, filters=OBJ, excluded=IDS, photos={"type": "array"}),
+        "Broadcast": object_(text=T, mode=T, filters=OBJ, excluded=IDS, photos=ref("TalkPhotos")),
         "BroadcastAction": object_(
-            "action version", action=enum("send", "retry"), confirm=B, version=INT
+            "action version", action=enum("send", "retry"), confirm=B, version=INT, retryIds=IDS
         ),
         "Messages": object_("messages", messages=ROWS),
         "Digest": object_("title items", title=T, day=T, items=ROWS, token=T, route=T, empty=B, skip=B),
@@ -1080,7 +1127,7 @@ post(
     "Без заголовка X-Training-Session. Вход проверяется по личному сеансу. self возвращает личный профиль. "
     "expired проверяет отказ во входе. Указать found=true можно только у missing. "
     "Роли me-* действуют в своём профиле до смены роли или завершения сеанса. "
-    "me-tech и me-senior-tech включают Media Tech у админа и старшего админа. "
+    "Media Tech действует у обоих типов администраторов. "
     "При смене роли предыдущий ключ этого окна теряет силу. "
     "Для примерки и работы в учебной базе передавай ключ в X-Training-Session вместе с личным сеансом на каждом запросе, кроме session и test-roles.",
     "RoleSession",
@@ -1373,7 +1420,17 @@ post(
     "BotAction",
     "open ничего не отправляет. Вопрос и продолжение из чата подтверждаются явно.",
 )
-get("talk/photo/{photo}", "Открыть образец вложения диалога", DIALOG)
+post(
+    "talk/photos",
+    "Загрузить фото или убрать его из черновика",
+    SESSION,
+    "TalkUpload",
+    "Один снимок до 2 МиБ на запрос. Для брони укажи booking, для существующего обращения thread. "
+    "Для нового обращения оба номера отсутствуют. Черновик видит только отправитель.",
+)
+get("talk/photos/{photo}", "Посмотреть своё фото до отправки", SESSION, "TalkPhoto")
+get("talk/photo/{photo}", "Открыть фото переписки с проверкой доступа", DIALOG, "TalkPhoto")
+get("talk/photo/{photo}/preview", "Показать миниатюру доступного снимка", DIALOG, "TalkPhoto")
 get("talk/broadcasts", "Фильтры и история учебных рассылок", SENIOR)
 post("talk/broadcasts", "Подготовить предпросмотр рассылки", SENIOR, "Broadcast")
 get(
@@ -1438,8 +1495,9 @@ post(
 )
 get("reports/channel", "Учебный рабочий канал и история", ADMIN, "Messages")
 get("reports/card/{number}", "Проверить актуальность карточки брони в канале", ADMIN)
-get("reports/reminders", "Общие напоминания и шаблоны", SENIOR, "VersionData")
+get("reports/reminders", "Общие напоминания и шаблоны", SENIOR, "ReminderSettings")
 put("reports/reminders", "Обновить общие напоминания", SENIOR)
+put("reports/alerts", "Настроить поиск куратора выдачи и адресатов", SENIOR, "AlertUpdate")
 post("reports/template", "Проверить шаблон в личной очереди", SENIOR, "Template")
 get("reports/scores", "Журнал и ставки баллов", SENIOR)
 put("reports/rates", "Изменить ставки для новых событий", SENIOR)
@@ -1454,6 +1512,7 @@ get(
 )
 get("reports/deliveries", "Проблемы и история доставки", SENIOR)
 post("reports/deliveries/{part}", "Подтвердить результат доставки части", SENIOR, "DeliveryCheck")
+post("reports/transport/{part}", "Сверить неподтверждённую отправку Telegram", SENIOR, "TransportCheck")
 post("reports/remove-card/{number}", "Убрать карточку из учебного канала", SENIOR, "Generation")
 get("reports/stats", "Параметры фильтров статистики", SENIOR)
 for suffix in ("", "/{previousFrom}/{previousTo}"):

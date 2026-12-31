@@ -591,3 +591,89 @@
     font-size: 20px;
   }
 }
+
+/* Attachments stay in the conversation, including inside the narrow desktop pane. */
+.tk-upload,
+.tk-pending,
+.tk-expanded,
+.tk-viewport {
+  min-width: 0;
+  max-width: 100%;
+}
+.tk-upload input[hidden] {
+  display: none;
+}
+.tk-upload > summary {
+  font-size: 14px;
+}
+.tk-upload > summary svg {
+  flex-shrink: 0;
+}
+.tk-upload .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tk-upload .toolbar .button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding-inline: 12px;
+}
+.tk-pending {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  max-width: 150px;
+}
+.tk-pending .simple {
+  min-height: 44px;
+  width: 100%;
+  justify-content: center;
+  font-size: 13px;
+  padding: 4px;
+}
+.tk-thumbnail,
+.tk-placeholder {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4/3;
+  object-fit: cover;
+  width: 100%;
+  min-width: 0;
+  border-radius: 10px;
+}
+.tk-placeholder {
+  min-width: min(96px, 100%);
+  min-height: 70px;
+  background: var(--soft);
+  color: var(--accent);
+}
+.tk-viewport {
+  overflow: auto;
+  border-radius: 12px;
+  max-height: min(62vh, 600px);
+  overscroll-behavior: contain;
+}
+.tk-viewport img {
+  display: block;
+  width: 100%;
+  max-height: min(62vh, 600px);
+  object-fit: contain;
+}
+.tk-viewport[data-zoomed='true'] img {
+  width: auto;
+  min-width: 185%;
+  height: auto;
+  max-height: none;
+  max-width: none;
+}
+@media (pointer: fine) and (hover: hover) {
+  .tk-upload .tk-camera {
+    display: none;
+  }
+}
+.tk-expanded .simple {
+  min-height: 44px;
+}

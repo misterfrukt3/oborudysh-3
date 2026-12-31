@@ -1,6 +1,7 @@
+import type { DraftPhoto } from './talk-photos'
 import { tabStorage } from './tabStorage'
 import samples from '../fixtures/talk_samples.json'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Camera, Cable, BatteryCharging, Lightbulb, Image, Mic2, Clapperboard, Check } from 'lucide-react'
 import { Loading, Modal, Notice, useApp, useLoad } from './ui'
 
@@ -61,6 +62,7 @@ export type Card = {
   match?: string
 }
 export type Conversation = Card & {
+  photosEnabled: boolean
   version: number
   messages: Message[]
   earlier: boolean
@@ -79,7 +81,8 @@ export type BotView = {
     title: string
     at: string
     route?: string
-    photos?: number[]
+    photos?: DraftPhoto[]
+    photosExpired?: boolean
     canReply?: boolean
     number?: number
   }[]
@@ -100,6 +103,8 @@ export const delivery: Record<string, string> = {
   sending: 'Доставка в очереди',
   retry: 'Повторим доставку',
   expired: 'Срок хранения истёк',
+  lost: 'Загрузка не удалась. Отправь фото заново',
+  review: 'Доставку нужно проверить',
 }
 export function readLocal<T>(key: string, fallback: T): T {
   try {
@@ -234,24 +239,34 @@ export function Picker({
     </details>
   )
 }
+type Picture = { sample?: number; image?: string }
 export function Photo({ item }: { item: Sample }) {
-  const { b } = useApp()
   const [open, show] = useState(false)
-  const path = '/talk/photo/' + item.id
-  const snap = useLoad<{ sample: number; expires: string | null }>(item.available ? path : null, b.revision)
+  const [visible, setVisible] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!root.current || !item.available) return
+    if (!('IntersectionObserver' in window)) {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), {
+      rootMargin: '150px',
+    })
+    observer.observe(root.current)
+    return () => observer.disconnect()
+  }, [item.available])
   return (
-    <div className="tk-attachment">
-      <button
-        type="button"
-        className="tk-sample"
-        disabled={!snap.data || !item.available}
-        onClick={() => show(true)}
-        aria-label={'Открыть фото ' + item.slot}
-      >
-        {snap.data && item.available ? <SampleTile sample={snap.data.sample} /> : <Image size={22} />}
-      </button>
+    <div className="tk-attachment" ref={root}>
+      {visible && item.available ? (
+        <Preview item={item} open={() => show(true)} />
+      ) : (
+        <span className="tk-placeholder">
+          <Image size={22} />
+        </span>
+      )}
       <small>
-        {item.slot} · {snap.error ? 'Недоступно' : delivery[item.status]}
+        {item.slot} · {item.status === 'sent' ? 'Фото доступно' : delivery[item.status]}
       </small>
       {open && item.available && (
         <Modal title={'Снимок ' + item.slot} close={() => show(false)}>
@@ -261,14 +276,54 @@ export function Photo({ item }: { item: Sample }) {
     </div>
   )
 }
+function Preview({ item, open }: { item: Sample; open: () => void }) {
+  const snap = useLoad<Picture>('/talk/photo/' + item.id + '/preview', item.status)
+  if (snap.error)
+    return (
+      <button type="button" className="simple" onClick={snap.retry}>
+        Загрузить снова
+      </button>
+    )
+  return (
+    <button
+      type="button"
+      className="tk-sample"
+      disabled={!snap.data}
+      onClick={open}
+      aria-label={'Открыть фото ' + item.slot}
+    >
+      {snap.data?.image ? (
+        <img className="tk-thumbnail" src={snap.data.image} alt="" />
+      ) : snap.data?.sample ? (
+        <SampleTile sample={snap.data.sample} />
+      ) : (
+        <span className="tk-placeholder">
+          <Image size={22} />
+        </span>
+      )}
+    </button>
+  )
+}
 function FullPhoto({ id }: { id: number }) {
   const { b } = useApp()
-  const snap = useLoad<{ sample: number }>('/talk/photo/' + id, b.revision)
+  const [zoom, setZoom] = useState(false)
+  const snap = useLoad<Picture>('/talk/photo/' + id, b.revision)
   if (!snap.data) return <Loading error={snap.error} retry={snap.retry} />
   return (
-    <div className="tk-expanded">
-      <SampleTile sample={snap.data.sample} />
-      <Notice>Учебная фотография из переписки. Для сдачи техники или студии нужен отдельный снимок.</Notice>
+    <div className="tk-expanded stack tight">
+      {snap.data.image ? (
+        <>
+          <div className="tk-viewport" data-zoomed={zoom}>
+            <img src={snap.data.image} alt="Фото из переписки" />
+          </div>
+          <button type="button" className="simple" aria-pressed={zoom} onClick={() => setZoom(!zoom)}>
+            {zoom ? 'Показать целиком' : 'Увеличить'}
+          </button>
+        </>
+      ) : snap.data.sample ? (
+        <SampleTile sample={snap.data.sample} />
+      ) : null}
+      <Notice>Для сдачи техники или студии нужен отдельный снимок.</Notice>
     </div>
   )
 }

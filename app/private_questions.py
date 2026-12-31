@@ -1,10 +1,12 @@
 """Invited private chats only. Nothing typed outside an explicit draft enters the staff inbox."""
 
+import asyncio
+import io
 import json
 import re
 import secrets
 
-from . import talk, talk_core
+from . import talk, talk_core, talk_media
 from .common import Problem, fixture, limited, packed, units
 from .store import create_user
 
@@ -37,7 +39,35 @@ def callback(update, bot_id):
     return q
 
 
+def _discard_photos(c, data, tid):
+    ids = [p["upload"] for p in data.get("photos", []) if isinstance(p, dict)]
+    if ids:
+        c.sql(
+            """DELETE FROM talk_media WHERE photo IS NULL AND
+               owner=(SELECT id FROM users WHERE telegram_id=?)
+               AND id IN (SELECT value FROM json_each(?))""",
+            tid,
+            packed(ids),
+        )
+    data["photos"] = []
+
+
+def retire_discarded(c):
+    # A previous attempt can be awaiting retry when the draft is cancelled or
+    # the conversation becomes inaccessible. Keep uncertain receipts for review.
+    if c.sql(
+        """UPDATE bot_delivery AS d SET status='skipped',error='Ответ больше не требуется'
+           WHERE d.status='waiting' AND d.kind='question' AND EXISTS (
+               SELECT 1 FROM telegram_question_queue q
+               WHERE q.id=json_extract(d.body,'$.id') AND q.telegram_id=d.chat
+                 AND q.discarded IS NOT NULL AND q.delivered IS NULL)"""
+    ).rowcount:
+        c.changed()
+
+
 def expire(c):
+    for row in c.all("SELECT telegram_id,data FROM telegram_question_draft WHERE expires<=?", c.wall):
+        _discard_photos(c, json.loads(row["data"]), row["telegram_id"])
     c.sql("DELETE FROM telegram_question_draft WHERE expires<=?", c.wall)
     # A newer form invalidates pending buttons and keeps them out of the way of final answers.
     c.sql(
@@ -46,9 +76,85 @@ def expire(c):
              (SELECT 1 FROM telegram_question_draft d WHERE d.telegram_id=q.telegram_id AND d.nonce=q.nonce)""",
         c.wall,
     )
+    retire_discarded(c)
 
 
-def receive(c, update, bot_id):
+def photo_intent(c, update, bot_id):
+    """Only download for a live, named private draft. Recheck its nonce on commit."""
+    m = update.message
+    if (
+        not m
+        or not getattr(m, "photo", None)
+        or not m.from_user
+        or m.from_user.is_bot
+        or m.chat.type != "private"
+        or m.from_user.id != m.chat.id
+        or not talk_media.enabled(c)
+        or any(
+            getattr(m, k, None)
+            for k in (
+                "forward_origin",
+                "forward_from_chat",
+                "forward_date",
+                "forward_sender_name",
+                "forward_from",
+                "sender_chat",
+                "business_connection_id",
+                "sender_business_bot",
+                "via_bot",
+                "edit_date",
+                "guest_query_id",
+            )
+        )
+        or c.one(
+            "SELECT 1 FROM telegram_inbox WHERE bot_id=? AND update_id=?", bot_id, update.update_id
+        )
+        or not c.one("SELECT 1 FROM test_owner WHERE bot_id=?", bot_id)
+    ):
+        return None
+    row = c.one(
+        """SELECT d.nonce,d.data FROM telegram_question_draft d JOIN test_guests USING(telegram_id)
+           WHERE d.telegram_id=? AND d.expires>?""",
+        m.chat.id,
+        c.wall,
+    )
+    if not row:
+        return None
+    data = json.loads(row["data"])
+    if (
+        data["step"] != "write"
+        or data.get("anonymous") is not False
+        or len(data.get("photos", [])) >= 5
+    ):
+        return None
+    return row["nonce"]
+
+
+class _PhotoBuffer(io.BytesIO):
+    def write(self, block):
+        if self.tell() + len(block) > talk_media.RAW_LIMIT:
+            raise ValueError("Photo limit")
+        return super().write(block)
+
+
+async def download(bot, store, update):
+    nonce = await store.snapshot(photo_intent, update, bot.id)
+    if not nonce:
+        return None
+    photo = update.message.photo[-1]
+    if (getattr(photo, "file_size", None) or 0) > talk_media.RAW_LIMIT:
+        return nonce, b""
+    try:
+        with _PhotoBuffer() as buf:
+            async with asyncio.timeout(12):
+                await bot.download(photo.file_id, destination=buf, timeout=10)
+            return nonce, buf.getvalue()
+    except Exception:
+        # Never put a Bot API exception, URL or file identifier in a reply or the database.
+        return nonce, b""
+
+
+def receive(c, update, bot_id, photo=None, *, examples=True):
     """Run in the update/offset transaction. Keep neither the SDK object nor the chat transcript."""
     q = callback(update, bot_id)
     m = update.message
@@ -98,6 +204,7 @@ def receive(c, update, bot_id):
         )
 
     def clear(message, buttons=(OPEN, ASK)):
+        _discard_photos(c, data, tid)
         c.sql("DELETE FROM telegram_question_draft WHERE telegram_id=?", tid)
         queue(message, buttons)
 
@@ -159,7 +266,8 @@ def receive(c, update, bot_id):
                 "Список тем или получатели изменились. Вопрос не отправлен. "
                 "Текст и снимки остаются в черновике. Выбери тему и способ отправки заново."
                 if reset
-                else "Выбери тему вопроса. В тесте используй только вымышленные данные."
+                else "Выбери тему вопроса."
+                + (" В тесте используй только вымышленные данные." if examples else "")
             ),
             [(t["title"], f"topic:{i}") for i, t in enumerate(categories)],
         )
@@ -185,7 +293,7 @@ def receive(c, update, bot_id):
         lines.append(f"Текст · {units(body)} / 1600.")
         options = []
         if pictures:
-            lines.append("Учебные снимки · " + ", ".join(SAMPLES[i - 1] for i in pictures) + ".")
+            lines.append(f"Прикреплено фото · {len(pictures)} из 5.")
         if body or pictures:
             lines.append("Проверь последнее сообщение. Новое сообщение заменит текст черновика.")
             options.append(("Отправить ответ" if reply else "Отправить вопрос", "send"))
@@ -193,6 +301,8 @@ def receive(c, update, bot_id):
             lines.append("Напиши сообщение одним текстом. Для выхода отправь /cancel.")
         if not anonymous:
             if len(pictures) < 5:
+                lines.append("Фото можно отправить прямо сюда. До 5 снимков, каждый до 10 МБ.")
+            if examples and len(pictures) < 5:
                 options.append(("Добавить учебный снимок", "photos"))
             if pictures:
                 options.append(("Убрать снимки", "remove"))
@@ -259,33 +369,59 @@ def receive(c, update, bot_id):
     if action in ("named", "anonymous"):
         data["anonymous"] = action == "anonymous"
         if data["anonymous"]:
-            data["photos"] = []
+            _discard_photos(c, data, tid)
         preview()
         return
-    if action == "photos":
+    if examples and action == "photos":
         form(
             "photos",
             "Выбери вымышленный снимок вместо личной фотографии.",
             [(name, f"sample:{i}") for i, name in enumerate(SAMPLES, 1)] + [("Назад", "back")],
         )
         return
-    if action.startswith("sample:"):
+    if examples and action.startswith("sample:"):
         data["photos"].append(int(action.split(":")[1]))
         preview()
         return
     if action in ("remove", "back"):
         if action == "remove":
-            data["photos"] = []
+            _discard_photos(c, data, tid)
         preview()
         return
     if action == "send":
         submit(c, data, clear, preview)
         return
+    if m and getattr(m, "photo", None):
+        if data["anonymous"]:
+            preview("В анонимной переписке нельзя прикладывать фото.")
+            return
+        if not talk_media.enabled(c):
+            preview("Канал вложений отключён. Пока можно отправить только текст.")
+            return
+        if len(data.get("photos", [])) >= 5:
+            preview("Уже прикреплено пять снимков. Новый снимок не добавлен.")
+            return
+        if not photo or photo[0] != saved["nonce"] or not photo[1]:
+            preview("Не удалось получить фото. Проверь размер и пришли снимок ещё раз.")
+            return
+        body = getattr(m, "caption", None)
+        try:
+            if body:
+                body = limited(body, 1600, "text", required=True, multiline=True)
+            upload = talk_media.upload_bot(c, photo[1], number=data.get("reply"))
+        except Problem as exc:
+            preview(next(iter((exc.fields or {}).values()), exc.message) + " Снимок не добавлен.")
+            return
+        if body:
+            data["text"] = body
+        data.setdefault("photos", []).append({"upload": upload})
+        preview()
+        return
     if not text:
         preview(
             "В анонимной переписке нельзя прикладывать фото."
             if data["anonymous"]
-            else "Личные файлы не принимаются. Можно выбрать учебный снимок."
+            else "Пришли текст или изображение как фото, без файла."
         )
         return
     try:
@@ -371,6 +507,7 @@ def recheck_roster(c, row, content):
     ):
         return content
     content = {"message": ROSTER_CHANGED, "buttons": [OPEN, ASK]}
+    _discard_photos(c, data, tid)
     c.sql("DELETE FROM telegram_question_draft WHERE telegram_id=?", tid)
     c.sql(
         "UPDATE telegram_question_queue SET prompt=?,nonce=NULL WHERE id=?", packed(content), row["id"]
@@ -433,6 +570,14 @@ def next_prompt(c):
 
 
 def result(c, jid, state, delay=0):
+    if state == "sent" and c.links:
+        c.sql(
+            """UPDATE talk_delivery SET delivered=? WHERE id=(
+              SELECT delivery FROM telegram_question_queue WHERE id=?) AND delivered IS NULL""",
+            c.now,
+            jid,
+        )
+        c.changed()
     if state == "retry":
         c.sql(
             """UPDATE telegram_question_queue
@@ -450,3 +595,5 @@ def result(c, jid, state, delay=0):
             None if state == "sent" else c.wall,
             jid,
         )
+        if state == "discard":
+            retire_discarded(c)

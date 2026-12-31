@@ -810,10 +810,15 @@ summary > span:not(.glyph) {
 }
 .intro .welcome {
   min-height: auto;
-  gap: 13px;
+  gap: 12px;
+}
+.intro .welcome > p {
+  font-size: clamp(14px, 4vw, 17px);
+  line-height: 1.45;
+  font-weight: 470;
 }
 .intro h1 {
-  font-size: clamp(30px, 8.5vw, 41px);
+  font-size: clamp(30px, 9vw, 43px);
 }
 .rental-glossary {
   font-size: 15px;
@@ -843,10 +848,11 @@ summary > span:not(.glyph) {
 .sticky-action > .button {
   width: 100%;
 }
-.intro-button,
+.intro .intro-button,
 .intro-actions .button,
 .sticky-action .button.primary {
   font-size: 16px;
+  font-weight: 680;
   min-height: 54px;
 }
 .progress {
@@ -1052,7 +1058,8 @@ dd {
   .intro .sheet {
     border-radius: 23px 23px 0 0;
   }
-  .intro .welcome {
+  .intro .welcome,
+  .intro .welcome > p {
     font-size: 14px;
     gap: 8px;
   }

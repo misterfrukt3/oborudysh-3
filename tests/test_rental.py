@@ -270,7 +270,8 @@ async def test_cart_delete_replay_cannot_clear_a_newer_shoot_or_restore_a_delete
 
 async def test_levels_draft_tombstone_kit_owner_and_emoji_limit(env):
     m, a, h = await asyncio.gather(*(env.actor(x) for x in ("member", "admin", "head")))
-    await reserve(a, order(items={"15": 1}, responsible=True), 403)
+    # Both staff roles now have access to special equipment without a second switch.
+    await reserve(a, order(day=TUE, items={"15": 1}))
     await reserve(m, order(items={"15": 1}, responsible=True), 403)
     await reserve(h, order(items={"15": 1}))
     await reserve(m, order(note="🎥" * 201), 422)

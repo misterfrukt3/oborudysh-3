@@ -146,6 +146,7 @@ export type Matches = {
     key: string
     username: string
     data: PersonData
+    head?: boolean
     relation: string
     disabled: boolean
     eligible: boolean
@@ -214,6 +215,7 @@ export type SyncReport = {
 export type Draft = { version: number; baseVersion: number; previousBase?: number; data: PersonData | null }
 export type Receipt = {
   ok: true
+  job?: number
   version?: number
   number?: number
   error?: string | null
@@ -238,11 +240,13 @@ export type Boot = {
   rules: Rule[]
   needsConsent: boolean
   matchReason: string | null
-  match: { token: string; data: PersonData } | null
+  match: { token: string; data: PersonData; head?: boolean } | null
   config: PublicConfig
   now: string
   revision: number
   demo: boolean
+  connected?: boolean
+  integrations?: { work: boolean; history: boolean; reports: boolean; directory: boolean }
   training?: { generation: string; offset: number }
   inbox: { id: number; message: string; at: string; route: string }[]
 }

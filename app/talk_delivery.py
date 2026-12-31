@@ -1,10 +1,10 @@
-"""Private, local test channels. No Telegram bot, shared outbox, filesystem or network transport."""
+"""Access, retention, private message queue and local delivery. Network I/O is handled separately."""
 
 import calendar
 import json
 from datetime import datetime, timedelta, timezone
 
-from . import access
+from . import access, broadcast_media, talk_media
 from .booking_core import booking_label
 from .common import hidden, iso
 from .talk_core import assigned, closed_at, config, public_id, route, staff_access, thread
@@ -16,22 +16,23 @@ def fault(c, channel, target):
     return bool(c.one("SELECT 1 FROM talk_faults WHERE channel=? AND target IN (?,0)", channel, target))
 
 
-def attach(c, message, samples):
-    for slot, sample in enumerate(samples, 1):
+def attach(c, message, photos, t=None, *, private=False, initial=False):
+    for slot, item in enumerate(photos, 1):
+        n = public_id(c, "photo")
         c.sql(
             "INSERT INTO talk_photos(id,message,slot,sample) VALUES(?,?,?,?)",
-            public_id(c, "photo"),
+            n,
             message,
             slot,
-            sample,
+            item if type(item) is int else None,
         )
+        if isinstance(item, dict):
+            talk_media.bind(c, item["upload"], n, t, private=private, initial=initial)
 
 
 def expiration(c, t, b):
-    if b and b["status"] == "problem":
-        return None
     stamp = closed_at(t, b)
-    if not stamp:
+    if not stamp or talk_media.unresolved(c, b["id"] if b else t["related"]):
         return None
     at = datetime.fromtimestamp(stamp, MSK)
     months = config(c)["chatMonths" if b else "appealMonths"]
@@ -53,7 +54,7 @@ def expire_media(c, t, b):
     return False
 
 
-def photo(c, n):
+def photo(c, n, *, preview=False):
     access.allow(c, "session")
     row = c.one(
         """SELECT p.*,m.thread,m.private,m.sender FROM talk_photos p
@@ -73,7 +74,25 @@ def photo(c, n):
         or (not row["delivered"] and row["sender"] != c.uid)
     ):
         hidden()
-    return {"sample": row["sample"], "delivered": iso(row["delivered"]), "expires": iso(expires)}
+    result = {"delivered": iso(row["delivered"]), "expires": iso(expires)}
+    if row["sample"] is not None:
+        return {**result, "sample": row["sample"]}
+    item = c.one(
+        """SELECT * FROM talk_media WHERE photo=? AND owner=? AND private=?
+           AND booking IS ? AND thread IS ?""",
+        n,
+        row["sender"],
+        row["private"],
+        t["booking_id"],
+        None if b else t["id"],
+    )
+    if not item or item["state"] == "lost":
+        hidden()
+    if item["state"] == "stored":
+        from .talk_channel import Remote
+
+        return Remote.from_row(item, preview, result)
+    return {**result, "image": talk_media.data_uri(item["picture"], preview)}
 
 
 def queue(c, t, body, *, author=False, message=None, key=None, to=None):
@@ -135,7 +154,7 @@ def permitted(c, t, d):
 
 def tick(c):
     """Retry each local recipient and fixture independently, even during a maintenance window."""
-    changed = False
+    changed = talk_media.prune(c)
     for d in c.all(
         """SELECT * FROM talk_delivery WHERE delivered IS NULL
                       AND (recipient IS NOT NULL OR event_key LIKE 'invite:%')
@@ -150,6 +169,14 @@ def tick(c):
             c.sql("DELETE FROM talk_delivery WHERE id=?", d["id"])
             changed = True
             continue
+        if c.links:
+            from .bot_queue import conversation
+
+            if allowed:
+                conversation(c, d)
+            # Move this row out of the first batch. Permission is checked again on every attempt.
+            c.sql("UPDATE talk_delivery SET next_attempt=? WHERE id=?", c.now + 300, d["id"])
+            continue
         ok = allowed and not fault(c, "bot", d["recipient"])
         c.sql(
             "UPDATE talk_delivery SET attempts=attempts+1,next_attempt=?,delivered=? WHERE id=?",
@@ -160,7 +187,9 @@ def tick(c):
         changed = changed or ok or not d["attempts"]
     for row in c.all(
         """SELECT p.*,m.thread FROM talk_photos p JOIN talk_messages m ON p.message=m.id
+                        LEFT JOIN talk_media a ON a.photo=p.id
                         WHERE p.removed IS NULL AND p.delivered IS NULL AND p.next_attempt<=?
+                        AND a.channel IS NULL AND (p.sample IS NOT NULL OR a.picture IS NOT NULL)
                         ORDER BY p.next_attempt,p.id LIMIT 200""",
         c.now,
     ):
@@ -174,7 +203,8 @@ def tick(c):
         changed = changed or ok or not row["attempts"]
     for t in c.all("""SELECT DISTINCT t.* FROM talk_threads t JOIN talk_messages m ON m.thread=t.id
                    JOIN talk_photos p ON p.message=m.id LEFT JOIN bookings b ON t.booking_id=b.id
-                   WHERE p.removed IS NULL AND (t.closed IS NOT NULL OR b.closed_at IS NOT NULL)"""):
+                   WHERE p.removed IS NULL AND (t.closed IS NOT NULL OR b.closed_at IS NOT NULL
+                     OR b.status IN ('closed','expired','declined','cancelled'))"""):
         b = c.one("SELECT * FROM bookings WHERE id=?", t["booking_id"]) if t["booking_id"] else None
         changed = expire_media(c, t, b) or changed
     if changed:
@@ -206,12 +236,20 @@ def inbox(c):
             break
     if access.rights(c)["member"]:
         for row in c.all(
-            """SELECT b.data,r.delivered FROM talk_recipients r
+            """SELECT b.id,b.actor,b.data,r.delivered FROM talk_recipients r
                          JOIN talk_broadcasts b ON b.id=r.batch WHERE r.recipient=?
                          AND r.delivered IS NOT NULL ORDER BY r.delivered DESC LIMIT 20""",
             c.uid,
         ):
             data = json.loads(row["data"])
-            items.append({"title": data["text"], "photos": data["photos"], "at": iso(row["delivered"])})
+            visible = broadcast_media.available(c, data["photos"], row["actor"], row["id"])
+            items.append(
+                {
+                    "title": data["text"],
+                    "photos": data["photos"] if visible else [],
+                    "at": iso(row["delivered"]),
+                    **({} if visible else {"photosExpired": True}),
+                }
+            )
     items.sort(key=lambda i: i["at"], reverse=True)
     return {"items": items, "actions": ["Открыть Оборудыш", "Задать вопрос"]}

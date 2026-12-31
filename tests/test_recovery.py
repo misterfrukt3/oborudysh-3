@@ -206,7 +206,7 @@ def test_racing_destination_is_not_replaced(pilot, monkeypatch):
         "DROP INDEX session_time",
         "CREATE TRIGGER surprise AFTER DELETE ON sessions BEGIN SELECT 1; END",
         "INSERT INTO test_guests VALUES (71,1,'match')",
-        "INSERT INTO sessions VALUES ('sample',1,'sample',10,'tg:cookie')",
+        "INSERT INTO sessions(hash,user_id,csrf_hash,expires,transport) VALUES ('sample',1,'sample',10,'tg:cookie')",
         "INSERT INTO desk_watch(user_id,created) VALUES(999,1)",
         "DELETE FROM settings",
         "UPDATE settings SET data='{'",

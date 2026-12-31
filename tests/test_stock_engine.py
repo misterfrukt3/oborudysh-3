@@ -205,10 +205,10 @@ def test_loan_correction_reserved_until_exact_deadline(exercise):
     [
         ("member", True, False, False),
         ("manual", False, False, False),
-        ("tech", False, True, False),
-        ("head", False, True, False),
-        ("admin", False, False, False),
-        ("senior", True, False, True),
+        ("tech", True, True, True),
+        ("head", True, True, False),
+        ("admin", True, True, True),
+        ("senior", True, True, True),
     ],
 )
 def test_responsible_only_extends_current_order(exercise, role, normal, special, senior):

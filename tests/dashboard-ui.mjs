@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { chromium, webkit } from 'playwright'
+import { checkOverview } from './home-overview-ui.mjs'
 
 const site = new URL(process.env.BASE_URL)
 assert(site.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(site.hostname))
@@ -302,6 +303,7 @@ try {
     [1280, 820],
   ])
     for (const theme of ['dark', 'light']) await exercise(w, h, theme, counts)
+  await checkOverview(browser)
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

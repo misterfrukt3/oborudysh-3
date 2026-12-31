@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronRight, Clock3, Mail, TriangleAlert } from 'lucide-react'
 import { Button, date, Loading, Modal, Notice, Submit, Tag, useApp, useLoad } from './ui'
-import { asError, read } from './api'
+import { asError, read, tg } from './api'
 import { Choices, day, dayText, Restore, Screen, useSelection } from './reports-common'
 
 export type Item = {
@@ -38,6 +38,7 @@ export type Message = {
 }
 type Sent = { id: number; at: string; type: string; part: number; body: Message }
 type Card = {
+  telegram?: string
   number: number
   version: number
   current?: boolean
@@ -77,6 +78,11 @@ function CardBody({ card: x, stale }: { card: Card; stale?: boolean }) {
         <Notice key={x}>{x}</Notice>
       ))}
       <div className="rp-actions">
+        {x.telegram && tg?.openTelegramLink && (
+          <Button kind="secondary" onClick={() => tg?.openTelegramLink?.(x.telegram!)}>
+            В рабочем канале
+          </Button>
+        )}
         <Button onClick={() => go(x.body.route)}>Открыть заявку</Button>
         <Button kind="secondary" onClick={() => go(x.body.work)}>
           Выдача и приём
@@ -284,7 +290,11 @@ export function Inbox() {
         ) : null
       }
     >
-      <p className="muted">Личный чат учебного бота. Все сообщения остаются на стенде.</p>
+      <p className="muted">
+        {b.connected
+          ? 'Уведомления, доставленные в Telegram.'
+          : 'Личный чат учебного бота. Все сообщения остаются на стенде.'}
+      </p>
       {q.data ? (
         <Restore name="inbox">
           <Messages messages={q.data.messages} />

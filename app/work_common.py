@@ -226,13 +226,20 @@ def allowed(c, row, action):
             conflict("Предложение уже не действует.")
         if action in ("withdraw", "refuse"):
             return
-        if c.one("SELECT 1 FROM schedule_offers WHERE booking_id=?", row["id"]) or d.get("reconfirm"):
-            conflict("Сначала согласуйте новое время и назначения.")
+        if c.one("SELECT 1 FROM schedule_offers WHERE booking_id=?", row["id"]):
+            conflict("В карточке заявки согласуйте перенос или договоритесь оставить исходное время.")
+        if d.get("reconfirm"):
+            conflict("Сначала подтвердите назначения на новое время.")
         if row["ends"] <= c.now:
             conflict("Срок этой брони истёк. Проверь время.")
         if action == "open":
             if c.now < row["starts"]:
                 conflict("Время студии ещё не наступило.")
+            from .work_cases import blocked_needs
+
+            schedule.check_studio_opening(c, row)
+            if set(d.get("needs", [])) & blocked_needs(c, row["kind"]):
+                conflict("Часть подготовки недоступна. Свяжись с автором.")
             return
     if action in ("issue", "offer", "accept", "extra", "exchange"):
         curator = core.assigned(row, "receiver" if action in ("extra", "exchange") else "opener")

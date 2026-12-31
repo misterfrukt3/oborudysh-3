@@ -1,4 +1,4 @@
-"""Check the exact 017→020 conversion of consents and organisational details."""
+"""Check the exact 017→022 conversion of consents and organisational details."""
 
 import json
 from contextlib import closing
@@ -83,9 +83,9 @@ def verify_changes(path, prior, *, custom, private=False):
             == profile
         )
         cfg = db.execute("SELECT * FROM settings").fetchone()
-        assert cfg["version"] == 6
+        assert cfg["version"] == 7
         cfg = json.loads(cfg["data"])
-        assert cfg["departments"] == ["Видеоотдел", "Фотоотдел", "Прод"]
+        assert cfg["departments"] == ["Фотоотдел", "Видеоотдел", "Прод", "Дизайн", "SMM", "VFX"]
         assert cfg["faculties"] == (
             ["Учебный факультет"] if custom else fixture("settings")["faculties"]
         )
@@ -229,15 +229,20 @@ def test_upgrade_019_keeps_history_and_admin_grants_separate(tmp_path, monkeypat
         safety.ready(path, snapshot)
     with closing(store.connect(path)) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == len(recovery.migrations())
-        assert [tuple(r) for r in db.execute("SELECT * FROM grants ORDER BY user_id")] == grants
+        assert [tuple(r) for r in db.execute("SELECT * FROM grants ORDER BY user_id")] == [
+            (*r[:3], int(r[1] != "none"), *r[4:]) for r in grants
+        ]
         assert json.loads(db.execute("SELECT data FROM mock_sheet").fetchone()[0]) == (
             raw if private else fixture("organization")
         )
-        assert db.execute("SELECT version FROM settings").fetchone()[0] == 10
+        assert db.execute("SELECT version FROM settings").fetchone()[0] == 11
         assert json.loads(db.execute("SELECT data FROM settings").fetchone()[0])["departments"] == [
             "Фотоотдел",
-            "Прод",
             "Видеоотдел",
+            "Прод",
+            "Дизайн",
+            "SMM",
+            "VFX",
         ]
         for role, row in enumerate(people):
             uid = row[0]

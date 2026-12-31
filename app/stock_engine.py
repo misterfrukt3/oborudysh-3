@@ -7,7 +7,7 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 
 from . import access
-from .common import LEVELS, Problem, bad, clean, hidden
+from .common import LEVELS, Problem, bad, clean, hidden, level_name
 
 PREP = 30 * 60
 OPEN_END = 2**60
@@ -103,16 +103,19 @@ def policy(c, user, responsible):
         return dict.fromkeys(LEVEL_OPTIONS, "Нет доступа к бронированию. Проверь профиль и правила.")
     if any(r["scope"] in {"equipment", "all", "account"} for r in access.restrictions(c, u["id"])):
         return dict.fromkeys(LEVEL_OPTIONS, "Бронирование техники ограничено. Подробности в профиле.")
+    # The legacy "senior" model level limits equipment to the team.
+    # Actual senior-only actions continue to use access.allow(c, "senior").
+    if permissions["admin"]:
+        return {}
     profile = json.loads(u["profile"])
     level = profile.get("level")
     rank = LEVELS.index(level) if level in LEVELS else -1
-    if responsible:
+    if responsible or permissions["special"]:
         rank = LEVELS.index("Активист")
-    denied = {k: f"Нужен уровень «{k}»." for i, k in enumerate(LEVELS) if i > rank}
+    denied = {k: f"Нужен уровень «{level_name(k)}»." for i, k in enumerate(LEVELS) if i > rank}
     if not permissions["special"]:
-        denied["special"] = "Только для глав и администраторов Media Tech."
-    if not permissions["senior"]:
-        denied["senior"] = "Только для старших администраторов."
+        denied["special"] = "Только для глав и администраторов."
+    denied["senior"] = "Только для администраторов."
     return denied
 
 

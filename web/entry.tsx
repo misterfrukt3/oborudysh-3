@@ -296,7 +296,12 @@ export function Status({ application: a }: { application: Application }) {
 }
 function Missing({ reason }: { reason: string | null }) {
   if (reason === 'nick')
-    return <Notice>Совпал только ник. Заполни анкету о себе. Личность проверит старший.</Notice>
+    return (
+      <Notice>
+        Совпал только ник. Заполни анкету о себе. Если ник уникален, ФИО совпадут и запись свободна, профиль
+        подтвердится автоматически. В остальных случаях анкету проверит старший.
+      </Notice>
+    )
   if (reason === 'unavailable')
     return <Notice>Таблица сейчас недоступна. Можно заполнить анкету для ручной проверки.</Notice>
   if (reason === 'incomplete')
@@ -345,7 +350,7 @@ export function Entry() {
           {!intro && (
             <div className="stepbar">
               {back ? <Back /> : <span />}
-              <span className="build-label">Тестовая версия</span>
+              <span className="build-label">{b.connected ? 'Media BMSTU' : 'Тестовая версия'}</span>
               <div className="row compact">
                 <ThemeSwitch mini />
                 <HelpButton />
@@ -369,7 +374,9 @@ export function Entry() {
                 <h1 tabIndex={-1}>{me.verified ? 'Правила обновились' : 'Правила'}</h1>
                 <p>Раскрой раздел, чтобы узнать подробности.</p>
                 <Docs rules={b.rules} />
-                <p className="muted">Условия для тестового запуска</p>
+                <p className="muted">
+                  {b.connected ? 'Прочитай правила техники и студий' : 'Условия для тестового запуска'}
+                </p>
                 <div className="sticky-action">
                   <Button arrow disabled={busy} onClick={() => void act('accept', { versions: rule })}>
                     {busy ? 'Сохраняем…' : 'Принимаю правила'}
@@ -386,7 +393,12 @@ export function Entry() {
                 <Progress n={2} />
                 <h1 tabIndex={-1}>Проверь свой профиль</h1>
                 <p>Мы нашли тебя по аккаунту Telegram. Проверь данные перед входом.</p>
-                <Facts data={b.match.data} username={me.username} photo={me.photo} />
+                <Facts
+                  data={b.match.data}
+                  username={me.username}
+                  photo={me.photo}
+                  label={b.match.head ? 'Глава' : undefined}
+                />
                 <div className="alternatives">
                   <Button
                     kind="plain"

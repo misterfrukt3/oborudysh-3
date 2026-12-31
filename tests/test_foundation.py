@@ -304,7 +304,7 @@ async def test_form_errors_unicode_normalization_conditional_fields(env):
         },
     )
     d = (await a.get())["application"]["data"]
-    assert d == {"first": "Anne Marie", "last": "李", "org": ["СО"], "level": "Стажёр"}
+    assert d == {"first": "Anne Marie", "last": "李", "org": ["СО"], "level": "СО/ССФ"}
 
 
 async def test_late_never_auto_verifies_and_reminders_are_unique(env):
@@ -394,7 +394,7 @@ async def test_role_changes_keep_previous_level_and_start_page_permissions(env):
     await p.cmd("/me/preferences", {"version": 1, "start": "people"}, 403, method="PUT")
     await s.manage(p, {"action": "rights", "staff": "admin", "mediaTech": False, "head": False})
     b = await p.get()
-    assert not b["rights"]["special"] and b["rights"]["admin"]
+    assert b["rights"]["special"] and b["rights"]["admin"] and b["me"]["mediaTech"]
     await p.cmd("/me/preferences", {"version": b["me"]["version"], "start": "people"}, method="PUT")
     assert (await (await env.actor("member")).get())["me"]["start"] == "people"
     await s.manage(p, {"action": "rights", "staff": "admin", "mediaTech": False, "head": True})
@@ -402,7 +402,7 @@ async def test_role_changes_keep_previous_level_and_start_page_permissions(env):
     assert b["rights"]["special"] and b["me"]["label"] == "Глава"
     await s.manage(p, {"action": "rights", "staff": "admin", "mediaTech": False, "head": False})
     b = await p.get()
-    assert b["me"]["label"] == "Активист" and b["rights"]["admin"] and not b["rights"]["special"]
+    assert b["me"]["label"] == "Активист" and b["rights"]["admin"] and b["rights"]["special"]
     await s.manage(p, {"action": "rights", "staff": "none", "mediaTech": False, "head": False})
     assert (await p.get())["me"]["start"] == "home"
     await p.get("/people", 403)
@@ -412,8 +412,8 @@ async def test_role_changes_keep_previous_level_and_start_page_permissions(env):
 async def test_restrictions_expiry_archive_and_manual_level(env):
     s, h, m = await env.actor("senior"), await env.actor("head"), await env.actor("manual")
     await s.manage(h, {"action": "level", "level": "Активист"}, 403)
-    await s.manage(m, {"action": "level", "level": "Активист"})
-    assert (await m.get())["me"]["label"] == "Активист"
+    await s.manage(m, {"action": "level", "level": "Активист"}, 422)
+    assert (await m.get())["me"]["label"] == "СО/ССФ"
     await s.manage(
         h, {"action": "restrict", "scopes": ["equipment", "626"], "until": iso(env.now + 90)}
     )

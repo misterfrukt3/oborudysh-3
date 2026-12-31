@@ -127,9 +127,7 @@ def _rights(c, u, scopes, under_maintenance, pending):
     member = bool(active and u["verified"] and not pending)
     staff = member and u["staff"] != "none"
     senior = staff and u["staff"] == "senior"
-    special = bool(
-        member and (u["head"] or (staff and u["media_tech"])) and not scopes & {"equipment", "all"}
-    )
+    special = bool(member and (u["head"] or staff) and not scopes & {"equipment", "all"})
     return {
         "active": active,
         "member": member,
@@ -161,7 +159,7 @@ def summary(c: Context, u, *, own=False):
         "verified": bool(u["verified"]),
         "staff": u["staff"],
         "head": bool(u["head"]),
-        "mediaTech": bool(u["media_tech"]),
+        "mediaTech": u["staff"] != "none",
         "version": u["version"],
         "profileVersion": u["profile_version"],
         "label": "Глава" if u["head"] else (profile or {}).get("level"),

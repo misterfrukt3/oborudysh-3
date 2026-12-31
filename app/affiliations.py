@@ -1,29 +1,20 @@
-"""Display names for Media BMSTU departments, independent of permissions."""
+"""Names used by profiles, forms and the organisation directory."""
 
-
-def renamed_units(values):
-    if not isinstance(values, list) or "Дизайн" not in values:
-        return values
-    result = []
-    for name in values:
-        value = "Прод" if name == "Дизайн" else name
-        if value == "Прод" and value in result:
-            continue
-        result.append(value)
-    return result
+# Keep the stable codes used by saved filters and historical profiles.
+DEPARTMENT_CODES = {"Фото": "Фотоотдел", "Видео": "Видеоотдел"}
 
 
 def reserved_unit(value):
-    return isinstance(value, str) and value.lower().replace(" ", "") == "mediatech"
+    return isinstance(value, str) and "".join(value.casefold().split()) == "mediatech"
 
 
 def current_units(data, *, submitted=False):
-    """Project a historical form onto the current department names without mutating its history."""
-    if not isinstance(data, dict) or "unit" not in data:
+    """Treat design and production as distinct, including in historical drafts."""
+    if not isinstance(data, dict) or not isinstance(data.get("unit"), list):
         return data
-    names = renamed_units(data["unit"])
-    # Old snapshots can be displayed or corrected. New input must be rejected
-    # explicitly by validate_draft instead of silently dropping a choice.
-    if not submitted and isinstance(names, list):
-        names = [name for name in names if not reserved_unit(name)]
+    names = [
+        DEPARTMENT_CODES.get(name, name) if isinstance(name, str) else name
+        for name in data["unit"]
+        if submitted or not reserved_unit(name)
+    ]
     return {**data, "unit": names}

@@ -17,6 +17,7 @@ from .common import (
     note,
     only,
     packed,
+    participant_level,
     require_version,
     strings,
     timestamp,
@@ -180,7 +181,9 @@ def detail(c, uid):
             "restrictions": restrictions(c, uid),
             "history": c.history(uid),
             "grantAt": iso(u["since"]),
-            "grantBy": names(json.loads(actor["profile"])) if actor else "Тестовый состав",
+            "grantBy": names(json.loads(actor["profile"]))
+            if actor
+            else ("Первичное назначение" if c.links else "Тестовый состав"),
             "grantReason": u["reason"],
             "issueText": issue["reason"] if issue else None,
             "lastSync": iso(
@@ -218,22 +221,19 @@ def protect_last(c, u):
         conflict("Должен остаться хотя бы один действующий старший.")
 
 
-def grants(c, u, staff, head, tech, reason):
-    if staff not in STAFF or type(head) is not bool or type(tech) is not bool:
+def grants(c, u, staff, head, reason):
+    if staff not in STAFF or type(head) is not bool:
         bad()
-    if tech and staff == "none":
-        field_errors({"mediaTech": "Права Media Tech доступны только администратору."})
-    prev = {"staff": u["staff"], "head": bool(u["head"]), "mediaTech": bool(u["media_tech"])}
-    new = {"staff": staff, "head": head, "mediaTech": tech}
+    prev = {"staff": u["staff"], "head": bool(u["head"]), "mediaTech": u["staff"] != "none"}
+    new = {"staff": staff, "head": head, "mediaTech": staff != "none"}
     if prev == new:
         conflict("Права не изменились.")
     if staff != "senior":
         protect_last(c, u)
     c.sql(
-        """UPDATE grants SET staff=?,head=?,media_tech=?,actor=?,since=?,reason=? WHERE user_id=?""",
+        """UPDATE grants SET staff=?,head=?,actor=?,since=?,reason=? WHERE user_id=?""",
         staff,
         head,
-        tech,
         c.uid,
         c.now,
         reason,
@@ -305,6 +305,10 @@ def manage(c, uid, b):
         return handoff.confirm(c, uid, b.get("check"))
     if action == "sync":
         only(b, "action", "version")
+        if c.links:
+            from .bot_exchange import request
+
+            return request(c, "membersync", scope=uid)
         return sync(c, uid)
     if not reason or units(b["reason"]) > 1000:
         field_errors({"reason": "Укажи основание действия (до 1000 символов)"})
@@ -314,7 +318,11 @@ def manage(c, uid, b):
         deny()
     message = "Права изменились. Проверь доступ в профиле."
     if action == "rights":
-        only(b, "action", "version", "staff", "head", "mediaTech", "reason", "plan")
+        # pilot.12 sent false even when the optional switch was hidden.
+        # It is no longer a writable permission. Never accept a separate grant.
+        if b.get("mediaTech") is False:
+            b = {k: v for k, v in b.items() if k != "mediaTech"}
+        only(b, "action", "version", "staff", "head", "reason", "plan")
         handoff.apply(
             c,
             u,
@@ -322,7 +330,7 @@ def manage(c, uid, b):
             full=b.get("staff") == "none" and u["staff"] != "none",
             partial=b.get("staff") == "admin" and u["staff"] == "senior",
         )
-        grants(c, u, b.get("staff"), b.get("head"), b.get("mediaTech"), reason)
+        grants(c, u, b.get("staff"), b.get("head"), reason)
     elif action == "level":
         only(b, "action", "version", "level", "reason")
         if u["source"] != "manual":
@@ -331,6 +339,8 @@ def manage(c, uid, b):
         if level not in LEVELS or level not in c.cfg["levels"]:
             field_errors({"level": "Выбери действующий уровень"})
         p = json.loads(u["profile"])
+        if participant_level(p["org"], level) != level:
+            field_errors({"level": "Для сторонних организаций доступен только уровень ССФ."})
         if p["level"] == level:
             conflict("Уровень не изменился.")
         c.sql(
@@ -360,8 +370,8 @@ def manage(c, uid, b):
     elif action == "archive":
         only(b, "action", "version", "reason", "plan", "cancel")
         handoff.apply(c, u, b, full=u["staff"] != "none", allow_cancel=True)
-        if u["staff"] != "none" or u["head"] or u["media_tech"]:
-            grants(c, u, "none", False, False, reason)
+        if u["staff"] != "none" or u["head"]:
+            grants(c, u, "none", False, reason)
         c.sql("UPDATE users SET archived=? WHERE id=?", c.now, uid)
         c.audit(uid, "Профиль в архиве", {"reason": reason})
         message = "Профиль перенесён в архив. " + reason

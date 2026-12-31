@@ -39,7 +39,11 @@ def build(tmp_path, version=3, *, demo=False):
         c.sql("UPDATE grants SET staff='senior' WHERE user_id=?", reviewer)
         telegram.admit(c, USER, "manual")
         uid = store.create_user(db, USER, NOW)
-        c.sql("INSERT INTO sessions VALUES('transient',?,'temporary',?,'tg:fake')", uid, NOW + 3600)
+        c.sql(
+            "INSERT INTO sessions(hash,user_id,csrf_hash,expires,transport) VALUES('transient',?,'temporary',?,'tg:fake')",
+            uid,
+            NOW + 3600,
+        )
         c.notify("queue", uid, "Сообщение из теста")
         c.sql("UPDATE outbox SET attempts=2,next_attempt=?", NOW + 30)
         telegram.start_update(c, bot.id, 39)
@@ -63,7 +67,8 @@ def snapshots(path):
 def verify(path, version, *, sessions, initial):
     with connect(path) as db:
         assert db.execute("PRAGMA user_version").fetchone() == (version,)
-        assert db.execute("PRAGMA application_id").fetchone() == (store.APP_ID,)
+        expected = recovery.ARCHIVE_ID if path.name.startswith("before-") else store.APP_ID
+        assert db.execute("PRAGMA application_id").fetchone() == (expected,)
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("SELECT COUNT(*) FROM users").fetchone() == (2,)

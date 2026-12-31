@@ -1,9 +1,9 @@
-"""Имитатор доставки. Раздельные выпуски, квитанции частей и метки включённых действий."""
+"""Раздельные выпуски, квитанции частей и метки подтверждённых действий."""
 
 import json
 from uuid import uuid4
 
-from . import access
+from . import access, bot_queue
 from .common import conflict, hidden, iso, packed, units
 from .reports_config import date_id, fault
 from .reports_digest import entry
@@ -22,6 +22,7 @@ NAMES = {
     "publish": "Публикация",
     "test": "Пример",
     "attention": "Повторное согласование",
+    "vacancy": "Нужен куратор выдачи",
 }
 
 
@@ -30,12 +31,15 @@ def seen(c, key):
 
 
 def reserved(c, key):
+    # A pending reminder must still see itself during final revalidation.
+    scope = getattr(c, "report_probe", {}).get("run", "")
     return (
         seen(c, key)
         or c.one(
             """SELECT 1 FROM report_parts p, json_each(p.keys_json) i, json_each(i.value,'$.events') e
-        WHERE p.state IN ('waiting','check') AND e.value=? LIMIT 1""",
+        WHERE p.state IN ('waiting','check') AND e.value=? AND p.run!=? LIMIT 1""",
             key,
+            scope,
         )
         is not None
     )
@@ -106,6 +110,10 @@ def deliver(c, mode, uid, body, *, run=None, due=None, expires=None, audience="a
     """Состав сверяется с живыми данными и первоначальным набором ещё не доставленных строк."""
     if body.get("skip"):
         return {"status": "skipped"}
+    if hasattr(c, "report_probe"):
+        if run == c.report_probe["run"] and (due is None or c.report_probe["due"] == due):
+            c.report_probe["body"] = body
+        return {"status": "waiting"}
     run = run or "manual:" + uuid4().hex
     due = c.now if due is None else due
     expires = expires or due + 3600
@@ -142,6 +150,10 @@ def deliver(c, mode, uid, body, *, run=None, due=None, expires=None, audience="a
         run,
         c.now,
     ):
+        if c.links and c.one(
+            "SELECT 1 FROM bot_delivery WHERE code=? AND status='sending'", f"report:{p['id']}"
+        ):
+            continue
         desired = json.loads(p["keys_json"])
         part = []
         for slot in desired:
@@ -156,6 +168,9 @@ def deliver(c, mode, uid, body, *, run=None, due=None, expires=None, audience="a
             c.sql("UPDATE report_parts SET state='skipped',error=NULL WHERE id=?", p["id"])
             continue
         chunk = {**body, "items": part}
+        if c.links:
+            bot_queue.report(c, p, chunk, mode, uid, actor=c.uid if mode == "publish" else None)
+            continue
         failure = fault(c, mode, p["part"])
         c.sql(
             "UPDATE report_parts SET keys_json=?,attempts=attempts+1 WHERE id=?",
@@ -182,6 +197,11 @@ def verify(c, n, delivered):
     p = c.one("SELECT * FROM report_parts WHERE id=? AND state='check'", n)
     if not p:
         conflict("Результат уже проверен.")
+    if c.links:
+        job = c.one("SELECT * FROM bot_delivery WHERE code=? AND status='check'", f"report:{n}")
+        if not job:
+            conflict("Доставка уже проверена.")
+        bot_queue.close(c, job, "sent" if delivered else "skipped")
     if delivered:
         confirm(c, p, json.loads(p["body"]))
     else:
@@ -192,10 +212,14 @@ def verify(c, n, delivered):
 
 def expire(c):
     for r in c.all("""SELECT * FROM report_runs WHERE state IN ('waiting','check')"""):
-        if r["key"] in c.report_live and r["expires"] > c.now:
+        if (
+            r["key"] in c.report_live or (c.links and r["mode"] in ("manual", "publish", "test"))
+        ) and r["expires"] > c.now:
             continue
         if c.sql(
-            "UPDATE report_parts SET state='skipped',error='Срок или доступ изменён' WHERE run=? AND state='waiting'",
+            """UPDATE report_parts SET state='skipped',error='Срок или доступ изменён'
+               WHERE run=? AND state='waiting' AND NOT EXISTS
+                 (SELECT 1 FROM bot_delivery d WHERE d.code='report:'||report_parts.id AND d.status='sending')""",
             r["key"],
         ).rowcount:
             close(c, r["key"])
@@ -248,6 +272,8 @@ def inbox(c, channel=False):
 
 
 def diagnostics(c):
+    from . import bot_review
+
     access.allow(c, "senior")
     sync = c.one("SELECT last_success,error FROM sync_state")
     health = c.one("SELECT * FROM report_health")
@@ -268,11 +294,24 @@ def diagnostics(c):
         )
     targets = []
     for target, label in [("work", "Рабочий канал"), ("history", "Канал истории")]:
+        if c.links:
+            dest = getattr(c.links, target)
+            if not dest:
+                targets.append({"name": label + " · отключён", "last": None, "waiting": 0})
+                continue
+            r = c.one(
+                """SELECT max(sent),count(*) FILTER(WHERE status IN ('waiting','sending'))
+                  FROM bot_delivery WHERE chat=? AND kind IN ('history','card')""",
+                dest,
+            )
+            targets.append({"name": label, "last": iso(r[0]), "waiting": r[1]})
+            continue
         r = c.one(
             "SELECT max(sent),count(*) FILTER(WHERE sent IS NULL) FROM channel_sim WHERE target=?",
             target,
         )
         targets.append({"name": label, "last": iso(r[0]), "waiting": r[1]})
+    checks = bot_review.issues(c)
     return {
         "app": True,
         "db": c.one("SELECT 1")[0] == 1,
@@ -281,7 +320,8 @@ def diagnostics(c):
         "last": iso(health["tick"]),
         "problems": problems,
         "targets": targets,
-        "waiting": len(problems) + sum(x["waiting"] for x in targets),
+        "transport": checks,
+        "waiting": len(problems) + sum(x["waiting"] for x in targets) + len(checks),
         "sent": c.one(
             "SELECT count(*) FROM report_parts WHERE state='sent' AND sent>=?", midnight(c.now)
         )[0],
@@ -289,12 +329,16 @@ def diagnostics(c):
 
 
 def channel_card(c, n):
+    from .bot_links import channel_url
+
     raw = c.one("SELECT * FROM report_cards WHERE booking=?", n)
     if not raw:
         hidden()
     row = c.one("SELECT version,ref_no FROM bookings WHERE id=?", n)
     body = json.loads(raw["body"])
+    link = channel_url(c, n)
     return {
+        **({"telegram": link} if link else {}),
         "number": n,
         "displayNo": body.get("displayNo", row["ref_no"]),
         "version": raw["version"],

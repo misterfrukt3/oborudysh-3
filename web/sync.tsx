@@ -101,9 +101,15 @@ export default function Sync() {
     const result = await send('/sync', {})
     if (result) {
       setOutcome(
-        result.error
-          ? ''
-          : 'Проверка завершена. Изменений — ' + result.changed + ', расхождений — ' + result.issues + '.',
+        result.job
+          ? 'Проверка №' + result.job + ' в очереди. Результат придёт в Telegram.'
+          : result.error
+            ? ''
+            : 'Проверка завершена. Изменений — ' +
+              result.changed +
+              ', расхождений — ' +
+              result.issues +
+              '.',
       )
       retry()
     }

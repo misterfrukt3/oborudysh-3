@@ -58,7 +58,9 @@ def award(c, row):
             """SELECT issuer FROM holdings WHERE booking_id=?
                  AND json_extract(data,'$.originalBooking') IS NULL
                UNION SELECT receiver FROM holdings WHERE booking_id=? AND receiver IS NOT NULL
-               UNION SELECT actor FROM work_events WHERE booking_id=? AND event IN ('issue','extra','receive','exchange')""",
+               UNION SELECT actor FROM work_events WHERE booking_id=?
+                 AND event IN ('issue','extra','receive','exchange')
+                 AND (event!='receive' OR coalesce(json_array_length(detail,'$.accepted'),1)>0)""",
             n,
             n,
             n,
@@ -93,13 +95,16 @@ def identify(c, rows):
         row.update(details.get(row["booking"], {}))
 
 
-def operations(c, first, end):
+def operations(c, first, end, *, for_report=False):
     """Фактические действия по версиям. Отсутствующее время открытия остаётся неизвестным."""
     records = []
 
-    def record(uid, n, kind, at, amount=0):
+    def record(uid, n, kind, at, amount=0, **source):
         if uid:
-            records.append({"uid": uid, "booking": n, "kind": kind, "at": at, "amount": amount})
+            entry = {"uid": uid, "booking": n, "kind": kind, "at": at, "amount": amount}
+            if for_report:
+                entry.update(source)
+            records.append(entry)
 
     for ev in c.all(
         """SELECT e.*,
@@ -110,17 +115,19 @@ def operations(c, first, end):
         end,
     ):
         d = json.loads(ev["detail"])
+        n, at, version = ev["booking_id"], ev["at"], ev["version"]
         if d.get("approved"):
-            record(ev["actor"], ev["booking_id"], "repeat" if ev["previous"] else "approval", ev["at"])
-        for slot in ("curator", "opener", "receiver"):
-            new = d.get("changes", {}).get(slot, [None, None])[1]
-            if new and not any(
-                r["booking"] == ev["booking_id"] and r["uid"] == new and r["kind"] == "assigned"
-                for r in records[-3:]
-            ):
-                record(new, ev["booking_id"], "assigned", ev["at"])
-        if d.get("changes", {}).get("status", [None, None])[1] == "declined":
-            record(ev["actor"], ev["booking_id"], "declined", ev["at"])
+            record(ev["actor"], n, "repeat" if ev["previous"] else "approval", at, version=version)
+        changes = d.get("changes", {})
+        # Одно назначение на оба визита может менять все три поля одновременно.
+        for uid in dict.fromkeys(
+            changes[k][1] for k in ("curator", "opener", "receiver") if k in changes
+        ):
+            record(uid, n, "assigned", at, version=version)
+        if changes.get("status", [None, None])[1] == "declined":
+            record(
+                ev["actor"], n, "declined", at, version=version, reason=d.get("reason") or "Без причины"
+            )
     for ev in c.all(
         """SELECT * FROM work_events WHERE at>=? AND at<? AND event IN
                ('issue','extra','receive','exchange','review')""",
@@ -129,29 +136,44 @@ def operations(c, first, end):
     ):
         d = json.loads(ev["detail"])
         event = ev["event"]
+        uid, n, at, version = ev["actor"], ev["booking_id"], ev["at"], ev["version"]
         if event == "review":
             if d.get("accepted"):
-                record(ev["actor"], ev["booking_id"], "repeat", ev["at"])
+                record(uid, n, "repeat", at, version=version)
             continue
-        count = len(d.get("added", []))
         if event == "receive":
-            count = c.one(
-                """SELECT count(*) FROM holdings WHERE booking_id=? AND receiver=? AND
+            # Чек-лист хранит именно принятые номера, включая частичный возврат.
+            # Для старых записей без списка восстанавливаем число по версии приёма.
+            count = (
+                len(d["accepted"])
+                if "accepted" in d
+                else c.one(
+                    """SELECT count(*) FROM holdings WHERE booking_id=? AND receiver=? AND
                          json_extract(data,'$.receivedEvent')=?""",
-                ev["booking_id"],
-                ev["actor"],
-                ev["version"],
-            )[0]
-            if not count:
-                count = len(d.get("accepted", []))
-        record(
-            ev["actor"], ev["booking_id"], "take" if event == "receive" else "issue", ev["at"], count
-        )
+                    n,
+                    uid,
+                    version,
+                )[0]
+            )
+            # Один лишь акт о недостаче не подтверждает передачу вещи.
+            if count or ("accepted" not in d and not for_report):
+                record(uid, n, "take", at, count, version=version)
+            continue
+        record(uid, n, "issue", at, len(d.get("added", [])), version=version, event=event)
+        # В статистике обмен содержит и приём старой вещи. Для выбора
+        # администратора дня это по-прежнему одна физическая операция.
+        if for_report and event == "exchange" and d.get("old"):
+            record(uid, n, "take", at, 1, version=version, event=event)
     for row in c.all(
         """SELECT * FROM bookings WHERE kind!='equipment'
-      AND ((issue_at>=? AND issue_at<?) OR (json_extract(data,'$.receivedAt')>=? AND json_extract(data,'$.receivedAt')<?))""",
+      AND ((issue_at>=? AND issue_at<?)
+           OR (json_extract(data,'$.receivedAt')>=? AND json_extract(data,'$.receivedAt')<?)
+           OR (? AND issue_at IS NULL AND starts>=? AND starts<? AND json_extract(data,'$.receivedAt') IS NOT NULL))""",
         first,
         end,
+        first,
+        end,
+        for_report,
         first,
         end,
     ):
@@ -159,7 +181,13 @@ def operations(c, first, end):
         opened = row["issue_at"]
         received = d.get("receivedAt")
         if opened and first <= opened < end or not opened and first <= row["starts"] < end and received:
-            record(d.get("actualOpener"), row["id"], "open" + row["kind"], opened)
+            record(
+                d.get("actualOpener"),
+                row["id"],
+                "open" + row["kind"],
+                opened,
+                day=date_id(opened or row["starts"]),
+            )
         if received and first <= received < end:
             record(d.get("actualReceiver"), row["id"], "receive" + row["kind"], received)
     return records

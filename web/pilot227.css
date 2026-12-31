@@ -107,10 +107,17 @@ h3 {
   background: var(--logo-bg);
   flex: 0 0 auto;
 }
-.apphead .build-label:not([data-offset]) {
+html[data-connected='true'] .apphead .build-label {
   display: none;
 }
+.apphead .build-label:not([data-offset]) {
+  margin-top: 0;
+  line-height: 1.15;
+  color: var(--muted);
+  opacity: 1;
+}
 .apphead .wrap-head {
+  max-width: 1280px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   height: 76px;
@@ -296,6 +303,25 @@ h3 {
     gap: 9px;
   }
 }
+@media (min-width: 1280px) {
+  .apphead .wrap-head:has(.role-self) .head-day {
+    display: flex;
+  }
+}
+@media (max-width: 1279px) {
+  .apphead .inline-roles.role-self {
+    width: 44px;
+    flex: none;
+    padding: 0;
+  }
+  .apphead .inline-roles.role-self strong {
+    display: none;
+  }
+  .apphead .role-self svg.lucide {
+    width: 19px;
+    height: 19px;
+  }
+}
 @media (min-width: 831px) and (max-width: 1130px) {
   .apphead .wrap-head {
     padding-inline: 22px;
@@ -431,6 +457,12 @@ h3 {
 @media (max-width: 400px) {
   .apphead .wrap-head:has(.inline-roles) .identity-name {
     display: none;
+  }
+}
+@media (max-width: 830px) {
+  .apphead .wrap-head:has(.role-self) .identity-name {
+    display: block;
+    max-width: min(23vw, 9em);
   }
 }
 @media (max-width: 365px) {

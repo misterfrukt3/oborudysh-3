@@ -184,6 +184,7 @@ function Session({
   const [old, setOld] = useState<number>()
   const room = card.kind !== 'equipment',
     number = card.number,
+    previous = card.previousStudio,
     has = (s: string) => card.actions.includes(s)
   const save: Send = async (action, details = {}, message = 'Готово') => {
     setError('')
@@ -328,6 +329,28 @@ function Session({
       {!room && card.admin && card.status === 'approved' && !has('issue') && (
         <Notice>{card.hints.issue || 'Передаёт назначенный сотрудник или старший.'}</Notice>
       )}
+      {room && card.admin && card.status === 'approved' && !has('open') && card.hints.open && (
+        <div className="stack tight">
+          <Notice>{card.hints.open}</Notice>
+          <div className="toolbar">
+            {previous && (
+              <Button kind="secondary" onClick={() => go('booking/' + previous.number)}>
+                Предыдущая бронь №{previous.displayNo}
+              </Button>
+            )}
+            <Button
+              kind="plain"
+              disabled={busy}
+              onClick={() => {
+                setError('')
+                retry()
+              }}
+            >
+              Проверить ещё раз
+            </Button>
+          </div>
+        </div>
+      )}
       {room && has('open') && (
         <Button
           kind="secondary"
@@ -337,7 +360,7 @@ function Session({
           Отметить передачу студии
         </Button>
       )}
-      {studioWaiting && !card.owner && (
+      {studioWaiting && !card.owner && !previous && (
         <Notice>Ожидаем фото от автора брони. После отправки можно будет принять помещение.</Notice>
       )}
       {room && card.owner && card.status === 'approved' && !studioWaiting && (

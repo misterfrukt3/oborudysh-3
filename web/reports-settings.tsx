@@ -43,6 +43,18 @@ type Problem = {
   error: string
   until: string
 }
+type ReceiptCheck = {
+  id: number
+  state: 'failed' | 'check'
+  label: string
+  target: string
+  error: string
+  at: string
+  attempts: number
+  needsNumber: boolean
+  retry: boolean
+  discard: boolean
+}
 type Health = {
   app: boolean
   db: boolean
@@ -53,6 +65,7 @@ type Health = {
   waiting: number
   targets: { name: string; last?: string; waiting: number }[]
   problems: Problem[]
+  transport: ReceiptCheck[]
   exchange: Exchanges
 }
 
@@ -222,9 +235,131 @@ function ConfigForm({ config }: { config: Config<Channel> }) {
   )
 }
 
+type AlertData = { enabled: boolean; channelHours: number; seniorHours: number; recipients: number[] }
+type Alerts = {
+  data: AlertData
+  version: number
+  decisionHours: number
+  team: { id: number; name: string }[]
+}
+
+function CuratorAlerts({ config }: { config: Alerts }) {
+  const { send } = useApp()
+  const [draft, setDraft] = useState<AlertData>()
+  const [version, setVersion] = useState(config.version)
+  const [error, setError] = useState('')
+  const stale = !!draft && version !== config.version
+  const x = draft || config.data
+  const recipients = x.recipients.filter((id) => config.team.some((p) => p.id === id))
+  const changed = recipients.length !== x.recipients.length
+  const update = (patch: Partial<AlertData>) => {
+    setError('')
+    if (!draft) setVersion(config.version)
+    setDraft({ ...x, recipients, ...patch })
+  }
+  return (
+    <form
+      className="panel stack"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        if (stale || (!draft && !changed)) return
+        const result = await send(
+          '/reports/alerts',
+          { version: draft ? version : config.version, data: { ...x, recipients } },
+          {
+            method: 'PUT',
+            message: 'Параметры поиска куратора сохранены',
+            onError: (err) => setError(err.message),
+          },
+        )
+        if (result) {
+          setDraft(undefined)
+          setError('')
+        }
+      }}
+    >
+      <h2>Срочные выдачи</h2>
+      <p>
+        Если до выдачи меньше {config.decisionHours} ч и решения ещё нет, в карточке появится
+        предупреждение. Когда ждём исправления от автора, предупреждение снимается.
+      </p>
+      <Check
+        value={x.enabled}
+        label="Искать куратора согласованной заявки"
+        change={(enabled) => update({ enabled })}
+      />
+      {x.enabled && (
+        <>
+          <div className="rp-grid">
+            <label className="field">
+              Метка в рабочем канале за, ч
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={720}
+                step={1}
+                required
+                value={Number.isFinite(x.channelHours) ? x.channelHours : ''}
+                onChange={(e) => update({ channelHours: e.target.valueAsNumber })}
+              />
+            </label>
+            <label className="field">
+              Сообщить старшим за, ч
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={x.channelHours || 720}
+                step={1}
+                required
+                value={Number.isFinite(x.seniorHours) ? x.seniorHours : ''}
+                onChange={(e) => update({ seniorHours: e.target.valueAsNumber })}
+              />
+            </label>
+          </div>
+          <strong>Кому написать в личный чат</strong>
+          {config.team.map((p) => (
+            <Check
+              key={p.id}
+              label={p.name}
+              value={recipients.includes(p.id)}
+              change={(yes) =>
+                update({ recipients: yes ? [...recipients, p.id] : recipients.filter((id) => id !== p.id) })
+              }
+            />
+          ))}
+          <small>
+            {recipients.length
+              ? 'Каждому выбранному старшему придёт одно напоминание, если к этому времени выдачу никто не взял.'
+              : 'Без получателей останется только метка в рабочем канале.'}
+          </small>
+        </>
+      )}
+      {changed && (
+        <Notice>Состав команды изменился. При сохранении останутся только действующие старшие.</Notice>
+      )}
+      {stale && <Notice>Параметры уже изменили. Загрузи актуальные значения.</Notice>}
+      {error && <Notice tone="error">{error}</Notice>}
+      <Submit disabled={stale || (!draft && !changed)}>Сохранить поиск куратора</Submit>
+      {draft && (
+        <Button
+          kind="secondary"
+          onClick={() => {
+            setDraft(undefined)
+            setError('')
+          }}
+        >
+          {stale ? 'Загрузить актуальные' : 'Отменить правки'}
+        </Button>
+      )}
+    </form>
+  )
+}
+
 export function Reminders() {
   const { b, go } = useApp()
-  const q = useLoad<Config<Channel>>('/reports/reminders', b.revision)
+  const q = useLoad<Config<Channel> & { alerts: Alerts }>('/reports/reminders', b.revision)
   return (
     <Screen
       title="Общие уведомления"
@@ -234,23 +369,41 @@ export function Reminders() {
         </button>
       }
     >
-      <Notice>Учебная доставка. Все публикации остаются в локальной базе.</Notice>
+      <Notice>
+        {b.connected
+          ? b.integrations?.work
+            ? 'Публикации будут видны в рабочем канале.'
+            : 'Рабочий канал не подключён.'
+          : 'Учебная доставка. Все публикации остаются в локальной базе.'}
+      </Notice>
       {q.data ? <ConfigForm config={q.data} /> : <Loading error={q.error} retry={q.retry} />}
+      {q.data?.alerts && <CuratorAlerts config={q.data.alerts} />}
     </Screen>
   )
 }
 export function ExchangeStatus({ data }: { data: Exchanges }) {
-  const { send, busy, go } = useApp()
+  const { b, send, busy, go } = useApp()
   const [result, setResult] = useState('')
   const sync = async () => {
     const r = (await send('/reports/scoresync', {})) as
-      { sent: number; waiting: number; failed: number } | undefined
-    if (r) setResult('Передано · ' + r.sent + '. Осталось · ' + r.waiting + '. Ошибок · ' + r.failed + '.')
+      { sent: number; waiting: number; failed: number; job?: number } | undefined
+    if (r)
+      setResult(
+        r.job
+          ? 'Выгрузка №' + r.job + ' в очереди. Итог придёт в Telegram.'
+          : 'Передано · ' + r.sent + '. Осталось · ' + r.waiting + '. Ошибок · ' + r.failed + '.',
+      )
   }
   return (
     <section className="panel stack">
       <h2>Обмен с таблицами</h2>
-      <small>Подключена локальная имитация таблиц.</small>
+      <small>
+        {b.connected
+          ? b.integrations?.reports
+            ? 'Настроена выгрузка в Google Таблицы.'
+            : 'Внешняя выгрузка отключена.'
+          : 'Подключена локальная имитация таблиц.'}
+      </small>
       <div className="rp-grid">
         {data.map((e) => (
           <div key={e.kind} className="subcard stack tight">
@@ -289,10 +442,90 @@ export function ExchangeStatus({ data }: { data: Exchanges }) {
     </section>
   )
 }
+function CheckTelegram({ item, close }: { item: ReceiptCheck; close: () => void }) {
+  const { send, busy } = useApp()
+  const [message, setMessage] = useState('')
+  const [again, confirm] = useState(false)
+  const uncertain = item.state === 'check'
+  async function apply(action: 'received' | 'retry' | 'discard') {
+    const r = await send(
+      '/reports/transport/' + item.id,
+      {
+        action,
+        attempts: item.attempts,
+        ...(action === 'received' && item.needsNumber ? { message: Number(message) } : {}),
+      },
+      { message: action === 'retry' ? 'Повтор поставлен в очередь' : 'Результат сохранён' },
+    )
+    if (r) close()
+  }
+  return (
+    <Modal title="Сверить отправку" close={close}>
+      <div className="stack">
+        <strong>{item.label}</strong>
+        <p>
+          {item.target} · {date(item.at)}
+        </p>
+        <Notice>
+          {uncertain
+            ? 'Ответ Telegram потерян. Проверь, появилось ли сообщение. Автоматический повтор остановлен.'
+            : item.error}
+        </Notice>
+        {uncertain && item.needsNumber && (
+          <label>
+            Номер сообщения из ссылки в этом канале
+            <input
+              value={message}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={10}
+              placeholder="Последнее число в ссылке"
+              onChange={(e) => {
+                if (/^\d{0,10}$/.test(e.target.value)) setMessage(e.target.value)
+              }}
+            />
+          </label>
+        )}
+        {uncertain && (
+          <Button
+            disabled={
+              busy ||
+              (item.needsNumber && (!/^[1-9]\d{0,9}$/.test(message) || Number(message) > 2147483647))
+            }
+            onClick={() => apply('received')}
+          >
+            Подтвердить доставку
+          </Button>
+        )}
+        {item.retry &&
+          (!again ? (
+            <Button kind="secondary" disabled={busy} onClick={() => confirm(true)}>
+              Повторить отправку
+            </Button>
+          ) : (
+            <div className="subcard stack">
+              <p>Если первая попытка прошла, получатель увидит сообщение дважды.</p>
+              <Button disabled={busy} onClick={() => apply('retry')}>
+                Проверил, можно повторить
+              </Button>
+            </div>
+          ))}
+        {item.discard && (
+          <Button disabled={busy} kind="secondary" onClick={() => apply('discard')}>
+            Закрыть без повтора
+          </Button>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
 export function Deliveries() {
   const { b, send, go, busy } = useApp()
   const q = useLoad<Health>('/reports/deliveries', b.revision)
   const [selected, select] = useState<Problem>()
+  const [check, setCheck] = useState<ReceiptCheck>()
   const verify = async (delivered: boolean) => {
     if (!selected) return
     const r = await send(
@@ -314,7 +547,7 @@ export function Deliveries() {
     >
       {x ? (
         <>
-          <Notice>Состояние локального стенда. Проверка не запускает сводки и начисления.</Notice>
+          <Notice>Проверка не запускает сводки и начисления.</Notice>
           <section className="panel stack">
             <h2>Сервисы</h2>
             <p className="rp-time">
@@ -339,7 +572,21 @@ export function Deliveries() {
             <p>
               Частей доставлено сегодня · {x.sent}. В очереди · {x.waiting}.
             </p>
-            {!x.problems.length && <small>Нет нерешённых сбоев доставки.</small>}
+            {!x.problems.length && !x.transport?.length && <small>Нет нерешённых сбоев доставки.</small>}
+            {x.transport?.map((item) => (
+              <div key={'tg-' + item.id} className="subcard stack tight">
+                <strong>
+                  {item.label} · №{item.id}
+                </strong>
+                <p>
+                  {item.target} · {date(item.at)}
+                </p>
+                <small>{item.error}</small>
+                <Button kind="secondary" onClick={() => setCheck(item)}>
+                  Сверить отправку
+                </Button>
+              </div>
+            ))}
             {x.problems.map((p) => (
               <div className="subcard stack tight" key={p.id}>
                 <strong>
@@ -358,6 +605,10 @@ export function Deliveries() {
             ))}
           </section>
           <ExchangeStatus data={x.exchange} />
+          {check &&
+            x.transport?.some(
+              (i) => i.id === check.id && i.attempts === check.attempts && i.state === check.state,
+            ) && <CheckTelegram item={check} close={() => setCheck(undefined)} />}
           {selected && (
             <Modal title="Проверка доставки" close={() => select(undefined)}>
               <div className="stack">
@@ -365,7 +616,7 @@ export function Deliveries() {
                   {selected.mode} · {selected.day} · часть {selected.part}
                 </p>
                 <Notice>
-                  Ответ от учебного транспорта потерян. Автоматический повтор остановлен. Укажи результат
+                  Подтверждение доставки потеряно. Автоматический повтор остановлен. Укажи результат
                   проверки.
                 </Notice>
                 <Button disabled={busy} onClick={() => verify(true)}>

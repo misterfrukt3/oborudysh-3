@@ -123,9 +123,9 @@ async def submit_manual(client):
     [
         ("member", "none", False, False, False),
         ("head", "none", True, False, True),
-        ("admin", "admin", False, False, False),
+        ("admin", "admin", False, True, True),
         ("tech", "admin", False, True, True),
-        ("senior", "senior", False, False, False),
+        ("senior", "senior", False, True, True),
     ],
 )
 async def test_independent_roles(client, actor, staff, head, tech, special):

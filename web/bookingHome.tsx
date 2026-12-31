@@ -34,6 +34,13 @@ export function visitText(row: Brief, slot: Visit, name: string | null) {
   return 'Ожидается назначение'
 }
 
+function shownVisits(row: Brief) {
+  const slots: Visit[] = ['opener', 'receiver']
+  if (!row.closed) return row.mine || row.opener || row.receiver ? slots : []
+  // The archive has actual employees only. A cancelled booking has no completed visit.
+  return row.mine && row.status === 'closed' ? slots.filter((slot) => row[slot]) : []
+}
+
 export function SummaryCard({ row: r, unread = 0 }: { row: Brief; unread?: number }) {
   const { go } = useApp()
   const card = (
@@ -59,13 +66,11 @@ export function SummaryCard({ row: r, unread = 0 }: { row: Brief; unread?: numbe
         )}
       </span>
       <small>{r.next}</small>
-      {!r.closed &&
-        (r.mine || r.opener || r.receiver) &&
-        (['opener', 'receiver'] as const).map((slot) => (
-          <small key={slot}>
-            {titleSlot(r.kind, slot)} · {visitText(r, slot, r[slot])}
-          </small>
-        ))}
+      {shownVisits(r).map((slot) => (
+        <small key={slot}>
+          {titleSlot(r.kind, slot)} · {visitText(r, slot, r[slot])}
+        </small>
+      ))}
     </button>
   )
   if (!r.mine || r.closed) return card
@@ -125,14 +130,25 @@ function VisitStatus({ row: r }: { row: Brief }) {
 }
 
 /** Personal lists share a compact view. The team register keeps its full operational summary. */
-export function CompactBooking({ row: r, unread = 0 }: { row: Brief; unread?: number }) {
+export function CompactBooking({
+  row: r,
+  unread = 0,
+  overview = false,
+}: {
+  row: Brief
+  unread?: number
+  overview?: boolean
+}) {
   const { go, b } = useApp()
   const at = r.closed ? r.start : r.when
   const chat = r.mine && !r.closed
-  const contact = !r.closed && (r.opener || r.receiver)
-  const warning = !r.closed && (r.action || r.reconfirm.length > 0 || r.status === 'problem')
+  // The home tile already shows the correction deadline as its main time and badge.
+  // Keep actual appointments together, including any slot still awaiting assignment.
+  const deadline = overview && r.status === 'correction' && !!r.due && at === r.due
+  const visits = r.opener || r.receiver || (!overview && r.status === 'approved') ? shownVisits(r) : []
+  const warning = !r.closed && ((!deadline && r.action) || r.reconfirm.length > 0 || r.status === 'problem')
   const range = period(r) + ' · мск'
-  const showRange = day(r.start) !== day(r.end) || (at !== r.start && at !== r.end)
+  const showRange = !deadline && (day(r.start) !== day(r.end) || (at !== r.start && at !== r.end))
   const title = kinds[r.kind] + ' №' + r.displayNo
   return (
     <article className={'bk-entry' + (chat ? ' bk-chat-enabled' : '')}>
@@ -144,7 +160,9 @@ export function CompactBooking({ row: r, unread = 0 }: { row: Brief; unread?: nu
         <span className="bk-time" title={range}>
           <time dateTime={at}>{time(at)}</time>
           <span>{visitDay(at, b.now)}</span>
-          {!showRange && <span>{at === r.start ? 'до ' + time(r.end) : 'с ' + time(r.start)}</span>}
+          {!showRange && !deadline && (
+            <span>{at === r.start ? 'до ' + time(r.end) : 'с ' + time(r.start)}</span>
+          )}
         </span>
         <span className="bk-centre">
           <strong>{visitHeading(r)}</strong>
@@ -152,23 +170,25 @@ export function CompactBooking({ row: r, unread = 0 }: { row: Brief; unread?: nu
             <small className="bk-event">
               <b title={r.title}>{r.title}</b>
               <span>
-                · {r.status === 'correction' && r.kind === 'equipment' ? title : '№' + r.displayNo}
+                ·{' '}
+                {!overview && r.status === 'correction' && r.kind === 'equipment'
+                  ? title
+                  : '№' + r.displayNo}
               </span>
             </small>
           </span>
         </span>
         <VisitStatus row={r} />
         <ChevronRight className="bk-chevron" size={18} aria-hidden="true" />
-        {(showRange || warning || contact) && (
+        {(showRange || warning || visits.length > 0) && (
           <span className="bk-more">
             {showRange && <span>{range}</span>}
             {warning && <span className="bk-warning">{r.next}</span>}
-            {contact &&
-              (['opener', 'receiver'] as const).map((slot) => (
-                <span key={slot}>
-                  {titleSlot(r.kind, slot)} · {visitText(r, slot, r[slot])}
-                </span>
-              ))}
+            {visits.map((slot) => (
+              <span key={slot}>
+                {titleSlot(r.kind, slot)} · {visitText(r, slot, r[slot])}
+              </span>
+            ))}
           </span>
         )}
         <span className="sr-only-227">
@@ -216,23 +236,30 @@ export function BookingSummary({
     <div className="bk-overview">
       <div className="bk-heading">
         <h2>Ближайшие брони</h2>
-        <button type="button" className="bk-all" onClick={() => go('mine')}>
-          Все {data?.total || ''}
-          <ChevronRight aria-hidden="true" size={16} />
-        </button>
+        {!!data?.total && (
+          <button type="button" className="bk-all" onClick={() => go('mine')}>
+            Все {data.total}
+            <ChevronRight aria-hidden="true" size={16} />
+          </button>
+        )}
       </div>
       {error && <Notice tone="error">{error}</Notice>}
       {!!data?.items.length && (
         <div className="bk-list">
           {data.items.map((r) => (
-            <CompactBooking key={r.number} row={r} unread={counts?.bookings?.[r.number]} />
+            <CompactBooking key={r.number} row={r} unread={counts?.bookings?.[r.number]} overview />
           ))}
         </div>
       )}
       {data && !data.items.length && (
         <div className="summary-placeholder bk-blank">
-          <CalendarRange size={24} aria-hidden="true" />
-          <p>Здесь появятся твои заявки на технику и студии.</p>
+          <span className="glyph">
+            <CalendarRange size={23} aria-hidden="true" />
+          </span>
+          <div>
+            <h3>Пока нет броней</h3>
+            <p>Здесь появятся твои заявки на технику и студии.</p>
+          </div>
         </div>
       )}
       {d && data && (

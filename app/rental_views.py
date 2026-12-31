@@ -62,7 +62,9 @@ def guidance(c, row, suggestion=None, *, visits):
             "Возврат подтверждён." if state == "closed" else "Резерв освобождён."
         )
     if suggestion:
-        return "Ответь на предложение переноса. Исходный резерв сохранён."
+        if c.uid == row["user_id"]:
+            return "Выбери другое время или договорись в чате оставить исходное. Резерв сохранён."
+        return "Обсуди время с автором в чате. Исходный резерв сохранён."
     if state == "correction":
         return f"Исправь заявку до {sc.fmt(row['due'])}. Затем резерв освободится."
     if state == "pending":
@@ -97,12 +99,43 @@ def guidance(c, row, suggestion=None, *, visits):
     )
 
 
+def performed_visits(c, rows):
+    """Personal history follows actual handovers, including partial returns and exchanges."""
+    completed = [
+        r for r in rows if r["user_id"] == c.uid and r["closed_at"] and r["status"] == "closed"
+    ]
+    visits = {r["id"]: {"opener": {}, "receiver": {}} for r in completed}
+    equipment = []
+    for r in completed:
+        if r["kind"] == "equipment":
+            equipment.append(r["id"])
+        else:
+            data = json.loads(r["data"])
+            for slot, field in (("opener", "actualOpener"), ("receiver", "actualReceiver")):
+                if data.get(field):
+                    visits[r["id"]][slot][data[field]] = None
+    if equipment:
+        for item in c.all(
+            """SELECT booking_id, issuer, receiver, received FROM holdings
+               WHERE booking_id IN (SELECT value FROM json_each(?)) ORDER BY id""",
+            json.dumps(equipment),
+        ):
+            visit = visits[item["booking_id"]]
+            if item["issuer"]:
+                visit["opener"][item["issuer"]] = None
+            if item["received"] and item["receiver"]:
+                visit["receiver"][item["receiver"]] = None
+    return visits
+
+
 def briefs(c, records, *, contacts=None):
     """One staff lookup, one offer lookup and one linked-number lookup for the whole page."""
     rows = list(records)
     if not rows:
         return []
+    performed = performed_visits(c, rows)
     ids = {assigned(row, slot) for row in rows for slot in ("opener", "receiver")} - {None}
+    ids.update(uid for pair in performed.values() for slot in pair.values() for uid in slot)
     staff = access.staff_profiles(c, ids)
     names = {uid: profile_name(u) for uid, (u, _) in staff.items()}
     if contacts is None:
@@ -135,7 +168,15 @@ def briefs(c, records, *, contacts=None):
         else {}
     )
     return [
-        _brief(c, row, contacts, names, row["id"] in proposals, linked.get(row["linked"], (None, None)))
+        _brief(
+            c,
+            row,
+            contacts,
+            names,
+            row["id"] in proposals,
+            linked.get(row["linked"], (None, None)),
+            performed.get(row["id"], {}),
+        )
         for row in rows
     ]
 
@@ -144,15 +185,19 @@ def brief(c, r, *, contacts=None):
     return briefs(c, [r], contacts=contacts)[0]
 
 
-def _brief(c, r, contacts, names, hint, link):
+def _brief(c, r, contacts, names, hint, link, performed):
     data = json.loads(r["data"])
     visits = {}
     for slot in ("opener", "receiver"):
         uid = assigned(r, slot)
-        if r["user_id"] == c.uid and not r["closed_at"]:
-            visits[slot] = (contacts.get(uid) or {}).get("name")
-        else:
+        if r["user_id"] != c.uid:
             visits[slot] = names.get(uid)
+        elif r["closed_at"]:
+            visits[slot] = (
+                ", ".join(names[actor] for actor in performed.get(slot, ()) if names.get(actor)) or None
+            )
+        else:
+            visits[slot] = (contacts.get(uid) or {}).get("name")
     upcoming = r["due"] or (
         r["ends"]
         if r["issue_at"] or (r["kind"] != "equipment" and r["starts"] <= c.now)
@@ -185,7 +230,9 @@ def _brief(c, r, contacts, names, hint, link):
         "linked": r["linked"],
         "mine": r["user_id"] == c.uid,
         **visits,
-        "reconfirm": [slot for slot in data.get("reconfirm", []) if visits.get(slot)],
+        "reconfirm": []
+        if r["closed_at"]
+        else [slot for slot in data.get("reconfirm", []) if visits.get(slot)],
     }
 
 
@@ -251,23 +298,6 @@ def returns(c):
     }
 
 
-def staff_can_cancel_studio(c, row, perm):
-    return (
-        perm["admin"]
-        and row["kind"] != "equipment"
-        and row["closed_at"] is None
-        and row["status"] in ("pending", "correction", "approved")
-        and not row["issue_at"]
-        and (
-            perm["senior"]
-            or (
-                actions.editable(c, row)
-                and c.uid in {assigned(row, "opener"), assigned(row, "receiver")}
-            )
-        )
-    )
-
-
 def details(c, n):
     access.allow(c, "member")
     row = booking(c, n)
@@ -314,7 +344,9 @@ def details(c, n):
     )
     main, *linked = briefs(c, [row, *related], contacts=contacts)
     for r, summary in zip(related, linked, strict=True):
-        summary["canCancel"] = actions.editable(c, r) if author else staff_can_cancel_studio(c, r, perm)
+        summary["canCancel"] = (
+            actions.editable(c, r) if author else actions.staff_can_cancel(c, r, perm)
+        )
     result = {
         **main,
         "items": current,
@@ -336,8 +368,8 @@ def details(c, n):
         "canEdit": editable and (author or row["status"] != "correction"),
         "canCancel": author and editable,
         "canReturn": can_return(row, c.now),
-        "opening": contact(c, assigned(row, "opener"), contacts),
-        "receiving": contact(c, assigned(row, "receiver"), contacts),
+        "opening": None if row["closed_at"] else contact(c, assigned(row, "opener"), contacts),
+        "receiving": None if row["closed_at"] else contact(c, assigned(row, "receiver"), contacts),
         "links": linked,
         "movements": [
             {
@@ -359,6 +391,7 @@ def details(c, n):
         result.update(
             actualOpener=name(c, data.get("actualOpener")),
             actualReceiver=name(c, data.get("actualReceiver")),
+            actualReceived=iso(data.get("receivedAt")),
         )
     if staff:
         from .tasks_desk import assignment
@@ -375,18 +408,20 @@ def details(c, n):
             "curator": row["curator"],
             "canDecide": decision and editable,
             "canPropose": editable and (gear or c.uid in admins or perm["senior"]),
+            "canKeepTime": actions.can_keep_time(c, row, offer, perm),
             "canDecline": decision
             and editable
             and (not gear or not admins or c.uid in admins or perm["senior"]),
-            "canCancel": staff_can_cancel_studio(c, row, perm),
+            "canCancel": actions.staff_can_cancel(c, row, perm),
             "invitations": [
                 {
                     "id": r["id"],
                     "sender": name(c, r["sender"]),
                     "recipient": r["recipient"],
-                    "slot": r["slot"],
+                    "slot": "receiver" if row["issue_at"] else r["slot"],
                 }
                 for r in c.all("SELECT * FROM transfers WHERE booking_id=? AND ended IS NULL", n)
+                if not row["issue_at"] or r["slot"] != "opener"
             ],
             "shortNotice": row["starts"] - row["created"] < 48 * 3600,
             "saturday": any(sc.moscow(t).weekday() == 5 for t in (row["starts"], row["ends"])),

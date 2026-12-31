@@ -9,10 +9,10 @@ const profiles: Record<string, [string, string]> = {
   trainee: ['Вера', 'Стажёр'],
   manual: ['Марта', 'ССФ'],
   head: ['Саша', 'Глава'],
-  admin: ['Ольга', 'Админ'],
+  admin: ['Ольга', 'Админ Media Tech'],
   tech: ['Марк', 'Админ Media Tech'],
-  senior: ['Ирина', 'Старший админ'],
-  second: ['Максим', 'Второй старший'],
+  senior: ['Ирина', 'Старший админ Media Tech'],
+  second: ['Максим', 'Старший админ Media Tech'],
   anna: ['Анна', 'Спорная анкета'],
   auto: ['Юрий', 'Надёжное совпадение'],
   nick: ['Полина', 'Совпал только ник'],
@@ -32,8 +32,6 @@ const staff = [
   ['me-senior', 'Старший админ'],
 ]
 function myRole(alias: string) {
-  if (alias === 'me-tech') return 'Админ Media Tech'
-  if (alias === 'me-senior-tech') return 'Старший админ Media Tech'
   return [...levels, ...staff].find(([name]) => name === alias)?.[1]
 }
 
@@ -56,14 +54,15 @@ export function PhoneSwitch({ inline = false }: { inline?: boolean }) {
   const [name, label] = profiles[alias] || profiles.self
   const personal = alias === 'self' || !!mine
   const currentRole = b.rights.admin
-    ? staffName[b.me.staff] + (b.me.mediaTech ? ' Media Tech' : '')
+    ? staffName[b.me.staff] + ' Media Tech'
     : b.me.verified
       ? levelName(b.me.label)
       : label
   return (
     <button
-      className={inline ? 'inline-roles' : 'role-bar'}
+      className={inline ? (alias === 'self' ? 'inline-roles role-self' : 'inline-roles') : 'role-bar'}
       aria-label="Сменить роль"
+      title={'Сменить роль · ' + (mine || currentRole)}
       aria-describedby="active-phone-profile"
       aria-haspopup="dialog"
       type="button"
@@ -73,7 +72,7 @@ export function PhoneSwitch({ inline = false }: { inline?: boolean }) {
       {!inline && (personal ? <UserRound size={17} /> : <FlaskConical size={17} />)}
       <span id="active-phone-profile" className={inline && alias === 'self' ? 'sr-only-227' : undefined}>
         {mine || name}
-        {!personal && ' · ' + currentRole}
+        {(!personal || (inline && alias === 'self')) && ' · ' + currentRole}
       </span>
       {(!inline || alias === 'self') && <strong>Сменить роль</strong>}
       <ArrowLeftRight size={16} />
@@ -101,10 +100,7 @@ export function PhoneRoles({
       <h3>{title}</h3>
       <div className="try-grid">
         {rows.map(([id, name]) => {
-          const selected =
-            id === alias ||
-            (id === 'me-admin' && alias === 'me-tech') ||
-            (id === 'me-senior' && alias === 'me-senior-tech')
+          const selected = id === alias
           return (
             <button
               key={id}
@@ -122,13 +118,7 @@ export function PhoneRoles({
     </section>
   )
   if (mainProfile && !characters) {
-    const senior = b.rights.senior
-    const tech = b.me.mediaTech
-    const adminType = senior ? 'me-senior' : 'me-admin'
-    const techType = senior ? 'me-senior-tech' : 'me-tech'
-    const current = b.rights.admin
-      ? (senior ? 'Старший админ' : 'Админ') + (tech ? ' Media Tech' : '')
-      : levelName(b.me.label)
+    const current = b.rights.admin ? staffName[b.me.staff] + ' Media Tech' : levelName(b.me.label)
     return (
       <Modal title="Тестовые роли" close={close}>
         <div className="role-options" aria-busy={busy}>
@@ -140,19 +130,7 @@ export function PhoneRoles({
             </strong>
           </div>
           {groupButtons('Допуск', levels)}
-          {groupButtons('Админы', staff)}
-          {b.rights.admin && (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={tech}
-              disabled={busy}
-              className="try-tech"
-              onClick={() => void switchRole(tech ? adminType : techType)}
-            >
-              Media Tech <span aria-hidden="true" />
-            </button>
-          )}
+          {groupButtons('Админы Media Tech', staff)}
           <p>Меняются права в этом окне. Твои заявки и действия в тестовом боте сохраняются.</p>
           {trying && (
             <button

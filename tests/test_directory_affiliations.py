@@ -13,7 +13,6 @@ def historical_sheet(t):
     # Девять исходных столбцов, включая старое имя отдела и снимок прежней версии.
     t.sheet["header"] = t.sheet["header"][:9]
     t.sheet["rows"] = [line[:9] for line in t.sheet["rows"]]
-    t.row("senior")[7] = ["Дизайн"]
     t.db.run(lambda c: c.sql("UPDATE mock_sheet SET data=?", packed(t.sheet)))
     t.db.run(lambda c: c.sql("UPDATE sync_state SET snapshot=?", packed(t.sheet["rows"])))
 
@@ -39,7 +38,7 @@ def test_old_header_and_snapshot_preserve_profiles_and_display_current_name(tria
     t.row("member")[7] = ["Дизайн"]
     t.publish()
     assert t.sync()["changed"] == 1
-    assert t.card("member")["profile"]["unit"] == ["Прод"]
+    assert t.card("member")["profile"]["unit"] == ["Дизайн"]
     assert t.sync()["changed"] == 0
 
 
@@ -115,7 +114,7 @@ def test_hidden_or_unknown_child_stops_partial_updates(trial, name, value):
     assert not t.mail("sync")
 
 
-def test_old_manual_resolution_survives_rename_only(trial):
+def test_manual_resolution_distinguishes_design_from_production(trial):
     t = trial
     historical_sheet(t)
     t.row("member")[7] = ["Дизайн"]
@@ -132,13 +131,10 @@ def test_old_manual_resolution_survives_rename_only(trial):
         )
     )
     original = choice(t)
-    for name in ("Дизайн", "Прод"):
-        t.row("member")[7] = [name]
-        t.publish()
-        assert not t.sync()["issues"]
-        assert choice(t) == original
-        assert t.card("member")["source"] == "manual"
-    t.row("member")[8] = "Стажёр"
+    assert not t.sync()["issues"]
+    assert choice(t) == original
+    assert t.card("member")["source"] == "manual"
+    t.row("member")[7] = ["Прод"]
     t.publish()
     assert t.sync()["issues"] == 1
     assert t.card("member")["profile"]["level"] == "Активист"
@@ -162,14 +158,19 @@ def test_binding_and_preexisting_discrepancy_kept_across_rename(trial):
     assert t.card("member")["issueText"] == old["issueText"]
     assert not t.report()["runs"][0]["issues"][0]["new"]
     record = next(item for item in old["sync"]["items"] if item["key"] == t.row("member")[0])
-    t.manage("member", "bind", token=record["token"])
+    with pytest.raises(Problem) as stale:
+        t.manage("member", "bind", token=record["token"])
+    assert stale.value.status == 409
+    updated = t.card("member")["sync"]["items"]
+    current = next(r for r in updated if r["key"] == record["key"])
+    t.manage("member", "bind", token=current["token"])
     original = choice(t)
     t.row("member")[7] = ["Дизайн"]
     t.row("member")[6] = [MB]
     t.publish()
     assert t.sync()["changed"] == 1
     assert not t.card("member")["issueText"] and choice(t) == original
-    assert t.card("member")["profile"]["unit"] == ["Прод"]
+    assert t.card("member")["profile"]["unit"] == ["Дизайн"]
 
 
 def test_disabled_source_level_is_not_replaced_in_staff_comparison(trial):

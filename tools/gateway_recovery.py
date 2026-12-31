@@ -6,17 +6,21 @@ second writer. No command line accepts arbitrary database names or backup paths.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import os
 import secrets
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app import store
 from tools import recovery
+
+ARCHIVE_ID = 0x4F424253  # OBBS. Never accepted by Store.setup or a live stand.
 
 
 class UpgradeError(Exception):
@@ -35,8 +39,9 @@ def _check_path(path: Path):
             raise ValueError
 
 
-def _schema(db, scripts):
-    if db.execute("PRAGMA application_id").fetchone()[0] != store.APP_ID:
+def _schema(db, scripts, *, archive=False):
+    allowed = (store.APP_ID, ARCHIVE_ID) if archive else (store.APP_ID,)
+    if db.execute("PRAGMA application_id").fetchone()[0] not in allowed:
         raise ValueError
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if not 2 <= version <= len(scripts):
@@ -60,7 +65,7 @@ def _schema(db, scripts):
 
 
 def _report(db, scripts, *, sealed):
-    version, tables = _schema(db, scripts)
+    version, tables = _schema(db, scripts, archive=sealed)
     recovery.check_numbers(db, version)
     if sealed and db.execute("SELECT 1 FROM sessions LIMIT 1").fetchone():
         raise ValueError
@@ -87,6 +92,9 @@ def _seal(path, *, drop_sessions=False):
             db.execute("DELETE FROM sessions")
             db.commit()
             db.execute("VACUUM")
+            db.execute(f"PRAGMA application_id={ARCHIVE_ID}")
+            if db.execute("PRAGMA application_id").fetchone()[0] != ARCHIVE_ID:
+                raise ValueError
     if any(Path(str(path) + suffix).exists() for suffix in ("-wal", "-journal", "-shm")):
         raise ValueError
     path.chmod(0o600)
@@ -94,17 +102,71 @@ def _seal(path, *, drop_sessions=False):
         os.fsync(fp.fileno())
 
 
-def bound_bot(path: Path):
+def check_mode(db, version, connected):
+    owner = db.execute("SELECT bot_id FROM test_owner").fetchone()
+    marker = db.execute("SELECT bot_id FROM connected_instance").fetchone() if version >= 23 else None
+    if connected:
+        if version < 23 or (marker and marker != owner) or (owner and not marker):
+            raise ValueError
+        if not marker and any(
+            db.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()
+            for t in (
+                "users",
+                "bookings",
+                "test_guests",
+                "models",
+                "units",
+                "telegram_inbox",
+                "bot_delivery",
+                "report_parts",
+                "talk_threads",
+                "report_exports",
+            )
+        ):
+            raise ValueError
+    elif marker:
+        raise ValueError
+    return owner[0] if owner else None
+
+
+def bound_bot(path: Path, *, connected=False, optional=False):
     """Read the identity of a running test bot without ignoring uncheckpointed WAL data."""
     path = path.absolute()
     _check_path(path)
+    if optional and not path.exists():
+        return None
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         db.execute("BEGIN")
-        _schema(db, recovery.migrations())
-        owner = db.execute("SELECT bot_id FROM test_owner").fetchone()
-        if not owner:
+        version, _ = _schema(db, recovery.migrations())
+        owner = check_mode(db, version, connected)
+        if not owner and not optional:
             raise ValueError
-        return owner[0]
+        return owner
+
+
+@contextmanager
+def ownership(path: Path, bot_id: int, *, connected: bool):
+    """Reserve this identity until binding commits. No getUpdates before the check."""
+    path = path.absolute()
+    if type(bot_id) is not int or not 0 < bot_id < 2**52:
+        raise ValueError
+    base = path.parent.parent if connected else path.parent
+    if base.resolve() != base or (path.parent.name == "connected") != connected:
+        raise ValueError
+    _check_path(path)
+    other = (base if connected else base / "connected") / "telegram-test.sqlite"
+    with os.fdopen(
+        os.open(base / f".binding-{bot_id}.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+b"
+    ) as lock:
+        st = os.fstat(lock.fileno())
+        if st.st_uid != os.getuid() or st.st_nlink != 1 or st.st_mode & 0o077:
+            raise ValueError
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if bound_bot(other, connected=not connected, optional=True) == bot_id:
+            raise ValueError
+        if bound_bot(path, connected=connected, optional=True) not in (None, bot_id):
+            raise ValueError
+        yield
 
 
 def _readonly(path):
@@ -113,7 +175,9 @@ def _readonly(path):
 
 def _publish(source, directory, version):
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    target = directory / f"before-v{version}-{stamp}-{secrets.token_hex(4)}.sqlite"
+    with source.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    target = directory / f"before-v{version}-{stamp}-{secrets.token_hex(4)}-{digest}.sqlite"
     os.link(source, target)
     fd = os.open(directory, os.O_RDONLY)
     try:
@@ -123,7 +187,7 @@ def _publish(source, directory, version):
     return target
 
 
-def _upgrade(path):
+def _upgrade(path, *, connected=False):
     _check_path(path)
     if not path.exists():
         return None
@@ -132,7 +196,11 @@ def _upgrade(path):
         sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=2, isolation_level=None)
     ) as live:
         version, _ = _schema(live, scripts)
+        check_mode(live, version, connected)
         if version == len(scripts):
+            live.execute("BEGIN")
+            _report(live, scripts, sealed=False)
+            live.execute("ROLLBACK")
             return None
         # Keep SQLite's exclusive lock through the final transactional backup.
         live.execute("PRAGMA locking_mode=EXCLUSIVE")
@@ -159,7 +227,8 @@ def _upgrade(path):
             with _readonly(backup) as src, closing(sqlite3.connect(candidate)) as dest:
                 before = recovery.expected_upgrade(src, before, len(scripts))
                 src.backup(dest)
-            store.setup(candidate, demo=False, now=int(time.time()), training_inventory=True)
+                dest.execute(f"PRAGMA application_id={store.APP_ID}")
+            store.setup(candidate, demo=False, now=int(time.time()), training_inventory=not connected)
             _seal(candidate)
             with _readonly(candidate) as tested:
                 after = _report(tested, scripts, sealed=True)
@@ -176,9 +245,9 @@ def _upgrade(path):
         return backup
 
 
-def prepare(path: Path):
+def prepare(path: Path, *, connected=False):
     try:
-        return _upgrade(path.absolute())
+        return _upgrade(path.absolute(), connected=connected)
     except (OSError, sqlite3.Error, ValueError, RuntimeError, TypeError) as exc:
         raise UpgradeError(
             "Не удалось проверить тестовую базу или подготовить её обновление. Запуск остановлен."

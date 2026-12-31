@@ -54,7 +54,8 @@ def populate(db, *, scores=True):
             (n, n, n * 100 + 59, hashlib.sha256(picture).hexdigest(), picture),
         )
     db.execute(
-        "INSERT INTO sessions VALUES('session-example',6,'csrf-example',?,'local:cookie')", (NOW,)
+        "INSERT INTO sessions(hash,user_id,csrf_hash,expires,transport) VALUES('session-example',6,'csrf-example',?,'local:cookie')",
+        (NOW,),
     )
     db.commit()
 

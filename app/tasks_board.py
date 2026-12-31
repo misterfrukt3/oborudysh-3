@@ -114,6 +114,16 @@ def before_delivery(c, job):
         return False
     if not any(x["free"] for x in people(c)):
         # Keep the watch. This unsent job may reappear only on the next transition.
+        if not c.demo:
+            # SQLite may reuse the deleted outbox rowid. Retire only this pending
+            # delivery, never a request in flight or an unconfirmed receipt.
+            c.sql(
+                """DELETE FROM bot_delivery WHERE code=? AND kind='notice' AND status='waiting'
+                     AND owner=? AND json_extract(body,'$.key')=?""",
+                f"outbox:{job['id']}",
+                uid,
+                event,
+            )
         c.sql("DELETE FROM outbox WHERE id=? AND delivered IS NULL", job["id"])
         return False
     return True

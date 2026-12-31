@@ -11,6 +11,7 @@ import {
   focusField,
   labels,
   levelName,
+  unitName,
   Loading,
   Notice,
   useApp,
@@ -46,7 +47,7 @@ export function normalized(d: PersonData, change: boolean) {
   if (d.org.includes(MB)) data.unit = d.unit || []
   if (d.org.includes(OTHER)) data.other = trim(d.other)
   if (d.note?.trim()) data.note = d.note.trim()
-  if (!change) data.level = d.level
+  if (!change) data.level = d.org.length && !d.org.includes(MB) ? 'СО/ССФ' : d.level
   return data
 }
 export function compare(before: PersonData | null, after: PersonData): Diff {
@@ -184,11 +185,7 @@ export function Choices({
           onClick={() => onChange(value.includes(s) ? value.filter((k) => k !== s) : [...value, s])}
         >
           {value.includes(s) && <Check size={16} />}
-          {short
-            ? ({ Видеоотдел: 'Видео', Фотоотдел: 'Фото' } as Record<string, string>)[s] || s
-            : format
-              ? format(s)
-              : s}
+          {short ? unitName(s) : format ? format(s) : s}
         </button>
       ))}
     </div>
@@ -603,7 +600,7 @@ function EditorForm(props: EditProps & { server: Draft }) {
         title="Организации"
         errors={errs}
         group
-        hint="Можно выбрать несколько организаций. Выбор организаций и отделов не меняет права доступа."
+        hint="Можно выбрать несколько организаций. Действует самый высокий подтверждённый допуск."
         remark={remark('org')}
       >
         <Choices
@@ -677,10 +674,19 @@ function EditorForm(props: EditProps & { server: Draft }) {
           title="Какой у тебя уровень?"
           errors={errs}
           group
-          hint="Уровень доступа подтвердит старший администратор."
+          hint={
+            d.org.length && !d.org.includes(MB)
+              ? 'Для сторонних организаций действует допуск ССФ.'
+              : 'Уровень доступа подтвердит старший администратор.'
+          }
           remark={remark('level')}
         >
-          <Radio items={c.levels} value={d.level} onChange={(v) => patch('level', v)} name="level" />
+          <Radio
+            items={d.org.length && !d.org.includes(MB) ? ['СО/ССФ'] : c.levels}
+            value={normalizedData.level}
+            onChange={(v) => patch('level', v)}
+            name="level"
+          />
         </Field>
       )}
       {textField(

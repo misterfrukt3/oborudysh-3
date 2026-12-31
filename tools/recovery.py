@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from time import time
 
-from app import stock_units, store, work_media
+from app import stock_units, store, talk_media, work_media
 from app.common import Problem, fixture, packed
 
 
@@ -116,7 +116,10 @@ def _training_offset(db, version):
 
 
 def _photos(db, version, offset):
+    # Keep the exact pre-021 report shape: earlier backup manifests compare by value.
     stats = {"stock": 0, "bytes": 0, "attached": 0, "staged": 0, "samples": 0}
+    if version >= 21 and db.execute("SELECT 1 FROM talk_media LIMIT 1").fetchone():
+        stats.update(talk=0, talkDrafts=0, talkBytes=0, talkRemote=0, talkLost=0)
     if version >= 5:
         for table in ("models", "units", "stock_events", "stock_faults", "stock_repairs"):
             columns = ("photo", "pinned_photo") if table == "units" else ("photo",)
@@ -156,12 +159,22 @@ def _photos(db, version, offset):
             """
             SELECT 1 FROM work_photos p JOIN work_events e
               ON e.booking_id=p.booking_id AND e.version=p.attached
-            WHERE e.actor<>p.owner OR NOT EXISTS
-              (SELECT 1 FROM json_each(e.detail,'$.photos') f WHERE f.value=p.id)
+            WHERE e.actor<>p.owner OR 1<>(
+              SELECT count(*) FROM json_each(e.detail,'$.photos') f WHERE f.value=p.id
+            )
+            UNION ALL
+            SELECT 1 FROM holdings h, json_each(h.data,'$.photos') f
+            WHERE h.received IS NULL AND json_extract(h.data,'$.originalBooking') IS NULL
+              AND NOT EXISTS (
+                 SELECT 1 FROM work_photos p WHERE p.id=f.value AND f.type='integer'
+                 AND p.booking_id=h.booking_id AND p.owner=h.issuer AND p.attached IS NOT NULL
+                 AND p.purpose IN ('issue','extra','exchange')
+                 AND p.attached=coalesce(json_extract(h.data,'$.eventVersion'),p.attached)
+              )
             UNION ALL
             SELECT 1 FROM work_events e JOIN bookings b ON b.id=e.booking_id,
                json_each(e.detail,'$.photos') f
-            WHERE NOT EXISTS (SELECT 1 FROM work_photos p WHERE p.id=f.value
+            WHERE NOT EXISTS (SELECT 1 FROM work_photos p WHERE f.type='integer' AND p.id=f.value
                     AND p.booking_id=e.booking_id AND p.attached=e.version)
               AND (b.closed_at IS NULL OR e.at>? OR EXISTS (
                 SELECT 1 FROM work_cases own JOIN work_cases pending
@@ -177,7 +190,12 @@ def _photos(db, version, offset):
             (cutoff, retention),
         ).fetchone():
             raise ValueError("Фото не соответствует событию передачи.")
-    if version >= 7:
+    if version >= 24:
+        _broadcast_photos(db, stats, int(time()) + offset)
+    if version >= 21:
+        _talk_photos(db, stats)
+        _question_uploads(db, int(time()))
+    elif version >= 7:
         if db.execute("""
             SELECT 1 FROM talk_photos WHERE slot NOT BETWEEN 1 AND 5
               OR (removed IS NULL AND (typeof(sample)<>'integer' OR sample NOT BETWEEN 1 AND 6))
@@ -188,10 +206,188 @@ def _photos(db, version, offset):
     return stats
 
 
+def _uploads(data, error):
+    """IDs in a real bundle. Earlier local samples 1…6 require no BLOB."""
+    if not isinstance(data, dict):
+        raise ValueError(error)
+    photos = data.get("photos", [])
+    if not isinstance(photos, list) or len(photos) > 5:
+        raise ValueError(error)
+    if all(type(item) is int and 1 <= item <= 6 for item in photos):
+        return set()
+    ids = set()
+    for item in photos:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"upload"}
+            or type(item["upload"]) is not int
+            or not 1 <= item["upload"] < 10**16
+            or item["upload"] in ids
+        ):
+            raise ValueError(error)
+        ids.add(item["upload"])
+    return ids
+
+
+def _broadcast_photos(db, stats, now):
+    error = "Повреждена привязка фото рассылки."
+    attached = {}
+    for n, owner, added, expires, batch, fp, picture, actor, sent in db.execute("""
+        SELECT a.id,a.owner,a.added,a.expires,a.batch,a.fingerprint,a.picture,b.actor,b.sent
+        FROM broadcast_media a LEFT JOIN talk_broadcasts b ON b.id=a.batch
+    """):
+        if type(added) is not int or type(expires) is not int:
+            raise ValueError(error)
+        if batch is None:
+            if expires != added + talk_media.DRAFT_TTL:
+                raise ValueError(error)
+        else:
+            if (
+                type(sent) is not int
+                or owner != actor
+                or not added <= sent < added + talk_media.DRAFT_TTL
+                or expires != sent + talk_media.QUEUE_TTL
+            ):
+                raise ValueError(error)
+            attached.setdefault(batch, set()).add(n)
+        try:
+            talk_media.check_picture(picture, fp)
+        except Problem as exc:
+            raise ValueError("Повреждено фото рассылки или его SHA-256.") from exc
+        # No rows means no extra keys, as in previous backup manifests.
+        if "broadcast" not in stats:
+            stats.update(broadcast=0, broadcastDrafts=0, broadcastBytes=0)
+        stats["broadcastBytes"] += len(picture)
+        stats["broadcast" if batch else "broadcastDrafts"] += 1
+
+    # Check the reverse direction even if the last JPEG disappeared. A preview
+    # may be abandoned, expired or reused by a different preview before sending.
+    for batch, sent, data in db.execute(
+        "SELECT id,sent,data FROM talk_broadcasts WHERE sent IS NOT NULL"
+    ):
+        body = json.loads(data)
+        expected = _uploads(body, error)
+        actual = attached.pop(batch, set())
+        if type(sent) is not int or "photos" not in body:
+            raise ValueError(error)
+        deadline = sent + talk_media.QUEUE_TTL
+        removed = body.get("photosRemovedAt")
+        if "photosRemovedAt" in body:
+            if not expected or (
+                removed is not None and (type(removed) is not int or removed < deadline or actual)
+            ):
+                raise ValueError(error)
+            if removed is not None:
+                continue
+        elif not actual and now >= deadline:
+            # Older versions left the immutable upload list after a normal purge.
+            continue
+        if actual != expected:
+            raise ValueError(error)
+    if attached:
+        raise ValueError(error)
+
+
+def _question_uploads(db, wall):
+    # Telegram draft expiry uses wall time, independent of the pilot clock. A
+    # completed question keeps its evidence on the resulting message instead.
+    error = "Повреждена ссылка на фото черновика обращения."
+    for tid, data in db.execute(
+        "SELECT telegram_id,data FROM telegram_question_draft WHERE expires>?", (wall,)
+    ):
+        body = json.loads(data)
+        ids = _uploads(body, error)
+        if body.get("anonymous") and body.get("photos"):
+            raise ValueError(error)
+        thread = body.get("reply")
+        for upload in ids:
+            if (thread is not None and type(thread) is not int) or not db.execute(
+                """SELECT 1 FROM talk_media a JOIN users u ON u.id=a.owner
+                   WHERE a.id=? AND u.telegram_id=? AND a.photo IS NULL AND a.private=0
+                   AND a.booking IS NULL AND a.thread IS ?""",
+                (upload, tid, thread),
+            ).fetchone():
+                raise ValueError(error)
+
+
+def _talk_photos(db, stats):
+    # A real message photo has one private file or exactly one legacy sample.
+    # An expired photo has neither. A draft can only belong to its own author.
+    if (
+        db.execute("""
+        SELECT 1 FROM talk_messages m LEFT JOIN talk_photos p ON p.message=m.id
+        GROUP BY m.id HAVING (m.body='' AND count(p.id)=0) OR max(p.slot)<>count(p.id)
+        LIMIT 1
+        """).fetchone()
+        or db.execute("""
+        SELECT 1 FROM talk_media a WHERE a.state='stored'
+        GROUP BY a.channel,a.remote_id HAVING count(*)>1
+        UNION ALL
+        SELECT 1 FROM talk_media a JOIN talk_media_cleanup d
+          ON d.channel=a.channel AND d.remote_id=a.remote_id
+        WHERE a.state='stored' LIMIT 1
+        """).fetchone()
+        or db.execute("""
+        SELECT 1 FROM talk_photos p
+        JOIN talk_messages m ON m.id=p.message JOIN talk_threads t ON t.id=m.thread
+        LEFT JOIN talk_media a ON a.photo=p.id
+        WHERE p.slot NOT BETWEEN 1 AND 5 OR t.anonymous
+        OR (p.sample IS NOT NULL AND (typeof(p.sample)<>'integer' OR p.sample NOT BETWEEN 1 AND 6))
+        OR (p.removed IS NULL AND (p.sample IS NULL)=(a.id IS NULL))
+        OR (p.removed IS NOT NULL AND (p.removed<m.at OR p.sample IS NOT NULL OR a.id IS NOT NULL))
+        OR (a.id IS NOT NULL AND (
+           a.owner<>m.sender OR a.private<>m.private OR a.booking IS NOT t.booking_id
+           OR a.thread IS NOT CASE WHEN t.booking_id IS NULL THEN t.id END
+           OR (a.channel IS NOT NULL AND (p.delivered IS NOT NULL)<>(a.state='stored'))))
+        LIMIT 1
+    """).fetchone()
+        or db.execute("""
+        SELECT 1 FROM talk_media a LEFT JOIN talk_threads t ON t.id=a.thread
+        WHERE a.photo IS NULL AND (t.anonymous OR t.booking_id IS NOT NULL
+           OR (a.private AND ((a.thread IS NULL AND a.booking IS NULL) OR a.owner=t.owner)))
+        LIMIT 1
+    """).fetchone()
+    ):
+        raise ValueError("Повреждена ссылка на фото переписки.")
+    stats["samples"] = db.execute("SELECT count(sample) FROM talk_photos").fetchone()[0]
+    for fp, picture, photo, state, remote, file_id, secret in db.execute(
+        "SELECT fingerprint,picture,photo,state,remote_id,remote_file,secret FROM talk_media"
+    ):
+        if not isinstance(fp, str) or not re.fullmatch("[0-9a-f]{64}", fp):
+            raise ValueError("Повреждена контрольная сумма фото переписки.")
+        if state == "stored":
+            if (
+                not isinstance(secret, str)
+                or not re.fullmatch("[0-9a-f]{64}", secret)
+                or type(remote) is not int
+                or remote <= 0
+                or not isinstance(file_id, str)
+                or not re.fullmatch(r"[a-zA-Z0-9_-]{1,2048}", file_id)
+            ):
+                raise ValueError("Повреждена ссылка на закрытое вложение.")
+            stats["talkRemote"] += 1
+        elif state == "lost":
+            stats["talkLost"] += 1
+        else:
+            try:
+                talk_media.check_picture(picture, fp)
+            except Problem as exc:
+                raise ValueError("Повреждено фото переписки или его SHA-256.") from exc
+            stats["talkBytes"] += len(picture)
+            stats["talk" if photo else "talkDrafts"] += 1
+
+
 def _fingerprint(db, table, *, columns="*", where="", project=None):
     # The validated SHA-256 already represents each BLOB. All other fields are SQLite scalars.
     if table == "work_photos":
         columns = "id,booking_id,owner,purpose,added,fingerprint,attached"
+    elif table == "broadcast_media":
+        columns = "id,owner,added,expires,batch,fingerprint"
+    elif table == "talk_media":
+        columns = (
+            "id,owner,booking,thread,private,added,photo,fingerprint,channel,"
+            "remote_id,remote_file,secret,state,started"
+        )
     h = hashlib.sha256()
     count = 0
     cursor = db.execute(f'SELECT {columns} FROM "{table}" {where} ORDER BY rowid')
@@ -355,13 +551,25 @@ def expected_upgrade(db, before, target):
         )
     rename = old < 19 <= target
     remove = old < 20 <= target
-    if rename or remove:
+    roles = old < 22 <= target
+    if roles:
+        # Media Tech now follows the stored staff assignment in both directions.
+        expect("grants", columns="user_id,staff,head,staff!='none',actor,since,reason")
+    if rename or remove or roles:
         # Project both changes in one pass so comparison starts with the original snapshot.
         def settings(record):
             if rename:
                 _new_config(record)
             if remove:
                 _without_admin_unit(record, ("data",))
+            if roles:
+                cfg = json.loads(record["data"])
+                defaults = ["Фотоотдел", "Видеоотдел", "Прод", "Дизайн", "SMM", "VFX"]
+                ordered = defaults + [name for name in cfg["departments"] if name not in defaults]
+                if cfg["departments"] != ordered:
+                    cfg["departments"] = ordered
+                    record["version"] += 1
+                    record["data"] = json.dumps(cfg, ensure_ascii=False, separators=(",", ":"))
 
         def profile(record):
             if rename:
@@ -387,6 +595,12 @@ def compare(before, after, db):
     changed = []
     for table, expected in before["tables"].items():
         actual = after["tables"].get(table)
+        if table == "sessions" and v < 22 <= new:
+            actual = _fingerprint(db, table, columns="hash,user_id,csrf_hash,expires,transport")
+            if db.execute(
+                "SELECT 1 FROM sessions WHERE signed_username IS NOT NULL LIMIT 1"
+            ).fetchone():
+                changed.append("signed_username")
         if table == "outbox" and v < 2 <= new:
             actual = _fingerprint(
                 db,

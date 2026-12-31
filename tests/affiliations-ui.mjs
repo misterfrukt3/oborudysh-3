@@ -65,7 +65,7 @@ async function settings() {
     await act(p, 'Регистрация')
     const lines = (label) => p.locator('label.field').filter({ hasText: label }).locator('textarea')
     const departments = (await lines('Отделы Media BMSTU').inputValue()).split('\n')
-    assert(departments.includes('Прод') && !departments.includes('Дизайн'))
+    assert.deepEqual(departments, ['Фотоотдел', 'Видеоотдел', 'Прод', 'Дизайн', 'SMM', 'VFX'])
     assert(!departments.some((line) => line.trim() === 'Media Tech'))
     const choices = []
     for (const [label, extra] of [
@@ -350,7 +350,7 @@ async function form(p, actor, choices, first) {
   await act(p, 'Media BMSTU')
   await act(p, 'Прод')
   await checkDepartments(p)
-  assert.equal(await button(p, 'Дизайн').count(), 0)
+  assert.equal(await button(p, 'Дизайн').count(), 1)
   await p.getByRole('radio', { name: 'Активист', exact: true }).check()
   for (const [i, parent] of parents.entries()) {
     assert.equal(await field(p, names[i]).count(), 0)

@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.12",
+    "version": "3.0.0-pilot.13",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
-    "x-storage-schema": 20
+    "x-storage-schema": 25
   },
   "servers": [
     {
@@ -243,8 +243,6 @@
               "me-head",
               "me-admin",
               "me-senior",
-              "me-tech",
-              "me-senior-tech",
               "anna",
               "nick",
               "new",
@@ -328,6 +326,9 @@
           },
           "status": {
             "type": "string"
+          },
+          "job": {
+            "type": "integer"
           }
         }
       },
@@ -450,6 +451,9 @@
           },
           "relation": {
             "type": "string"
+          },
+          "head": {
+            "type": "boolean"
           },
           "exact": {
             "type": "boolean",
@@ -774,8 +778,6 @@
               "me-head",
               "me-admin",
               "me-senior",
-              "me-tech",
-              "me-senior-tech",
               "anna",
               "nick",
               "new",
@@ -805,6 +807,26 @@
           },
           "demo": {
             "type": "boolean"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "integrations": {
+            "type": "object",
+            "properties": {
+              "work": {
+                "type": "boolean"
+              },
+              "history": {
+                "type": "boolean"
+              },
+              "reports": {
+                "type": "boolean"
+              },
+              "directory": {
+                "type": "boolean"
+              }
+            }
           },
           "starts": {
             "type": "array",
@@ -870,6 +892,9 @@
                   },
                   "token": {
                     "type": "string"
+                  },
+                  "head": {
+                    "type": "boolean"
                   }
                 }
               },
@@ -1061,9 +1086,6 @@
             ]
           },
           "head": {
-            "type": "boolean"
-          },
-          "mediaTech": {
             "type": "boolean"
           },
           "reason": {
@@ -1604,8 +1626,6 @@
               "me-head",
               "me-admin",
               "me-senior",
-              "me-tech",
-              "me-senior-tech",
               "anna",
               "nick",
               "new",
@@ -1907,6 +1927,29 @@
           }
         }
       },
+      "TransportCheck": {
+        "type": "object",
+        "required": [
+          "action",
+          "attempts"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "received",
+              "retry",
+              "discard"
+            ]
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "integer"
+          }
+        }
+      },
       "Generation": {
         "type": "object",
         "required": [
@@ -2098,6 +2141,105 @@
           },
           "data": {
             "type": "object"
+          }
+        }
+      },
+      "AlertSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "channelHours",
+          "seniorHours",
+          "recipients"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "channelHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 720
+          },
+          "seniorHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 720
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "AlertUpdate": {
+        "type": "object",
+        "required": [
+          "version",
+          "data"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AlertSettings"
+          }
+        }
+      },
+      "ReminderSettings": {
+        "type": "object",
+        "required": [
+          "version",
+          "data",
+          "alerts"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "data": {
+            "type": "object"
+          },
+          "alerts": {
+            "type": "object",
+            "required": [
+              "version",
+              "data",
+              "team",
+              "decisionHours"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer"
+              },
+              "data": {
+                "$ref": "#/components/schemas/AlertSettings"
+              },
+              "decisionHours": {
+                "type": "integer"
+              },
+              "team": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -2658,6 +2800,7 @@
             "enum": [
               "edit",
               "accept_offer",
+              "keep_time",
               "cancel",
               "approve",
               "approve_take",
@@ -2732,6 +2875,9 @@
             "items": {
               "type": "object"
             }
+          },
+          "teamUnavailable": {
+            "type": "boolean"
           },
           "index": {
             "type": "integer"
@@ -3651,6 +3797,99 @@
           }
         }
       },
+      "TalkPhotos": {
+        "type": "array",
+        "maxItems": 5,
+        "items": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "upload"
+              ],
+              "properties": {
+                "upload": {
+                  "type": "integer"
+                }
+              }
+            },
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6
+            }
+          ]
+        },
+        "description": "Ссылки на собственные загрузки. Числа 1–6 обозначают учебные образцы."
+      },
+      "TalkUpload": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "image"
+            ],
+            "properties": {
+              "image": {
+                "type": "string",
+                "maxLength": 1900000,
+                "pattern": "^data:image/(jpeg|png);base64,"
+              },
+              "booking": {
+                "type": "integer"
+              },
+              "thread": {
+                "type": "integer"
+              },
+              "private": {
+                "type": "boolean"
+              },
+              "broadcast": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "remove"
+            ],
+            "properties": {
+              "remove": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "maxItems": 5
+              }
+            }
+          }
+        ]
+      },
+      "TalkPhoto": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string"
+          },
+          "sample": {
+            "type": "integer"
+          },
+          "delivered": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Question": {
         "type": "object",
         "required": [
@@ -3682,7 +3921,7 @@
             "type": "boolean"
           },
           "photos": {
-            "type": "array"
+            "$ref": "#/components/schemas/TalkPhotos"
           }
         }
       },
@@ -3738,7 +3977,7 @@
             "type": "string"
           },
           "photos": {
-            "type": "array"
+            "$ref": "#/components/schemas/TalkPhotos"
           }
         }
       },
@@ -3770,6 +4009,15 @@
           },
           "data": {
             "$ref": "#/components/schemas/Question"
+          },
+          "photos": {
+            "$ref": "#/components/schemas/TalkPhotos"
+          },
+          "reply": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         }
       },
@@ -3792,7 +4040,7 @@
             }
           },
           "photos": {
-            "type": "array"
+            "$ref": "#/components/schemas/TalkPhotos"
           }
         }
       },
@@ -3815,6 +4063,12 @@
           },
           "version": {
             "type": "integer"
+          },
+          "retryIds": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
           }
         }
       },
@@ -4580,7 +4834,7 @@
         ],
         "operationId": "post_test_roles",
         "summary": "Сменить учебную роль или вернуться в личный профиль",
-        "description": "Только назначенный на Mac участник тестового бота. Без заголовка X-Training-Session. Вход проверяется по личному сеансу. self возвращает личный профиль. expired проверяет отказ во входе. Указать found=true можно только у missing. Роли me-* действуют в своём профиле до смены роли или завершения сеанса. me-tech и me-senior-tech включают Media Tech у админа и старшего админа. При смене роли предыдущий ключ этого окна теряет силу. Для примерки и работы в учебной базе передавай ключ в X-Training-Session вместе с личным сеансом на каждом запросе, кроме session и test-roles.",
+        "description": "Только назначенный на Mac участник тестового бота. Без заголовка X-Training-Session. Вход проверяется по личному сеансу. self возвращает личный профиль. expired проверяет отказ во входе. Указать found=true можно только у missing. Роли me-* действуют в своём профиле до смены роли или завершения сеанса. Media Tech действует у обоих типов администраторов. При смене роли предыдущий ключ этого окна теряет силу. Для примерки и работы в учебной базе передавай ключ в X-Training-Session вместе с личным сеансом на каждом запросе, кроме session и test-roles.",
         "x-access": "Только назначенный на Mac участник тестового бота",
         "x-idempotency": "none",
         "parameters": [
@@ -10895,13 +11149,165 @@
         }
       }
     },
+    "/talk/photos": {
+      "post": {
+        "tags": [
+          "talk"
+        ],
+        "operationId": "post_talk_photos",
+        "summary": "Загрузить фото или убрать его из черновика",
+        "description": "Любой действующий сеанс. Один снимок до 2 МиБ на запрос. Для брони укажи booking, для существующего обращения thread. Для нового обращения оба номера отсутствуют. Черновик видит только отправитель.",
+        "x-access": "Любой действующий сеанс",
+        "x-idempotency": "receipt",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [
+          {
+            "cookie": [],
+            "csrf": []
+          },
+          {
+            "memory": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TalkUpload"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/talk/photos/{photo}": {
+      "get": {
+        "tags": [
+          "talk"
+        ],
+        "operationId": "get_talk_photos_photo",
+        "summary": "Посмотреть своё фото до отправки",
+        "description": "Любой действующий сеанс.",
+        "x-access": "Любой действующий сеанс",
+        "x-idempotency": "none",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "photo",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999999999999999
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkPhoto"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
     "/talk/photo/{photo}": {
       "get": {
         "tags": [
           "talk"
         ],
         "operationId": "get_talk_photo_photo",
-        "summary": "Открыть образец вложения диалога",
+        "summary": "Открыть фото переписки с проверкой доступа",
         "description": "Автор обращения или сотрудник с доступом к нему.",
         "x-access": "Автор обращения или сотрудник с доступом к нему",
         "x-idempotency": "none",
@@ -10923,7 +11329,75 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Projection"
+                  "$ref": "#/components/schemas/TalkPhoto"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/talk/photo/{photo}/preview": {
+      "get": {
+        "tags": [
+          "talk"
+        ],
+        "operationId": "get_talk_photo_photo_preview",
+        "summary": "Показать миниатюру доступного снимка",
+        "description": "Автор обращения или сотрудник с доступом к нему.",
+        "x-access": "Автор обращения или сотрудник с доступом к нему",
+        "x-idempotency": "none",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "photo",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999999999999999
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkPhoto"
                 }
               }
             },
@@ -12755,7 +13229,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VersionData"
+                  "$ref": "#/components/schemas/ReminderSettings"
                 }
               }
             },
@@ -12871,6 +13345,90 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/VersionData"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports/alerts": {
+      "put": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "put_reports_alerts",
+        "summary": "Настроить поиск куратора выдачи и адресатов",
+        "description": "Старший администратор.",
+        "x-access": "Старший администратор",
+        "x-idempotency": "receipt",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [
+          {
+            "cookie": [],
+            "csrf": []
+          },
+          {
+            "memory": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertUpdate"
               }
             }
           }
@@ -13487,6 +14045,100 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DeliveryCheck"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports/transport/{part}": {
+      "post": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "post_reports_transport_part",
+        "summary": "Сверить неподтверждённую отправку Telegram",
+        "description": "Старший администратор.",
+        "x-access": "Старший администратор",
+        "x-idempotency": "receipt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "part",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999999999999999
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [
+          {
+            "cookie": [],
+            "csrf": []
+          },
+          {
+            "memory": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransportCheck"
               }
             }
           }

@@ -19,7 +19,7 @@ from aiogram.exceptions import TelegramConflictError
 from aiogram.utils.token import validate_token
 from aiohttp import web
 
-from tools.gateway_recovery import UpgradeError, prepare
+from tools.gateway_recovery import UpgradeError, ownership, prepare
 
 from . import BUILD
 from .common import ROOT, Problem
@@ -165,12 +165,12 @@ class Stand:
                 hook = await bot.get_webhook_info()
                 if hook.url:
                     return {"error": "У бота уже настроен webhook. Нужен отдельный новый тестовый бот."}
-                # Probe without an offset. This confirms no incoming update, the
-                # normal receiver reads and acknowledges the same batch durably.
-                await bot.get_updates(timeout=0, allowed_updates=["message", "callback_query"])
-            if self.exit.is_set() or not self.info()["ready"]:
-                return {"error": "Туннель остановлен. Повтори запуск теста."}
-            await self.public[STORE].call(activate, me.id)
+                with ownership(self.db, me.id, connected=False):
+                    # The normal receiver acknowledges the batch after durable storage.
+                    await bot.get_updates(timeout=0, allowed_updates=["message", "callback_query"])
+                    if self.exit.is_set() or not self.info()["ready"]:
+                        return {"error": "Туннель остановлен. Повтори запуск теста."}
+                    await self.public[STORE].call(activate, me.id)
             self.review = await bind_app(
                 create_app(self.db, demo=True, reviewer=True, background=False),
                 REVIEW_PORT,
@@ -179,13 +179,20 @@ class Stand:
             reserved = None
             self.g.bot = bot
             self.g.bot_name = me.username
+            self.g.operations = True
+            self.public[STORE].operations = True
             self.g.live = True
             adapter = TestBot(bot, self.public[STORE], self.g)
             from .http import worker
 
             self.bot_tasks = [
                 asyncio.create_task(task)
-                for task in (adapter.poll(), adapter.drain(), worker(self.public[STORE]))
+                for task in (
+                    adapter.poll(),
+                    adapter.drain(),
+                    adapter.services(),
+                    worker(self.public[STORE]),
+                )
             ]
             return {**self.info(), "links": await self.g.rotate()}
         except TelegramConflictError:
