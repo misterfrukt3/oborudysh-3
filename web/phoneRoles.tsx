@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowLeftRight, CalendarClock, Check, ChevronRight, FlaskConical, UserRound } from 'lucide-react'
 import { Modal, useApp, levelName, staffName } from './ui'
+import { availableSenior } from './api'
 import './phoneRoles.css'
 
 const profiles: Record<string, [string, string]> = {
@@ -213,7 +214,7 @@ export function PhoneRoles({
             type="button"
             disabled={busy}
             className="role-shortcut"
-            onClick={() => void switchRole('senior', booking ? route : 'review/' + review)}
+            onClick={() => void switchRole(availableSenior, booking ? route : 'review/' + review)}
           >
             {booking ? 'Открыть бронь' : 'Анкета №' + review} у старшего <ChevronRight size={18} />
           </button>
@@ -225,7 +226,7 @@ export function PhoneRoles({
           type="button"
           disabled={busy}
           className="role-shortcut"
-          onClick={() => void switchRole('senior', 'training')}
+          onClick={() => void switchRole(availableSenior, 'training')}
         >
           <CalendarClock size={19} /> Учебные часы и сброс <ChevronRight size={18} />
         </button>

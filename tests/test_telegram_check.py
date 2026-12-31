@@ -111,3 +111,85 @@ def test_network_error_does_not_log_address(ready, failure, label):
         cli.main()
     assert server["origin"] not in str(exc.value)
     tls.return_value.close.assert_called_once()
+
+
+@pytest.fixture
+def waiting(ready, monkeypatch):
+    clock = Mock()
+    clock.monotonic.side_effect = lambda: sum(c.args[0] for c in clock.sleep.call_args_list)
+    monkeypatch.setattr(cli, "time", clock)
+    monkeypatch.setattr(cli.sys, "argv", ["telegram_cli", "check", "--wait"])
+    return clock
+
+
+def test_wait_recovers_from_menu_dns_and_network_delay(ready, waiting, monkeypatch, capsys):
+    info, answers, tls = ready
+    status = Mock(
+        side_effect=[{**info, "pending": {"menus": 1}}, {**info, "retrying": True}, *([info] * 5)]
+    )
+    monkeypatch.setattr(cli, "status", status)
+    answers.insert(0, [530, b""])
+    tls.return_value.request.side_effect = [
+        cli.socket.gaierror(info["origin"]),
+        TimeoutError(),
+        *([None] * 5),
+    ]
+    cli.main()
+    assert waiting.monotonic() == 25
+    assert tls.call_count == tls.return_value.close.call_count == 4
+    assert not answers
+    out = capsys.readouterr().out
+    assert out.count("Жду") == 1 and out.count("адрес работает") == 1 and info["origin"] not in out
+
+
+def test_wait_is_bounded_even_when_dns_does_not_recover(ready, waiting, capsys):
+    info, _, tls = ready
+    tls.return_value.request.side_effect = cli.socket.gaierror(info["origin"])
+    with pytest.raises(SystemExit, match="DNS") as exc:
+        cli.main()
+    assert waiting.monotonic() == 180
+    assert tls.call_count == tls.return_value.close.call_count == 36
+    out = capsys.readouterr().out
+    assert info["origin"] not in str(exc.value) + out and "адрес работает" not in out
+
+
+@pytest.mark.parametrize("stage", ["during_wait", "during_probe"])
+def test_wait_does_not_follow_replaced_stand(ready, waiting, stage, monkeypatch, capsys):
+    info, _, tls = ready
+    if stage == "during_wait":
+        tls.return_value.request.side_effect = TimeoutError()
+    monkeypatch.setattr(cli, "status", Mock(side_effect=[info, {**info, "until": 123}]))
+    with pytest.raises(SystemExit, match="стенд изменился"):
+        cli.main()
+    assert tls.call_count == 1
+    assert "адрес работает" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("problem", ["certificate", "profile", "changed", "redirect", "fault"])
+def test_wait_fails_fast_on_unexpected_service(ready, waiting, problem):
+    info, answers, tls = ready
+    if problem == "certificate":
+        tls.return_value.request.side_effect = cli.ssl.SSLCertVerificationError(info["origin"])
+    elif problem == "profile":
+        answers[-1] = [200, b""]
+    elif problem == "changed":
+        answers[2] = [200, b"other"]
+    elif problem == "redirect":
+        answers[0] = [302, b""]
+    else:
+        info["fault"] = "stopped"
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert info["origin"] not in str(exc.value)
+    waiting.sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["open", "stop", "reconnect", "invite", "roles"])
+def test_wait_can_never_start_or_change_anything(ready, waiting, operation, monkeypatch):
+    state = Mock(side_effect=AssertionError("status"))
+    monkeypatch.setattr(cli, "status", state)
+    monkeypatch.setattr(cli.sys, "argv", ["telegram_cli", operation, "--wait"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    state.assert_not_called()

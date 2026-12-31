@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import fcntl
+import json
 import logging
 import os
 import re
@@ -23,7 +24,7 @@ from aiogram import Bot
 from tools import gateway_recovery
 from tools.telegram_cli import read_token
 
-from . import access, bot_exchange, bot_ops, bot_queue, schedule, sheets
+from . import access, auth, bot_exchange, bot_ops, bot_queue, directory, schedule, sheets
 from .common import ROOT
 from .http import STORE, create_app, worker
 from .sheets_http import read_private
@@ -146,15 +147,21 @@ def bind(c, links):
     c.changed()
 
 
-def first_senior(c, tid):
+def before_first_appointment(c):
     if (
         not c.links
         or c.demo
+        or c.training
+        or c.preview_user
         or not bot_queue.linked(c, c.links.bot_id)
         or c.one("SELECT 1 FROM grants WHERE staff!='none' LIMIT 1")
         or c.one("SELECT 1 FROM audit WHERE event='Первое назначение старшего оператором' LIMIT 1")
     ):
         raise ValueError
+
+
+def first_senior(c, tid):
+    before_first_appointment(c)
     user = c.one(
         """SELECT u.id FROM users u JOIN test_guests t ON t.telegram_id=u.telegram_id
                   WHERE u.telegram_id=? AND u.verified IS NOT NULL AND u.archived IS NULL""",
@@ -177,6 +184,92 @@ def first_senior(c, tid):
     c.sql("UPDATE users SET version=version+1 WHERE id=?", uid)
     c.audit(uid, "Первое назначение старшего оператором")
     c.notify("first-senior", uid, "Назначены права старшего администратора.", staff=True)
+
+
+def _pending_first(c, tid):
+    """Operator-only recovery of a manual form stalled before there was a reviewer."""
+    before_first_appointment(c)
+    if not bot_exchange.enabled(c, "membersync") or access.maintenance(c):
+        raise ValueError
+    row = c.one(
+        """SELECT a.id,a.number,a.version,a.user_id,a.username,v.data
+             FROM applications a JOIN users u ON u.id=a.user_id
+             JOIN test_guests t ON t.telegram_id=u.telegram_id
+             JOIN application_versions v ON v.application_id=a.id AND v.version=a.version
+            WHERE u.telegram_id=? AND u.verified IS NULL AND u.archived IS NULL
+              AND a.kind='registration' AND a.status='pending' AND a.scenario='manual'
+              AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.application_id=a.id)""",
+        tid,
+    )
+    if not row:
+        raise ValueError
+    uid = row["user_id"]
+    c.signed_in(uid)
+    # Read only the identity attested by the most recent signed Mini App login.
+    # A cached username, a chat message or a typed nickname are not credentials.
+    login = c.one(
+        """SELECT signed_username FROM sessions WHERE user_id=?
+             AND transport IN ('tg:cookie','tg:memory') AND expires BETWEEN ? AND ?
+             ORDER BY expires DESC, rowid DESC LIMIT 1""",
+        uid,
+        c.wall + auth.SESSION_TTL - auth.INIT_TTL,
+        c.wall + auth.SESSION_TTL,
+    )
+    if (
+        not login
+        or not login[0]
+        or login[0].casefold() != row["username"].casefold()
+        or login[0].casefold() != c.me["username"].casefold()
+        or access.restrictions(c, uid)
+        or access.needs_rules(c, uid)
+        or not access.rights(c)["register"]
+    ):
+        raise ValueError
+    c.signed_username = login[0]
+    return row
+
+
+def _recheck_input(c, tid):
+    row = _pending_first(c, tid)
+    return row["id"], row["version"], c.cfg["sync"]["columns"]
+
+
+def _recheck_commit(c, tid, expected, raw):
+    row = _pending_first(c, tid)
+    if (row["id"], row["version"], c.cfg["sync"]["columns"]) != expected:
+        raise ValueError
+    # The import and confirmation roll back together if the new source is incomplete
+    # or the identity is ambiguous. Never substitute a previously cached table.
+    directory.import_sheet(c, raw)
+    match = directory.initial_name_match(c, json.loads(row["data"]), operator_recheck=True)
+    if not match:
+        raise ValueError
+    directory.accept_initial_match(c, match)
+    c.sql("UPDATE applications SET status='approved',version=version+1 WHERE id=?", row["id"])
+    c.sql(
+        "DELETE FROM registration_drafts WHERE user_id=? AND scenario=?",
+        row["user_id"],
+        f"application-{row['number']}",
+    )
+    # Record an automatic match requested from the terminal, never a self-review.
+    c.uid = None
+    c.audit(
+        row["user_id"],
+        "Повторная сверка до первого назначения",
+        {"number": row["number"], "version": row["version"], "level": match["data"]["level"]},
+    )
+    c.notify(
+        f"first-recheck:{row['id']}",
+        row["user_id"],
+        "Регистрация подтверждена по справочнику.",
+        "profile",
+    )
+
+
+async def recheck_first(store, client, tid):
+    expected = await store.snapshot(_recheck_input, tid)
+    raw = await client.read_directory(expected[2])
+    await store.call(_recheck_commit, tid, expected, raw)
 
 
 @contextmanager
@@ -313,7 +406,7 @@ async def launch(path, config, client):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "serve", "first-senior"))
+    parser.add_argument("action", choices=("check", "serve", "first-senior", "recheck-first"))
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
     try:
@@ -331,13 +424,29 @@ def main():
             if not sys.stdin.isatty() or not path.exists():
                 raise ValueError
             check_routes(path, config.links)
-            tid = int(input("Telegram ID подтверждённого первого старшего → "))
-            if input("Для первого назначения введи НАЗНАЧИТЬ → ") != "НАЗНАЧИТЬ":
+            tid = int(input("Проверенный Telegram ID первого старшего → "))
+            recheck = args.action == "recheck-first"
+            if recheck:
+                print("Прочитаю справочник заново для сверки ФИО и ника. Права админа не изменятся.")
+            confirmation = "СВЕРИТЬ" if recheck else "НАЗНАЧИТЬ"
+            if input(f"Для подтверждения введи {confirmation} → ") != confirmation:
                 return
             gateway_recovery.prepare(path, connected=True)
             store = Store(path, demo=False)
             try:
                 store.links = config.links
+                if recheck:
+                    try:
+                        asyncio.run(recheck_first(store, client, tid))
+                    except Exception:
+                        raise SystemExit(
+                            "Профиль не подтверждён. Проверь ручную анкету, правила, справочник и точность ФИО и ника. "
+                            "Для повторной сверки нужен новый вход в течение последних пяти минут."
+                        ) from None
+                    print(
+                        "Профиль подтверждён по справочнику. Для назначения выполни first-senior отдельно."
+                    )
+                    return
                 store.run(first_senior, tid)
                 print("Первый старший назначен. Дальнейшие назначения доступны только в приложении.")
             finally:

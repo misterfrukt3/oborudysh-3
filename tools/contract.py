@@ -63,7 +63,7 @@ ROLE = enum(
     *json.loads((OUTPUT.parents[1] / "fixtures" / "actors.json").read_text()),
 )
 schemas = {
-    "PhoneRole": object_("actor", actor=enum(*ROLE["enum"], "expired"), found=B),
+    "PhoneRole": object_("actor", actor=enum(*ROLE["enum"], "expired", "available-senior"), found=B),
     "RoleSession": object_(
         "boot session",
         boot=ref("Bootstrap"),
@@ -1139,6 +1139,8 @@ post(
     "PhoneRole",
     "Без заголовка X-Training-Session. Вход проверяется по личному сеансу. self возвращает личный профиль. "
     "expired проверяет отказ во входе. Указать found=true можно только у missing. "
+    "available-senior выбирает действующего старшего в учебной комнате. В boot.phoneRole возвращается "
+    "выбранный персонаж. Если всем старшим нужно принять новые правила, откроется экран согласия. "
     "Роли me-* действуют в своём профиле до смены роли или завершения сеанса. "
     "Media Tech действует у обоих типов администраторов. "
     "При смене роли предыдущий ключ этого окна теряет силу. "

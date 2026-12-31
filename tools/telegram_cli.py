@@ -9,6 +9,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -177,28 +178,37 @@ def switch_live(info):
     if not result.get("error"):
         print("Запущена версия", BUILD)
         if reconnect:
-            print("Адрес изменился. Через минуту проверь ./telegram.sh check.")
+            print("Адрес изменился. Дождись готовности через ./telegram.sh check --wait.")
         else:
             show_status(result)
         print("Если уже входил, открой приложение из обновлённого меню или отправь /start боту.")
     return result
 
 
-def check_online(info):
-    """Check the existing test address without starting a tunnel or issuing invitations."""
+class GatewayPending(SystemExit):
+    """Only transient gateway errors are eligible for another read."""
+
+
+def check_gateway(info):
     from app.stand import URL
 
     if not info or not info.get("ready") or not info.get("live") or info.get("fault"):
         raise SystemExit("Тестовый бот или туннель не готов. Проверь ./telegram.sh status.")
     if info.get("build") != BUILD:
         raise SystemExit("На стенде другая версия. Проверь ./telegram.sh status.")
-    if info.get("retrying") or info.get("pending", {}).get("menus"):
-        raise SystemExit(
-            "Подключение бота или обновление меню ещё не завершено. Повтори проверку позже."
-        )
     origin = info.get("origin") or ""
     if not URL.fullmatch(origin):
         raise SystemExit("Не удалось определить адрес тестового туннеля.")
+    if info.get("retrying") or info.get("pending", {}).get("menus"):
+        raise GatewayPending(
+            "Подключение бота или обновление меню ещё не завершено. Повтори проверку позже."
+        )
+    return origin
+
+
+def probe_online(info):
+    """Check the existing test address without starting a tunnel or issuing invitations."""
+    origin = check_gateway(info)
     root = ROOT / "dist-pilot"
     try:
         index = (root / "index.html").read_bytes()
@@ -218,6 +228,8 @@ def check_online(info):
         conn.request("GET", route)
         response = conn.getresponse()
         if response.status != expected:
+            if response.status in (502, 503, 504, 530):
+                raise GatewayPending(f"Туннель пока недоступен. Код HTTP {response.status}.")
             raise SystemExit(f"Стенд вернул HTTP {response.status}. Проверь ./telegram.sh status.")
         data = response.read(limit + 1)
         if len(data) > limit:
@@ -234,15 +246,55 @@ def check_online(info):
             raise ValueError
         get("/api/v3/bootstrap", expected=401)
     except socket.gaierror:
-        raise SystemExit(
-            "DNS ещё не видит адрес. Подожди минуту и повтори ./telegram.sh check."
+        raise GatewayPending(
+            "DNS ещё не видит адрес. Проверь повторно через ./telegram.sh check --wait."
         ) from None
+    except ssl.SSLError:
+        raise SystemExit("Не удалось проверить защищённое соединение с тестовым адресом.") from None
     except (http.client.HTTPException, OSError):
-        raise SystemExit("Нет ответа по HTTPS. Проверь сеть и ./telegram.sh status.") from None
+        raise GatewayPending("Нет ответа по HTTPS. Проверь сеть и ./telegram.sh status.") from None
     except ValueError:
         raise SystemExit("Стенд ответил, но приложение не совпало с локальной сборкой.") from None
     finally:
         conn.close()
+
+
+def check_online(info, *, wait=False):
+    """Wait for DNS and the bot's menu without changing the address or issuing invitations."""
+    deadline = time.monotonic() + 180
+    fields = ("build", "origin", "name", "until")
+    expected = tuple((info or {}).get(key) for key in fields)
+
+    def same_stand():
+        current = status()
+        if not current or tuple(current.get(key) for key in fields) != expected:
+            raise SystemExit("За время проверки стенд изменился. Повтори ./telegram.sh check.")
+        return current
+
+    announced = False
+    while True:
+        try:
+            probe_online(info)
+            if wait:
+                # Don't report success for a menu or tunnel changed during an HTTPS request.
+                check_gateway(same_stand())
+            break
+        except GatewayPending:
+            if not wait:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            if not announced:
+                print(
+                    "Жду обновления меню и доступности HTTPS. Повторяю проверку до трёх минут.",
+                    flush=True,
+                )
+                announced = True
+            time.sleep(min(5, remaining))
+            if time.monotonic() >= deadline:
+                raise
+            info = same_stand()
     print(f"Тестовый адрес работает. Версия {BUILD}. Данные без входа закрыты.")
     print("Если в Telegram ошибка 1033, выйди из чата бота, зайди снова и нажми «Оборудыш».")
 
@@ -258,7 +310,10 @@ def main():
         nargs="?",
     )
     p.add_argument("target", nargs="?")
+    p.add_argument("--wait", action="store_true", help="Дождаться готовности при проверке адреса")
     args = p.parse_args()
+    if args.wait and args.action != "check":
+        p.error("--wait работает только с check.")
     if args.action == "roles":
         target = args.target or "status"
         if target not in ("status", "off"):
@@ -280,7 +335,7 @@ def main():
     if args.target is not None:
         p.error("Лишний аргумент.")
     if args.action == "check":
-        return check_online(status())
+        return check_online(status(), wait=args.wait)
     if args.action == "reconnect":
         current = status()
         if (
@@ -377,5 +432,6 @@ if __name__ == "__main__":
         main()
     except (EOFError, KeyboardInterrupt):
         print("\nВвод отменён.")
+        raise SystemExit(130) from None
     except (OSError, ValueError, subprocess.TimeoutExpired):
         raise SystemExit("Соединение со стендом потеряно. Запусти Telegram.command ещё раз.") from None

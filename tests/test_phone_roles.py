@@ -165,6 +165,7 @@ async def test_mac_grant_by_application_is_scoped_to_its_author(phone):
         assert (await p.get(path))["phoneRole"] == "self"
         assert "phoneRole" not in await guest.get(path)
     await guest.write(SWITCH, {"actor": "senior"}, expected=404)
+    await guest.write(SWITCH, {"actor": "available-senior"}, expected=404)
     senior = await p.select("senior")
     assert (await senior.get())["rights"]["senior"]
     assert not (await p.get())["rights"]["admin"]

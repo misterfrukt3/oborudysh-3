@@ -182,6 +182,8 @@ export type RoleSession = { boot: Boot; session: string }
 
 // The parent Telegram session stays intact. A role handle never authenticates
 // by itself, never reaches URL or storage, and is omitted on the control route.
+// A shortcut only. The server returns the actual fictional account in boot.phoneRole.
+export const availableSenior = 'available-senior'
 export function choosePhoneRole(alias: string, found = false) {
   return request<RoleSession>(
     prefix + '/test-roles',

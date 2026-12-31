@@ -32,7 +32,14 @@ from .common import (
     validate,
     validate_draft,
 )
-from .directory import initial_name_match, lookup, review_matches, row_token, save_profile
+from .directory import (
+    accept_initial_match,
+    initial_name_match,
+    lookup,
+    review_matches,
+    row_token,
+    save_profile,
+)
 from .store import Context
 
 WAIT = 12 * 3600
@@ -219,12 +226,7 @@ def act(c, b):
         data = validate(b.get("data"), c.cfg)
         if s == "manual" and (match := initial_name_match(c, data)):
             # Use only the verified source for the new profile. Form values cannot grant access.
-            c.sql(
-                "INSERT INTO directory_links(sheet_key,telegram_id) VALUES(?,?)",
-                match["key"],
-                c.me["telegram_id"],
-            )
-            save_profile(c, c.me, match["data"], row=match)
+            accept_initial_match(c, match)
             c.audit(c.uid, "Профиль подтверждён по нику и ФИО", {"level": match["data"]["level"]})
             c.sql("DELETE FROM registration_drafts WHERE user_id=?", c.uid)
             return {"version": c.me["version"] + 1, "status": "approved"}

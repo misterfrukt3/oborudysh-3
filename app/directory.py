@@ -200,8 +200,8 @@ def row_token(row):
     return digest(packed(row))
 
 
-def initial_name_match(c: Context, data):
-    """Only a first submission can use the current session's authenticated username.
+def initial_name_match(c: Context, data, *, operator_recheck=False):
+    """Use a signed Telegram username on a first submission or an offline first-user recheck.
 
     Never send candidate names or hints about which name component matched to the applicant.
     """
@@ -213,13 +213,16 @@ def initial_name_match(c: Context, data):
         rows, _ = read_sheet(c)
     except SheetUnavailable:
         return None
-    if candidates(rows, u):
-        return None
     options = [r for r in rows.values() if r["username"].casefold() == nick]
     if len(options) != 1:
         return None
     row = options[0]
-    if row["telegram"] is not None or not _available(c, u, row):
+    by_id = candidates(rows, u)
+    if by_id or row["telegram"] is not None:
+        # An ordinary registration with an explicit ID uses the separate confirmation page.
+        if not operator_recheck or by_id != [row]:
+            return None
+    if not _available(c, u, row):
         return None
 
     def full_name(person):
@@ -238,6 +241,16 @@ def initial_name_match(c: Context, data):
         if known["username"].casefold() == nick or full_name(json.loads(known["profile"])) == name:
             return None
     return row
+
+
+def accept_initial_match(c, row):
+    if row["telegram"] is None:
+        c.sql(
+            "INSERT INTO directory_links(sheet_key,telegram_id) VALUES(?,?)",
+            row["key"],
+            c.me["telegram_id"],
+        )
+    save_profile(c, c.me, row["data"], row=row)
 
 
 def _available(c, u, row):

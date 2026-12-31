@@ -795,13 +795,14 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
       await saveBeforeSwitch()
       const chosen = await choosePhoneRole(alias)
       const sameRoom = b.training && b.training.generation === chosen.boot.training?.generation
+      const selected = chosen.boot.phoneRole
       const priorRole =
-        sameRoom && b.phoneRole !== alias && b.phoneRole !== 'self'
+        sameRoom && b.phoneRole !== selected && b.phoneRole !== 'self'
           ? {
               alias: b.phoneRole,
               route: /^(booking|chat|review|work|talk)\/[1-9]\d*$/.test(route) ? route : undefined,
             }
-          : sameRoom && b.phoneRole === alias
+          : sameRoom && b.phoneRole === selected
             ? previous
             : undefined
       const keepBooking = !b.training && !chosen.boot.training && /^booking\/[1-9]\d*$/.test(route)

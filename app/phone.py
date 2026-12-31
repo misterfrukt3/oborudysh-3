@@ -27,6 +27,7 @@ HEADER = "X-Training-Session"
 LEVELS = {"me-trainee": "Стажёр", "me-manual": "СО/ССФ", "me-member": "Активист"}
 STAFF = {"me-admin": "admin", "me-senior": "senior"}
 PREVIEWS = (*LEVELS, "me-head", *STAFF)
+AVAILABLE_SENIOR = "available-senior"
 
 
 def preview(c, role):
@@ -103,8 +104,37 @@ def forget(c, binding):
     c.sql("DELETE FROM sessions WHERE transport='local:phone' AND csrf_hash=?", digest(binding))
 
 
+def available_senior(c, binding):
+    """Resolve the shortcut in the same room and transaction as the role switch."""
+    aliases = {actor["id"]: name for name, actor in auth.ACTORS.items()}
+    pending = None
+    for row in c.all(
+        """SELECT u.id,u.telegram_id FROM users u JOIN grants g ON g.user_id=u.id
+           WHERE g.staff='senior' AND u.archived IS NULL AND u.verified IS NOT NULL
+           ORDER BY EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=u.id
+               AND s.transport='local:phone' AND s.csrf_hash=? AND s.expires>?) DESC,u.id""",
+        digest(binding),
+        c.wall,
+    ):
+        alias = aliases.get(row["telegram_id"])
+        if not alias:
+            continue
+        rights = access.rights(c, c.user(row["id"]))
+        if rights["senior"]:
+            return alias
+        # A new mandatory document can suspend every senior at once. Open the
+        # normal consent screen without accepting terms or granting any rights.
+        if rights["active"] and not pending and access.needs_rules(c, row["id"]):
+            pending = alias
+    if pending:
+        return pending
+    raise Problem(409, "TRAINING_SENIOR", "Сейчас нет доступного старшего в учебной комнате.")
+
+
 def select_fixture(c, alias, found, binding, secret):
     # Test dates do not extend the validity of the signed launch or the parent session.
+    if alias == AVAILABLE_SENIOR:
+        alias = available_senior(c, binding)
     actual = "anna" if alias == "expired" else alias
     actor = auth.ACTORS[actual]
     prior = c.one("SELECT username FROM users WHERE telegram_id=?", actor["id"])
@@ -262,7 +292,7 @@ class PhoneRoles:
         alias = body.get("actor")
         found = body.get("found", False)
         if not isinstance(alias, str) or (
-            alias not in auth.ACTORS and alias not in ("self", "expired", *PREVIEWS)
+            alias not in auth.ACTORS and alias not in ("self", "expired", AVAILABLE_SENIOR, *PREVIEWS)
         ):
             hidden()
         if type(found) is not bool or (found and alias != "missing"):

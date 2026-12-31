@@ -9,6 +9,13 @@ case "$mode" in
   *) echo "Режимы — all, server, browser, layout, foundation, independent, telegram-ui, guide, pilot, rental, operations, communication, training, resilience"; exit 2 ;;
 esac
 [[ -x .venv/bin/python && -x node_modules/.bin/playwright ]] || ./setup.sh
+# Vite clears its output directory on build. Never replace a live client's files during QA.
+if [[ -S var/pilot.sock || -S var/control.sock || -f var/connected/telegram-test.sqlite ]] || compgen -G 'var/*.sqlite' >/dev/null; then
+  run_dir="$(.venv/bin/python -m tools.test_copy)"
+  echo "Отдельная сборка и отчёты · $run_dir"
+  cd "$run_dir"
+  exec ./test.sh "$mode"
+fi
 # A full run always uses all engines and fresh loopback servers.
 unset SUITE ENGINE WIDTH THEME CASE TEST_ENGINE TEST_WIDTH WORK_ENGINE WORK_WIDTH HANDOFF_ENGINE HANDOFF_WIDTH
 unset TASKS_IN_MEMORY TASKS_WIDTH STOCK_IN_MEMORY STOCK_WIDTH REPORT_ONLY REPORT_ENGINES REPORT_BUILD BASE_URL

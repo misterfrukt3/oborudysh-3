@@ -32,7 +32,7 @@ import {
   date,
 } from './ui'
 import { Editor, RegistrationPause, compare } from './forms'
-import { demo, reviewer } from './api'
+import { availableSenior, demo, reviewer } from './api'
 
 export function Username() {
   const { reauth, openHelp } = useApp()
@@ -281,7 +281,7 @@ export function Status({ application: a }: { application: Application }) {
         </Button>
       )}
       {b.phoneRole && demo && pending && (
-        <Button kind="secondary" onClick={() => void switchRole('senior', 'review/' + a.number)}>
+        <Button kind="secondary" onClick={() => void switchRole(availableSenior, 'review/' + a.number)}>
           Открыть у старшего
         </Button>
       )}
