@@ -200,9 +200,19 @@ def render_history(c, row, data):
     n = ev["number"]
     details = ev.get("detail", {})
     lines = [ev["tags"], f"{ev['event']} · {fmt(event['created'])}"]
+    receipt = ev.get("kind") == "equipment" and ev["event"] in ("Приём", "Частичный возврат")
     if ev.get("actor"):
-        lines.append("Сотрудник или автор · " + (name(c, ev["actor"]) or "Участник"))
-    for field in ("summary", "reason", "note"):
+        label = "Сотрудник" if receipt else "Сотрудник или автор"
+        lines.append(f"{label} · " + (name(c, ev["actor"]) or "Участник"))
+    if receipt and details.get("mode") in ("personal", "self"):
+        method = "Самостоятельная сдача" if details["mode"] == "self" else "Личная передача"
+        author = details.get("photoAuthor")
+        person = name(c, author) if type(author) is int else None
+        lines.append("Способ возврата · " + method)
+        lines.append("Автор фото · " + (person or "Участник"))
+    # Keep private receipt notes and discrepancy details in the booking.
+    fields = ("summary",) if receipt else ("summary", "reason", "note")
+    for field in fields:
         if isinstance(details.get(field), str) and details[field]:
             lines.append(details[field])
     if details.get("teamUnavailable"):

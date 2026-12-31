@@ -126,6 +126,7 @@ export type Booking = Brief &
     movements: {
       model: string
       number: number | null
+      exchanged: boolean
       issued: string
       issuer: string
       received: string | null

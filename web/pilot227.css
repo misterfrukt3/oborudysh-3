@@ -63,6 +63,24 @@ h3 {
   position: relative;
   z-index: 2;
 }
+.app-shell > .toast {
+  position: static;
+  transform: none;
+  flex: none;
+  width: 100%;
+  max-width: none;
+  max-height: 23%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 8px 14px;
+  color: var(--ink);
+  background: var(--soft);
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 13px;
+  pointer-events: auto;
+}
 .app-shell .offline-inline {
   position: static;
   transform: none;

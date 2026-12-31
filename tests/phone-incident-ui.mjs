@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { chromium, webkit } from 'playwright'
 import { engine, origin, phone, title, seen, tap, choose, button } from './phone-bridge.mjs'
-import { issue, showHolder, checkReturn } from './phone-equipment-flow.mjs'
+import { issue, showHolder, checkReturn, assertToastClear } from './phone-equipment-flow.mjs'
 
 const browser = await { chromium, webkit }[engine].launch()
 const width = engine === 'chromium' ? 320 : 390
@@ -39,6 +39,10 @@ try {
     await tap(p, exchange.first())
     await seen(p, 'Свободных номеров нет. Проверь замену.')
     await p.getByLabel('Заменить модель 1').selectOption({ label: 'Sony α7S III' })
+    assert.equal(
+      await p.getByLabel('Заменить модель 1').locator('option:checked').innerText(),
+      'Sony α7S III',
+    )
     await tap(p, '№1')
     assert(await button(p, 'Подтвердить обмен').isDisabled())
     await photo(1)
@@ -70,6 +74,7 @@ try {
         'Нельзя подтвердить повреждение без отдельного крупного плана',
       )
     await block()
+    await assertToastClear(p, result)
     await photo(1)
     await block()
     await photo(2)
@@ -100,14 +105,65 @@ try {
     const decision = await submit('Записать решение', 'resolve')
     assert.equal(decision.verdict, 'repair')
     await button(p, 'Открыть случай заново').waitFor()
+    await assertToastClear(p, 'Открыть случай заново', 'Решение записано')
     await seen(p, 'Требуется ремонт')
     await tap(p, 'Передача · Техника №1')
     await seen(p, 'Проверка завершена. Бронь закрыта.')
     await showHolder(p)
     await seen(p, 'Завершена')
+    await title(p, 'Итоговый состав')
+    const models = p.locator('.bk-contents .bk-model')
+    assert.deepEqual((await models.locator('b').allTextContents()).sort(), ['Sony α7 IV', 'Sony α7S III'])
+    assert.equal(await models.getByText('1 шт.', { exact: true }).count(), 2)
+    await title(p, 'Выдача и возврат')
+    const movements = p.locator('.bk-followup .subcard')
+    assert.equal(await movements.count(), 3)
+    assert.equal(
+      await movements.filter({ hasText: 'Заменено' }).getByText('Sony α7 IV №1', { exact: true }).count(),
+      1,
+    )
     assert.equal(
       await p.getByText(/Согласовали замену крышки|полка для проверки|Скол на крышке/).count(),
       0,
+    )
+    await tap(p, 'Мои брони')
+    await tap(p, 'История')
+    await tap(p, 'Фильтры')
+    const search = p.getByPlaceholder('Номер, оборудование или мероприятие')
+    const cards = p.locator('.my-grid .summary-card')
+    for (const [q, n] of [
+      ['A7M4', 1],
+      ['Такой модели нет', 0],
+      ['A7S3', 1],
+    ]) {
+      const [response] = await Promise.all([
+        p.waitForResponse(
+          (r) =>
+            r.url() === origin + '/api/v3/planning' &&
+            r.request().method() === 'POST' &&
+            r.request().postDataJSON().q === q,
+        ),
+        search.fill(q),
+      ])
+      assert.equal((await response.json()).items.length, n)
+      await cards.first().waitFor({ state: n ? 'visible' : 'hidden' })
+      assert.equal(await cards.count(), n)
+    }
+    await tap(p, cards.first())
+    await title(p, 'Итоговый состав')
+    await tap(p, 'Повторить состав')
+    const [draft] = await Promise.all([
+      p.waitForResponse(
+        (r) => r.url() === origin + '/api/v3/rental/draft' && r.request().method() === 'PUT',
+      ),
+      tap(p, 'Продолжить'),
+    ])
+    assert(draft.ok())
+    assert.deepEqual(draft.request().postDataJSON().data.items, { 1: 1, 4: 1 })
+    await title(p, 'Корзина')
+    console.log(
+      engine,
+      '· в истории обе модели, в корзине только итоговый состав, повторного резерва нет · OK',
     )
     await choose(owner, 'self', 'intro')
     await owner.check()

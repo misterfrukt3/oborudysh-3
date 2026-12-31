@@ -21,6 +21,42 @@ def booking_label(row):
     return f"{kind} №{row['ref_no']}"
 
 
+def completed_kits(c, rows):
+    """Reconstruct the final kit for a page without changing live inventory.
+
+    A physical issue stays in the movement history even when it was exchanged.
+    Only the final unit of each exchange chain belongs in a repeat booking.
+    A partial return does not remove a unit from the completed kit.
+    """
+    ids = [r["id"] for r in rows if r["kind"] == "equipment" and r["status"] == "closed"]
+    result = {}
+    if ids:
+        for booking_id, model_id, count in c.all(
+            """SELECT h.booking_id, u.model_id, count(DISTINCT h.unit_id)
+                 FROM holdings h JOIN units u ON u.id = h.unit_id
+                WHERE h.booking_id IN (SELECT value FROM json_each(?))
+                  AND json_extract(h.data, '$.exchange') IS NULL
+                GROUP BY h.booking_id, u.model_id""",
+            packed(ids),
+        ):
+            result.setdefault(booking_id, {})[str(model_id)] = count
+    return result
+
+
+def display_items(c, row, *, completed=None):
+    """Display only. Reservation and handover checks keep using the live balance."""
+    items = json.loads(row["items"])
+    if row["kind"] != "equipment" or row["status"] != "closed":
+        return items
+    if completed is None:
+        completed = completed_kits(c, [row])
+    if actual := completed.get(row["id"]):
+        return actual
+    # Older records may predate the first physical handover log.
+    data = json.loads(row["data"])
+    return items or data.get("agreedItems") or data.get("initialItems") or {}
+
+
 def assigned(row, slot):
     assert slot in ("opener", "receiver")
     return row[slot] or (row["curator"] if row["kind"] == "equipment" else None)

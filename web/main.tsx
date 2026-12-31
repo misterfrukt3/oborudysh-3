@@ -475,7 +475,7 @@ function put(r: string, replace = false) {
     )
 }
 
-function Member({ s, connection }: { s: Shell; connection?: React.ReactNode }) {
+function Member({ s, notices }: { s: Shell; notices?: React.ReactNode }) {
   const { route, go, b } = s
   const me = b.me
   const staff =
@@ -553,7 +553,7 @@ function Member({ s, connection }: { s: Shell; connection?: React.ReactNode }) {
           </div>
         </div>
       </header>
-      {connection}
+      {notices}
       <main className={'work ' + (staff ? 'staff' : '')}>
         <Suspense fallback={<Loading />}>
           {route === 'home' ? (
@@ -610,7 +610,13 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
     ticket = useRef(0),
     bootRef = useRef<Boot | null>(initial || null)
   const anchor = useRef(new Map<string, number>())
+  const pinnedEnd = useRef<{ view: HTMLElement; route: string | undefined } | null>(null)
   const toast = useCallback((text: React.ReactNode) => {
+    const view = document.querySelector<HTMLElement>('.app-shell > main.work')
+    pinnedEnd.current =
+      view && view.scrollTop > 0 && view.scrollHeight - view.scrollTop - view.clientHeight < 2
+        ? { view, route: view.parentElement?.dataset.screen }
+        : null
     setHint(text)
     clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setHint(''), 4100)
@@ -755,6 +761,15 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
     put(dest, replace)
   }, [])
   const route = b ? safeRoute(b, want) : 'entry'
+  useLayoutEffect(() => {
+    // A notice uses its own row. Keep the last control visible when already
+    // scrolled to the bottom, but never scroll another screen on navigation.
+    const end = pinnedEnd.current
+    pinnedEnd.current = null
+    if (hint && end && end.route === route && end.view.isConnected) {
+      end.view.scrollTop = end.view.scrollHeight
+    }
+  }, [hint, route])
   const send: Command = async (path, data, opts = {}) => {
     if (gate.current) return
     gate.current = true
@@ -1067,6 +1082,12 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
     )
   if (!b) return <Splash error={error} retry={() => void login()} />
   const hideRole = expired && !!b.phoneRole
+  const notice =
+    !hideRole && hint ? (
+      <div className="toast" role="status" onClick={() => setHint('')}>
+        {hint}
+      </div>
+    ) : null
   // Telegram may bring a suspended WebView back on the previous test address.
   // Leave the form mounted and let the user retry before deciding to close it.
   const connection =
@@ -1102,7 +1123,15 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
       {!hideRole && (
         <PhoneFrame>
           {b.stage === 'member' ? (
-            <Member s={shell} connection={connection} />
+            <Member
+              s={shell}
+              notices={
+                <>
+                  {connection}
+                  {notice}
+                </>
+              }
+            />
           ) : extra(route) ? (
             <main className="work limited-work" data-screen={route}>
               <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
@@ -1149,11 +1178,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
           )}
         </div>
       )}
-      {!hideRole && hint && (
-        <div className="toast" role="status" onClick={() => setHint('')}>
-          {hint}
-        </div>
-      )}
+      {b.stage !== 'member' && notice}
       {expired && (
         <Modal title="Сеанс истёк" close={() => {}}>
           {b.phoneRole && b.phoneRole !== 'self' ? (

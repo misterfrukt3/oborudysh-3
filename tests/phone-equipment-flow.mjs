@@ -56,6 +56,7 @@ export async function issue(owner, quantity = 1) {
   const line = pieces.first()
   await tap(p, line.getByRole('button', { name: '№1', exact: true }))
   if (quantity === 2) await tap(p, pieces.last().getByRole('button', { name: '№2', exact: true }))
+  await assertToastClear(p, 'Выдать')
   await tap(p, 'Выдать')
   await title(p, 'Сейчас на руках')
 }
@@ -63,4 +64,51 @@ export async function checkReturn(p) {
   await visit(p, 'Возврат')
   await tap(p, 'Выдача и приём')
   await title(p, 'Проверка возврата')
+}
+
+// Use on the three synthetic handover screens. No clipboard access or timer override.
+// With a message argument check the real success toast. Otherwise exercise a longer
+// multiline notice through the existing input limit, including on slow test runs.
+export async function assertToastClear(p, name, message) {
+  const action = p.getByRole('button', { name, exact: true })
+  await action.scrollIntoViewIfNeeded()
+  if (!message) {
+    const note = p.locator('main.work textarea[maxlength]:visible').first()
+    const before = await note.inputValue()
+    assert(
+      await note.evaluate((field) => {
+        const event = new Event('paste', { bubbles: true, cancelable: true })
+        const getData = () => 'я'.repeat(field.maxLength + 1)
+        Object.defineProperty(event, 'clipboardData', { value: { getData } })
+        return !field.dispatchEvent(event)
+      }),
+    )
+    assert.equal(await note.inputValue(), before)
+  }
+  const toast = p.locator('.toast[role="status"]')
+  await toast.filter({ hasText: message || 'Слишком длинный текст' }).waitFor({ timeout: 1800 })
+  assert.equal(await toast.count(), 1)
+  const result = await action.evaluate((item) => {
+    const banner = document.querySelector('.toast')
+    if (!banner) return { error: 'Уведомление успело исчезнуть' }
+    const rect = banner.getBoundingClientRect()
+    const work = item.closest('.work').getBoundingClientRect()
+    const button = item.getBoundingClientRect()
+    const boxes = [item, item.closest('.wk-sticky'), ...document.querySelectorAll('.apphead,.footnav')]
+    const overlaps = boxes.filter(Boolean).filter((node) => {
+      const box = node.getBoundingClientRect()
+      return (
+        Math.min(rect.right, box.right) > Math.max(rect.left, box.left) + 0.5 &&
+        Math.min(rect.bottom, box.bottom) > Math.max(rect.top, box.top) + 0.5
+      )
+    })
+    return {
+      overlaps: overlaps.map((el) => el.className),
+      fullyVisible: button.top >= work.top - 1 && button.bottom <= work.bottom + 1,
+      fits: rect.left >= -1 && rect.right <= innerWidth + 1 && banner.scrollWidth <= banner.clientWidth + 1,
+      toastY: [rect.top, rect.bottom],
+      buttonY: [button.top, button.bottom],
+    }
+  })
+  assert(result.fits && result.fullyVisible && !result.overlaps.length, name + ' ' + JSON.stringify(result))
 }

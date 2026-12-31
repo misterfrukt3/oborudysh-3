@@ -5,7 +5,17 @@ import json
 from . import access
 from . import rental_actions as actions
 from . import schedule as sc
-from .booking_core import assigned, booking, can_return, key, name, profile_name, team
+from .booking_core import (
+    assigned,
+    booking,
+    can_return,
+    completed_kits,
+    display_items,
+    key,
+    name,
+    profile_name,
+    team,
+)
 from .common import bad, iso, limited
 from .stock_units import ICONS
 
@@ -52,6 +62,15 @@ def status(row):
 def _mine_match(q, number, title, org, kind, state, data):
     label = _label(kind, state, data)
     return q in f"{number} {title} {org} {kind} {label}".casefold()
+
+
+def _mine_model(q, name, full, brand, tags, visible):
+    """Names remain on receipts. Only visible catalog entries supply search aliases."""
+    if q in name.casefold():
+        return True
+    return bool(visible) and any(
+        q in value.casefold() for value in (full, brand, *json.loads(tags)) if value
+    )
 
 
 def guidance(c, row, suggestion=None, *, visits):
@@ -128,12 +147,14 @@ def performed_visits(c, rows):
     return visits
 
 
-def briefs(c, records, *, contacts=None):
+def briefs(c, records, *, contacts=None, completed=None):
     """One staff lookup, one offer lookup and one linked-number lookup for the whole page."""
     rows = list(records)
     if not rows:
         return []
     performed = performed_visits(c, rows)
+    if completed is None:
+        completed = completed_kits(c, rows)
     ids = {assigned(row, slot) for row in rows for slot in ("opener", "receiver")} - {None}
     ids.update(uid for pair in performed.values() for slot in pair.values() for uid in slot)
     staff = access.staff_profiles(c, ids)
@@ -176,6 +197,7 @@ def briefs(c, records, *, contacts=None):
             row["id"] in proposals,
             linked.get(row["linked"], (None, None)),
             performed.get(row["id"], {}),
+            completed,
         )
         for row in rows
     ]
@@ -185,7 +207,7 @@ def brief(c, r, *, contacts=None):
     return briefs(c, [r], contacts=contacts)[0]
 
 
-def _brief(c, r, contacts, names, hint, link, performed):
+def _brief(c, r, contacts, names, hint, link, performed, completed):
     data = json.loads(r["data"])
     visits = {}
     for slot in ("opener", "receiver"):
@@ -222,7 +244,7 @@ def _brief(c, r, contacts, names, hint, link, performed):
         "created": iso(r["created"]),
         "next": guidance(c, r, hint, visits=visits),
         "when": iso(upcoming),
-        "amount": sum(json.loads(r["items"]).values()),
+        "amount": sum(display_items(c, r, completed=completed).values()),
         "urgent": upcoming < c.now
         and not r["closed_at"]
         and r["status"] in ("issued", "correction", "approved"),
@@ -241,6 +263,7 @@ def mine(c, *, history=False, cursor=None, q="", kind="", state="", after=None, 
     q = limited(q, 100, "search").casefold()
     clauses = ["user_id=?", "closed_at IS NOT NULL" if history else "closed_at IS NULL"]
     args = [c.uid]
+    models = ""
     if cursor:
         clauses.append("id<?")
         args.append(key(cursor))
@@ -254,20 +277,40 @@ def mine(c, *, history=False, cursor=None, q="", kind="", state="", after=None, 
         clauses.append("ref_no=?")
         args.append(q[1:].strip())
     elif q:
-        # Keep Unicode case folding and the same public fields as the card. Do not fetch
-        # model names in a separate query for every non-matching booking.
+        # Match the catalog once. A return reduces items, but every exchanged or
+        # returned camera is still listed in the author's own handover history.
         c.db.create_function("mine_match", 7, _mine_match, deterministic=True)
+        c.db.create_function("mine_model", 6, _mine_model, deterministic=True)
         c.db.create_function(
-            "mine_contains", 2, lambda needle, text: needle in text.casefold(), deterministic=True
+            "receipt_name",
+            2,
+            lambda needle, name: needle in (name or "").casefold(),
+            deterministic=True,
         )
+        models = """WITH found_models(id) AS MATERIALIZED (
+            SELECT m.id FROM models m LEFT JOIN stock_categories a ON a.id=m.category_id
+             WHERE mine_model(?, m.name, m.full, m.brand, m.tags,
+                              m.published AND m.archived IS NULL AND m.removed IS NULL AND a.visible)
+        ) """
+        args.insert(0, q)
         clauses.append("""(mine_match(?, ref_no, title, org, kind, status,
                                       CASE WHEN status='pending' THEN data END)
-            OR (items!='{}' AND EXISTS (
-                SELECT 1 FROM json_each(bookings.items) item JOIN models m ON m.id=item.key
-                WHERE mine_contains(?, m.name)
+            OR (kind='equipment' AND (
+                EXISTS (SELECT 1 FROM json_each(bookings.items) item
+                        WHERE CAST(item.key AS INTEGER) IN found_models)
+                OR EXISTS (SELECT 1 FROM holdings h JOIN units u ON u.id=h.unit_id
+                           WHERE h.booking_id=bookings.id AND (
+                               u.model_id IN found_models
+                               OR receipt_name(?, json_extract(h.data,'$.name'))))
+                OR (status='closed' AND items='{}'
+                    AND NOT EXISTS (SELECT 1 FROM holdings h WHERE h.booking_id=bookings.id)
+                    AND EXISTS (SELECT 1 FROM json_each(COALESCE(
+                        json_extract(bookings.data,'$.agreedItems'),
+                        json_extract(bookings.data,'$.initialItems'))) item
+                        WHERE CAST(item.key AS INTEGER) IN found_models))
             )))""")
         args.extend((q, q))
-    query = "SELECT * FROM bookings WHERE " + " AND ".join(clauses) + " ORDER BY id DESC"
+    query = models + "SELECT * FROM bookings WHERE " + " AND ".join(clauses) + " ORDER BY id DESC"
     if history:
         query += " LIMIT ?"
         args.append(limit + 1)
@@ -306,8 +349,8 @@ def details(c, n):
     staff = perm["admin"]
     gear = row["kind"] == "equipment"
     data = json.loads(row["data"])
-    items = json.loads(row["items"])
-    current = data.get("initialItems", {}) if not items and gear else items
+    completed = completed_kits(c, [row])
+    current = display_items(c, row, completed=completed)
     # Keep the original display names in the history. Like catalog summaries,
     # use only small public category pictures, never private unit photographs.
     displayed = dict.fromkeys(current, "Модель из архива")
@@ -342,7 +385,8 @@ def details(c, n):
         n,
         row["user_id"],
     )
-    main, *linked = briefs(c, [row, *related], contacts=contacts)
+    completed.update(completed_kits(c, related))
+    main, *linked = briefs(c, [row, *related], contacts=contacts, completed=completed)
     for r, summary in zip(related, linked, strict=True):
         summary["canCancel"] = (
             actions.editable(c, r) if author else actions.staff_can_cancel(c, r, perm)
@@ -375,13 +419,16 @@ def details(c, n):
             {
                 "model": h["name"],
                 "number": h["number"] if h["numbered"] else None,
+                "exchanged": bool(h["exchanged"]),
                 "issued": iso(h["issued"]),
                 "issuer": name(c, h["issuer"]),
                 "received": iso(h["received"]),
                 "receiver": name(c, h["receiver"]),
             }
             for h in c.all(
-                """SELECT h.*,m.name,m.numbered,COALESCE(json_extract(h.data,'$.number'),u.number) AS number
+                """SELECT h.*,COALESCE(json_extract(h.data,'$.name'),m.name) AS name,
+                   m.numbered,COALESCE(json_extract(h.data,'$.number'),u.number) AS number,
+                   json_extract(h.data,'$.exchange') IS NOT NULL AS exchanged
             FROM holdings h JOIN units u ON u.id=h.unit_id JOIN models m ON m.id=u.model_id WHERE h.booking_id=? ORDER BY h.id""",
                 n,
             )

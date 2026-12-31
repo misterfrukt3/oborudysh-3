@@ -26,6 +26,10 @@ FLAGS = ("mine", "unclaimed", "problem", "help")
 ORDERS = ("active", "archive", "first", "repeat", "check", "priority", "unclaimed", "attention")
 SEARCH = ("people", "active", "held", "studio", "archive")
 HELD = "EXISTS(SELECT 1 FROM holdings h WHERE h.booking_id=b.id AND h.received IS NULL)"
+# После приёма вещь исчезает из b.items. Ищем её по тем же данным модели,
+# что и до выдачи, с инвентарным и серийным номерами этого экземпляра.
+FOUND_UNITS = """SELECT i.id FROM units i JOIN models m ON m.id=i.model_id
+    WHERE task_match(:q,m.name,m.full,m.brand,m.tags,i.inventory,i.serial)"""
 PROBLEM = "(b.status='problem' OR EXISTS(SELECT 1 FROM work_cases w WHERE w.booking_id=b.id AND w.resolved IS NULL))"
 REPEAT = f"""(EXISTS(SELECT 1 FROM work_reviews r WHERE r.booking_id=b.id AND r.state='pending')
             OR (b.status='pending' AND json_extract(b.data,'$.repeat') IS 1
@@ -355,13 +359,13 @@ def clauses(c, f, group, search):
         return " FROM bookings b JOIN authors u ON u.id=b.user_id WHERE " + " AND ".join(where), args
     if q:
         args["q"] = q
-        where.append("""(task_match(:q, b.ref_no,b.title,b.org,b.kind,u.username,
+        where.append(f"""(task_match(:q, b.ref_no,b.title,b.org,b.kind,u.username,
                     json_extract(u.profile,'$.first'),json_extract(u.profile,'$.middle'),json_extract(u.profile,'$.last'),
                     json_extract(u.profile,'$.org'),json_extract(u.profile,'$.other'),json_extract(u.profile,'$.unit'))
             OR EXISTS(SELECT 1 FROM json_each(b.items) z JOIN models m ON m.id=CAST(z.key AS INTEGER)
                        WHERE task_match(:q,m.name,m.full,m.brand,m.tags))
-            OR EXISTS(SELECT 1 FROM holdings h JOIN units i ON i.id=h.unit_id JOIN models m ON m.id=i.model_id
-                WHERE h.booking_id=b.id AND task_match(:q,m.name,m.full,i.inventory,i.serial)))""")
+            OR EXISTS(SELECT 1 FROM holdings h
+                WHERE h.booking_id=b.id AND h.unit_id IN ({FOUND_UNITS})))""")
     return " FROM bookings b JOIN users u ON u.id=b.user_id WHERE " + " AND ".join(where), args
 
 
@@ -408,9 +412,7 @@ def _search_page(c, f, group, offset):
                json_extract(profile,'$.org'),json_extract(profile,'$.other'),json_extract(profile,'$.unit')) AS required FROM users),
         found_models AS MATERIALIZED (
             SELECT id FROM models WHERE task_match(:q,name,full,brand,tags)),
-        found_units AS MATERIALIZED (
-            SELECT i.id FROM units i JOIN models m ON m.id=i.model_id
-            WHERE task_match(:q,m.name,m.full,i.inventory,i.serial)),
+        found_units AS MATERIALIZED ({FOUND_UNITS}),
         matched AS MATERIALIZED (
             SELECT b.id,b.kind,b.closed_at,CASE WHEN b.closed_at IS NULL THEN {HELD} ELSE 0 END AS held
             {where}),

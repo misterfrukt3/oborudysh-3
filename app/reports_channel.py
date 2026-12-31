@@ -3,7 +3,7 @@
 import json
 
 from . import bot_queue, reports_alerts
-from .booking_core import assigned, name
+from .booking_core import assigned, display_items, name
 from .common import conflict, iso, packed
 from .reports_config import fault
 from .reports_digest import after_approval, describe, held, ref
@@ -79,15 +79,21 @@ def card(c, row, *, for_history=False):
     for slot, label in [("opener", "Выдача" if gear else "Открытие"), ("receiver", "Приём")]:
         lines.append(label + " · " + contact(c, assigned(row, slot)))
     if gear:
-        items = json.loads(row["items"])
-        labels = models(c, items)
-        lines.append(
-            f"{sum(items.values())} шт. · "
-            + ", ".join(labels[:5])
-            + (f" · ещё {len(labels) - 5}" if len(labels) > 5 else "")
-        )
+        items = display_items(c, row)
+        if items:
+            labels = models(c, items)
+            prefix = "Итоговый состав · " if row["status"] == "closed" else ""
+            lines.append(
+                f"{prefix}{sum(items.values())} шт. · "
+                + ", ".join(labels[:5])
+                + (f" · ещё {len(labels) - 5}" if len(labels) > 5 else "")
+            )
         if row["issue_at"] and not row["closed_at"]:
-            lines.append("На руках · " + (describe(held(c, n)) or "ничего"))
+            remaining = describe(held(c, n))
+            if not remaining and row["status"] == "problem":
+                lines.append("На руках ничего не осталось. Ждём решения.")
+            else:
+                lines.append("На руках · " + (remaining or "ничего"))
     else:
         lines.append(row["purpose"] or row["title"])
         lines.extend(data.get("needs", []))

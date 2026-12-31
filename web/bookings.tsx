@@ -965,6 +965,7 @@ function OfferOption({
 function BookingContents({ r }: { r: Booking }) {
   const gear = r.kind === 'equipment'
   const items = Object.entries(r.items)
+  const finished = r.status === 'closed' && r.movements.length > 0
   function item([key, count]: [string, number]) {
     const model = r.mine && r.modelInfo?.[key]
     return (
@@ -989,9 +990,23 @@ function BookingContents({ r }: { r: Booking }) {
   const fold = r.mine && items.length > 4
   return (
     <section className={r.mine ? 'bk-contents' : 'stack'}>
-      <h2>{gear ? (r.mine ? 'Состав заявки' : 'Состав') : 'Подготовка студии'}</h2>
+      <h2>
+        {!gear
+          ? 'Подготовка студии'
+          : finished
+            ? 'Итоговый состав'
+            : r.issued
+              ? 'Сейчас на руках'
+              : r.mine
+                ? 'Состав заявки'
+                : 'Состав'}
+      </h2>
       {gear ? (
         <>
+          {finished && r.movements.some((m) => m.exchanged) && (
+            <small>Здесь учтены замены. Все номера сохранены в разделе «Выдача и возврат».</small>
+          )}
+          {r.issued && !items.length && <p>Все вещи приняты.</p>}
           {(fold ? items.slice(0, 3) : items).map(item)}
           {fold && (
             <details>
@@ -1272,7 +1287,7 @@ export default function BookingCard({ id }: { id: number }) {
             {!r.mine && <BookingContents r={r} />}
             {gear ? (
               <>
-                {r.mine && (
+                {r.mine && Object.keys(r.items).length > 0 && (
                   <>
                     <Button kind="secondary" onClick={() => setKit(true)}>
                       <Layers3 size={18} />
@@ -1314,12 +1329,14 @@ export default function BookingCard({ id }: { id: number }) {
                 )}
               </>
             )}
+            {!!r.movements.length && <h2>Выдача и возврат</h2>}
             {r.movements.map((m, i) => (
               <div className="subcard" key={i}>
                 <b>
                   {m.model}
                   {m.number ? ' №' + m.number : ''}
                 </b>
+                {m.exchanged && <Tag>Заменено</Tag>}
                 <small>
                   Выдача · {date(m.issued)} · {m.issuer}
                 </small>

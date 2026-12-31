@@ -463,12 +463,12 @@ export function Issue({
                   Заменить модель
                   <select
                     aria-label={'Заменить модель ' + (i + 1)}
-                    value=""
+                    value={l.model}
                     onChange={(e) => {
-                      if (e.target.value) replace(i, +e.target.value)
+                      if (+e.target.value !== l.model) replace(i, +e.target.value)
                     }}
                   >
-                    <option value="">Без замены</option>
+                    <option value={l.model}>{m?.name || 'Позиция ' + l.model}</option>
                     {options
                       .filter((x) => x.id !== l.model)
                       .map((x) => (
