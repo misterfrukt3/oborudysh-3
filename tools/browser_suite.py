@@ -53,6 +53,39 @@ def ephemeral_tls(directory: Path):
     return ctx
 
 
+def check_returned_cameras(c):
+    """Check persisted model and number, including two distinct cameras numbered 1."""
+    assert not c.all("PRAGMA foreign_key_check")
+    assert [row[0] for row in c.all("SELECT status FROM bookings")] == ["closed"]
+    assert [row[0] for row in c.all("SELECT state FROM work_reviews")] == ["approved"]
+    records = c.all("""SELECT h.id,m.name,u.number,u.state,h.received FROM holdings h
+          JOIN units u ON u.id=h.unit_id JOIN models m ON m.id=u.model_id ORDER BY h.id""")
+    assert len(records) == 3 and all(row["received"] is not None for row in records)
+    assert {(r["name"], r["number"], r["state"]) for r in records} == {
+        ("Sony α7 IV", 1, "ready"),
+        ("Sony α7 IV", 2, "ready"),
+        ("Sony α7S III", 1, "repair"),
+    }
+    old = next(r["id"] for r in records if r["name"] == "Sony α7 IV" and r["number"] == 1)
+    new = next(r["id"] for r in records if r["name"] == "Sony α7S III")
+    cases = c.all("""SELECT x.holding_id,x.kind,x.version,d.verdict FROM work_cases x
+           JOIN work_decisions d ON d.case_id=x.id
+           JOIN holdings h ON h.id=x.holding_id AND h.unit_id=x.unit_id
+           WHERE x.resolved IS NOT NULL""")
+    assert len(cases) == 1
+    case = cases[0]
+    assert (case["holding_id"], case["kind"], case["verdict"]) == (new, "damage", "repair")
+    pictures = c.all(
+        "SELECT purpose,attached,exchange_holding FROM work_photos WHERE length(picture)>0 ORDER BY id"
+    )
+    assert len(pictures) == 3 and all(p["attached"] is not None for p in pictures)
+    assert (pictures[0]["purpose"], pictures[0]["exchange_holding"]) == ("exchange", old)
+    assert all(
+        p["purpose"] == "receive" and p["exchange_holding"] is None and p["attached"] == case["version"]
+        for p in pictures[1:]
+    )
+
+
 async def run(name):
     os.umask(0o077)
     async with AsyncExitStack() as stack:
@@ -126,7 +159,13 @@ async def run(name):
                 if status:
                     return status
             return 0
-        if name in {"phone-roles-ui", "phone-roles-race", "phone-equipment-ui", "phone-try-ui"}:
+        if name in {
+            "phone-roles-ui",
+            "phone-roles-race",
+            "phone-equipment-ui",
+            "phone-incident-ui",
+            "phone-try-ui",
+        }:
             from app.phone import PhoneRoles
             from app.schedule import parse_day
             from tools import backup
@@ -161,6 +200,15 @@ async def run(name):
                 status = await command.wait()
                 if status:
                     return status
+                if name == "phone-incident-ui":
+                    assert phone.room is not None
+                    await phone.room.snapshot(check_returned_cameras)
+                    assert not await store.snapshot(lambda c: c.all("SELECT id FROM bookings"))
+                    print(
+                        engine,
+                        "· все камеры приняты, в ремонт передали только замену, личных броней нет · OK",
+                        flush=True,
+                    )
             return 0
         if name == "guide":
             env["BASE_URL"] = await start(create_app(db, demo=True))
@@ -208,6 +256,7 @@ if __name__ == "__main__":
             "phone-roles-ui",
             "phone-roles-race",
             "phone-equipment-ui",
+            "phone-incident-ui",
             "phone-try-ui",
             "guide",
             "kits-ui",

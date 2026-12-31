@@ -40,6 +40,7 @@ function ob3_run_bridge_tests() {
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-roles-ui
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-roles-race
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-equipment-ui
+  AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-incident-ui
   AIOHTTP_NOSENDFILE=1 .venv/bin/python tests/test_connected_browser.py
 }
 function ob3_run_foundation_tests() {
