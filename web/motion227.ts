@@ -353,9 +353,66 @@ function reactToSelection(changes: MutationRecord[]) {
   }
 }
 
+// A Telegram WebView on Mac can suspend the document timeline but keep accepting
+// input. In particular, a disclosure can stay at the first (42% opaque) CSS frame.
+// Check only finite effects, and drive their time only if the native clock lags.
+function bindWebViewClock(root: HTMLElement) {
+  if (document.documentElement.dataset.mode !== 'telegram' || !document.getAnimations) return
+  const active = new Map<Animation, { start: number; end: number }>()
+  let timer = 0
+  let dirty = false
+  function tick() {
+    timer = 0
+    const now = performance.now()
+    if (dirty) {
+      dirty = false
+      for (const effect of document.getAnimations()) {
+        if (active.has(effect)) continue
+        const end = Number(effect.effect?.getComputedTiming().endTime)
+        if (end > 0 && Number.isFinite(end) && effect.playbackRate > 0) {
+          active.set(effect, { start: now - Number(effect.currentTime), end })
+        }
+      }
+    }
+    for (const [effect, { start, end }] of active) {
+      const age = now - start
+      if (effect.playState === 'idle' || effect.playState === 'finished') {
+        active.delete(effect)
+      } else if (age >= end + 50 || reduced.matches || !appVisible()) {
+        // Keep CSS fill modes (notably the outgoing mascot) and animationend.
+        if (effect.playbackRate > 0) effect.finish()
+        active.delete(effect)
+      } else if (age - Number(effect.currentTime) > 28) {
+        effect.currentTime = Math.min(end, age)
+      }
+    }
+    if (active.size) timer = window.setTimeout(tick, 33)
+  }
+  function scan() {
+    dirty = true
+    if (!timer) timer = window.setTimeout(tick, 0)
+  }
+  // WebKit can also delay animationstart until the window returns to focus.
+  const inserted = new MutationObserver(scan)
+  inserted.observe(root, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ['open', 'class', 'data-time-first', 'aria-checked', ...states],
+  })
+  const signals = ['animationstart', 'transitionrun', 'change']
+  for (const signal of signals) root.addEventListener(signal, scan, true)
+  return () => {
+    clearTimeout(timer)
+    active.clear()
+    inserted.disconnect()
+    for (const signal of signals) root.removeEventListener(signal, scan, true)
+  }
+}
+
 // Listen to committed state, including keyboard navigation. A rejected action
 // that leaves aria-pressed unchanged must not make a tab look selected.
 export function bindMotion(root: HTMLElement) {
+  const unbindClock = bindWebViewClock(root)
   const watch = new MutationObserver(reactToSelection)
   let clearPending = () => {}
   // Switching between day and week replaces the whole plan. React mounts
@@ -431,6 +488,7 @@ export function bindMotion(root: HTMLElement) {
   const unsubscribe = watchActivity(observe)
   window.addEventListener('pagehide', settle)
   return () => {
+    unbindClock?.()
     clearPending()
     watch.disconnect()
     root.removeEventListener('click', remember, true)

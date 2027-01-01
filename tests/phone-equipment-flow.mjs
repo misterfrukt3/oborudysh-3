@@ -18,6 +18,56 @@ export async function showHolder(p) {
   await title(p, 'Техника №1')
   await noStaffTools(p)
 }
+// Telegram for Mac can present a live, tappable window with a suspended CSS clock.
+// Reproduce both the translucent panel and the arrow frozen in the closed position.
+async function stalledDisclosure(p) {
+  await p.emulateMedia({ reducedMotion: 'no-preference' })
+  const box = p.locator('.gear-product-info details.gear-fit')
+  await box.waitFor()
+  const first = await box.evaluate(async (el) => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    const body = el.querySelector('.stack')
+    const arrow = el.querySelector('summary svg')
+    const stop = (event) => event.stopImmediatePropagation()
+    const blocked = ['animationstart', 'transitionrun']
+    for (const name of blocked) window.addEventListener(name, stop, true)
+    el.open = true
+    const paused = []
+    for (const node of [body, arrow]) {
+      for (const a of node.getAnimations()) {
+        a.pause()
+        a.currentTime = 0
+        paused.push(a.animationName || a.transitionProperty)
+      }
+    }
+    const opacity = () => Number(getComputedStyle(body).opacity)
+    const initial = opacity()
+    const start = performance.now()
+    let mid = false
+    let done = false
+    while (performance.now() - start < 2200) {
+      await new Promise((resolve) => setTimeout(resolve, 16))
+      const current = opacity()
+      mid ||= current > initial && current < 1
+      if (current === 1 && new DOMMatrixReadOnly(getComputedStyle(arrow).transform).a < -0.99) {
+        done = true
+        break
+      }
+    }
+    for (const name of blocked) window.removeEventListener(name, stop, true)
+    return { paused, initial, mid, done, active: window.Telegram.WebApp.isActive }
+  })
+  assert(first.active && first.paused.includes('rent-reveal') && first.paused.includes('ob-arrow'))
+  assert(first.initial < 0.6 && first.mid && first.done, JSON.stringify(first))
+  await box.evaluate((el) => {
+    el.open = false
+    delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await p.emulateMedia({ reducedMotion: 'reduce' })
+  console.log(engine, '· при остановке CSS текст стал непрозрачным, стрелка раскрытия повернулась · OK')
+}
 export async function issue(owner, quantity = 1) {
   const { p } = owner
   await choose(owner, 'member', 'home')
@@ -26,6 +76,7 @@ export async function issue(owner, quantity = 1) {
   await p.getByRole('searchbox').first().fill('A7M4')
   await tap(p, 'Открыть · Sony α7 IV')
   await title(p, 'Карточка модели')
+  if (quantity === 1) await stalledDisclosure(p)
   await tap(p, 'Добавить в корзину · Sony α7 IV')
   if (quantity === 2) await tap(p, 'Увеличить · Sony α7 IV')
   await tap(p, 'Корзина · ' + quantity)

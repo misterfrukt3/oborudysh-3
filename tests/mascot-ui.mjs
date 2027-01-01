@@ -158,6 +158,15 @@ async function test(engine) {
     await button('Попробовать снова').waitFor()
     await moving('.m227-down', 16)
     await shot('offline')
+    // A window covered mid-fade can miss animationend. It must still release the old pose.
+    await page.evaluate(() => {
+      const skip = (event) => {
+        if (!event.target.classList.contains('m227-in')) return
+        event.stopImmediatePropagation()
+        window.removeEventListener('animationend', skip, true)
+      }
+      window.addEventListener('animationend', skip, true)
+    })
     await click('Попробовать снова')
     const tile = page.locator('.m227-tile')
     await page.locator('.m227-tile[data-pose=rest]').waitFor()
@@ -165,6 +174,7 @@ async function test(engine) {
     const height = await gear.evaluate((el) => el.offsetHeight)
     await moving('.m227-tile .m227-rest')
     await page.locator('.m227-out').waitFor({ state: 'detached' })
+    assert.equal(await tile.locator(':scope > span').count(), 1)
     await shot('home')
     assert.equal(await gear.evaluate((el) => el.offsetHeight), height)
     assert(

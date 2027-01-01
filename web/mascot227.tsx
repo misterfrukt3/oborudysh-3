@@ -335,8 +335,14 @@ export function TileMascot({ user, empty }: { user: string; empty?: boolean }) {
     enter(!reduce && picked !== 4)
   }, [user, empty, pose, reduce])
   useEffect(() => {
+    if (!entering) return
+    // WebKit can skip animationend when the window is obscured mid-fade.
     if (reduce) enter(false)
-  }, [reduce])
+    else {
+      const expiry = window.setTimeout(() => enter(false), 400)
+      return () => clearTimeout(expiry)
+    }
+  }, [entering, reduce])
   return (
     <span className="m227-tile" data-pose={pose} aria-hidden="true">
       {(!pose || (entering && !reduce)) && (
