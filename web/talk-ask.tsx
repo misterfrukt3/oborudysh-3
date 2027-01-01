@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { questionDraft } from './api'
-import { Bot, MessageCircle, Shield, ArrowRight } from 'lucide-react'
+import { Bot, Check, MessageCircle, Shield, ArrowRight } from 'lucide-react'
 import { Button, date, Loading, Notice, PageTitle, Submit, useApp, useLoad } from './ui'
 import { bookLabel, local, SampleTile, simulatedChat, TextBox, usePen } from './talk-shared'
 import { OfflinePhotos, PhotoPreview, usePhotos, type DraftPhoto } from './talk-photos'
@@ -136,6 +136,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
   }
   if (!options.data) return <Loading error={options.error} retry={options.retry} />
   const opt = options.data
+  const related = opt.bookings.find((v) => v.id === draft.related)
   const example = (
     <div className="stack tight subcard">
       <div className="toolbar">
@@ -242,7 +243,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
               </label>
               {complaint && (
                 <>
-                  <label className="field">
+                  <label className="field ob-disclose">
                     На кого жалоба
                     <select
                       value={draft.subject}
@@ -313,20 +314,28 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
               ) : (
                 !bot &&
                 !!opt.bookings.length && (
-                  <label className="field">
-                    Бронь, если вопрос о ней
-                    <select
-                      value={draft.related}
-                      onChange={(e) => patch({ related: Number(e.target.value) })}
-                    >
-                      <option value={0}>Без привязки</option>
-                      {opt.bookings.map((v) => (
-                        <option value={v.id} key={v.id}>
-                          {bookLabel(v.kind)} №{v.displayNo} · {v.title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <>
+                    <label className="field ob-disclose">
+                      Бронь, если вопрос о ней
+                      <select
+                        value={draft.related}
+                        onChange={(e) => patch({ related: Number(e.target.value) })}
+                      >
+                        <option value={0}>Без привязки</option>
+                        {opt.bookings.map((v) => (
+                          <option value={v.id} key={v.id}>
+                            {bookLabel(v.kind)} №{v.displayNo} · {v.title}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {related && (
+                      <small className="tk-attached" key={related.id} role="status">
+                        <Check size={16} aria-hidden="true" />
+                        Вместе с вопросом отправится ссылка на бронь №{related.displayNo}
+                      </small>
+                    )}
+                  </>
                 )
               )}
               {!draft.anonymous && (opt.photosEnabled ? uploads.panel : <OfflinePhotos />)}

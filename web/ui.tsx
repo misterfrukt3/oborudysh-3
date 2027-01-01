@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Mascot } from './mascot227'
 import type { PropsWithChildren, ReactNode, ButtonHTMLAttributes } from 'react'
 import {
   ArrowRight,
@@ -133,70 +134,14 @@ export function Brand({ clock }: { clock?: string } = {}) {
   )
 }
 
-export function Mascot({ pose = 'hand' }: { pose?: 'hand' | 'rest' | 'down' | 'focus' | 'check' }) {
-  const ref = useRef<HTMLImageElement>(null)
-  const url = (i: number) => '/art/' + pose + '-' + String(i).padStart(2, '0') + '.webp'
-  const [count, end] = { hand: [55, 18], down: [17, 16], focus: [19, 16], rest: [16, 3], check: [19, 18] }[
-    pose
-  ]
-  useEffect(() => {
-    if (!__LOCAL_ART__) return
-    let active = true,
-      frame = 0
-    const reduce = matchMedia('(prefers-reduced-motion: reduce)')
-    const still = () => {
-      if (ref.current) ref.current.src = url(end)
-    }
-    const animate = async () => {
-      cancelAnimationFrame(frame)
-      if (reduce.matches) {
-        still()
-        return
-      }
-      const images = Array.from({ length: count }, (_, i) => {
-        const a = new Image()
-        a.src = url(i)
-        return a
-      })
-      await Promise.all(images.map((i) => i.decode().catch(() => {})))
-      if (!active || reduce.matches) return
-      const start = performance.now()
-      let last = -1
-      const loop = (t: number) => {
-        if (!active || !ref.current || reduce.matches) return
-        const step = Math.floor((t - start) / (pose === 'rest' ? 100 : 48))
-        const n = Math.min(
-          count - 1,
-          pose === 'check' || pose === 'down' ? step : step % (count + (pose === 'hand' ? 42 : 10)),
-        )
-        if (n !== last && n >= 0) ref.current.src = images[n].src
-        last = n
-        if (n === count - 1 && (pose === 'check' || pose === 'down')) return
-        frame = requestAnimationFrame(loop)
-      }
-      frame = requestAnimationFrame(loop)
-    }
-    void animate()
-    reduce.addEventListener('change', animate)
-    return () => {
-      active = false
-      cancelAnimationFrame(frame)
-      reduce.removeEventListener('change', animate)
-    }
-  }, [pose])
-  return (
-    <span className="mascot" aria-hidden="true">
-      <img src={__LOCAL_ART__ ? url(end) : '/art/equipment-camera.svg'} alt="" ref={ref} />
-    </span>
-  )
-}
+export { Mascot }
 
 export function Scene({
   intro = false,
   pose = 'hand',
 }: {
   intro?: boolean
-  pose?: 'hand' | 'down' | 'rest' | 'focus' | 'check'
+  pose?: 'hand' | 'down' | 'rest' | 'focus' | 'check' | 'still'
 }) {
   return (
     <aside className="scene">
@@ -205,10 +150,10 @@ export function Scene({
         {intro && <HelpButton />}
       </div>
       <div className="stage">
-        <svg className="stars" viewBox="0 0 400 320" aria-hidden="true">
-          <path d="M37 78Q41 99 55 102Q40 108 37 124Q33 107 19 102Q34 97 37 78ZM350 212Q354 228 369 231Q355 235 350 253Q347 235 332 231Q346 227 350 212Z" />
-          <circle cx="64" cy="50" r="5" />
-          <circle cx="378" cy="195" r="3.5" />
+        <svg className="stars" viewBox="0 0 320 260" aria-hidden="true">
+          <path d="M25 73q3 15 14 17-11 3-14 16-3-13-14-16 11-2 14-17M262 165q2 15 13 17-11 2-13 16-2-14-13-16 11-2 13-17" />
+          <circle cx="44" cy="42" r="4" />
+          <circle cx="293" cy="153" r="3" />
         </svg>
         <Mascot pose={pose} />
       </div>

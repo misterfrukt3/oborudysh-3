@@ -186,6 +186,8 @@ def test_notes_unread_search_work_and_skip(local):
     assert not a.call("member", "find/" + "запись".encode().hex())["items"]
     assert a.call("tech", "find/" + "запись".encode().hex())["items"]
     note = a.call("tech", n)["messages"][-1]
+    a.call("member", f"{n}/at/{note['id']}", status=404)
+    assert a.call("tech", f"{n}/at/{note['id']}")["messages"][0]["id"] == note["id"]
     a.call("member", "photo/" + str(note["photos"][0]["id"]), status=404)
     req = {"action": "send", "reply": note["id"], "version": 2, "text": "Цитата"}
     for person in ("member", "admin"):
@@ -349,6 +351,14 @@ def test_limits_pagination_and_oldest_unread(local):
     assert first["later"] and first["messages"][0]["text"] == "ё" * 1600
     before = a.call("admin", f"{n}/before/{view['messages'][0]['id']}")
     assert len(before["messages"]) == 6
+    anchor = before["messages"][2]["id"]
+    jumped = a.call("admin", f"{n}/at/{anchor}")
+    assert jumped["earlier"] and jumped["later"] and len(jumped["messages"]) == 30
+    assert jumped["messages"][0]["id"] == anchor
+    assert jumped["unread"] == 36
+    other = a.ask(text="Другая переписка")
+    a.call("admin", f"{other}/at/{anchor}", status=404)
+    a.call("manual", f"{n}/at/{anchor}", status=404)
     a.call("admin", n, {"action": "read", "ids": [m["id"] for m in view["messages"]]})
     assert a.call("admin", n)["unread"] == 6
 

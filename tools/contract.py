@@ -1166,7 +1166,7 @@ PARAM_TYPES = {
     "to": DATE,
     "previousFrom": DATE,
     "previousTo": DATE,
-    "direction": enum("before", "after"),
+    "direction": enum("before", "after", "at"),
     "scenario": {**T, "pattern": "^(manual|other|wrong|profile|application-[1-9][0-9]*)$"},
     "room": enum("private", "group", "channel"),
     "source": enum("group", "channel", "hidden"),
@@ -1638,10 +1638,10 @@ for route, who, title in [
     get(route + "/unread", title + " с первого непрочитанного сообщения", who, "Dialog")
     get(
         route + "/{direction}/{message}",
-        title + " до или после сообщения",
+        title + " до, после или начиная с сообщения",
         who,
         "Dialog",
-        "Используй идентификатор сообщения из этой переписки.",
+        "Используй идентификатор сообщения из этой переписки. При переходе по цитате at включает само сообщение.",
     )
     post(
         route,

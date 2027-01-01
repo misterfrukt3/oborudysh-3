@@ -133,6 +133,25 @@ function FilterPanel({
   )
   return (
     <>
+      <div className="task-type" role="group" aria-label="Быстрый выбор типа заявки">
+        {(
+          [
+            ['', 'Все'],
+            ['equipment', 'Техника'],
+            ['626', '626'],
+            ['628', '628'],
+          ] as const
+        ).map(([kind, title]) => (
+          <button
+            type="button"
+            key={kind}
+            aria-pressed={(f.kind || '') === kind}
+            onClick={() => patch({ kind })}
+          >
+            {title}
+          </button>
+        ))}
+      </div>
       <MobileFilters title={'Фильтры и сортировка' + (count ? ' · ' + count : '')}>
         <div className="task-controls">
           <label className="field">
@@ -332,14 +351,21 @@ function OrderResults({
                 <td>{period(x)}</td>
                 <td>
                   <DecisionPriority row={x} />
-                  <span>{x.label}</span>
-                  <small>{x.availableTask ? 'Без куратора' : x.opener || x.receiver}</small>
+                  <span key={x.status} className="task-status">
+                    {x.label}
+                  </span>
+                  <small
+                    key={'owner-' + (x.availableTask ? 'none' : x.opener || x.receiver)}
+                    className="task-owner"
+                  >
+                    {x.availableTask ? 'Без куратора' : x.opener || x.receiver}
+                  </small>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        <aside className="panel stack">
+        <aside className="panel stack" key={r.number}>
           <h2>
             {kinds[r.kind]} №{r.displayNo}
           </h2>

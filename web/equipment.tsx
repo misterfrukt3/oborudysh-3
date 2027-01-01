@@ -1,4 +1,6 @@
 import { modelPhoto } from './modelPhoto'
+import { useBasketMotion } from './rentalMotion227'
+import { motionAllowed } from './motion227'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
@@ -26,12 +28,11 @@ import {
   type GearPlan,
   period,
   qty,
-  time,
 } from './bookingTypes'
 import { TextField, useFilter } from './fields'
 import { Availability, CartList, Compatibility, KitList, Quantity, SaveKit } from './gearParts'
 import { command } from './api'
-import { GearPeriod, periodProblem, validGearPeriod, useGearCalendar } from './gearPeriod'
+import { GearPeriod, ModelHours, periodProblem, validGearPeriod, useGearCalendar } from './gearPeriod'
 import { useCart } from './cart'
 import { retainedMarks } from './own'
 import {
@@ -124,7 +125,9 @@ function GearForm({
     if (page !== 'kits') setKitRange(undefined)
   }, [page])
   const [removed, undo] = useState<{ id: string; count: number; name: string }>()
-  const [sort, setSort] = useFilter('catalog.order', 'gear')
+  const [ordered, setOrdered] = useState(false)
+  const timeFirst = page === 'gear-time' && ordered
+  const shop = page === 'catalog' || timeFirst
   const [cat, setCategory] = useFilter('catalog.category', '')
   const rail = useRef<HTMLDivElement>(null)
   const [railLeft, keepRail] = useFilter('catalog.scroll', 0)
@@ -207,6 +210,7 @@ function GearForm({
   const active = models.find((x) => x.id === model)
   const counts = Object.entries(d.items)
   const amount = qty(d.items)
+  const basket = useBasketMotion(page, d.items)
   const bad = counts.some(([k, v]) => {
     const m = models.find((x) => String(x.id) === k)
     return !m?.allowed || v > m.available
@@ -267,7 +271,8 @@ function GearForm({
     patch({ items })
   }
   const open = (m: Model) => navigate('model/' + m.id)
-  const toTime = (id?: number) => {
+  const toTime = (id?: number, fromTab = false) => {
+    setOrdered(fromTab)
     highlightModel(id)
     dates.reset()
     navigate('gear-time')
@@ -341,8 +346,9 @@ function GearForm({
     )
   }
   const responsibility = (
-    <label className="check">
+    <label className="check gear-switch">
       <input
+        data-motion-local=""
         type="checkbox"
         checked={d.responsible}
         disabled={!!original}
@@ -448,8 +454,9 @@ function GearForm({
   }
   useEffect(() => {
     if (!model && page !== 'gear-time') highlightModel(undefined)
+    if (page !== 'gear-time') setOrdered(false)
   }, [page, model])
-  if (!data)
+  if (!data && !shop)
     return (
       <div className="wide stack">
         <PageTitle title="Техника" back />
@@ -483,9 +490,15 @@ function GearForm({
     </small>
   )
   const cartCta = (
-    <button type="button" className="button primary wide-btn" onClick={() => navigate('gear-cart')}>
+    <button
+      type="button"
+      className="button primary wide-btn gear-cart-link"
+      onClick={() => navigate('gear-cart')}
+    >
       <ShoppingBag size={21} />
-      Корзина · {amount}
+      <span>
+        Корзина · <span className="rent-total">{amount}</span>
+      </span>
       <ChevronRight size={19} />
     </button>
   )
@@ -532,27 +545,31 @@ function GearForm({
         </button>
       )}
       {validTime && (
-        <label className="check gear-free">
-          <input type="checkbox" checked={onlyFree} onChange={(e) => filterFree(e.target.checked)} />
+        <label className="check gear-free gear-switch">
+          <input
+            type="checkbox"
+            data-motion-local=""
+            checked={onlyFree}
+            onChange={(e) => filterFree(e.target.checked)}
+          />
           Только свободные
         </label>
       )}
     </div>
   )
-  const title =
-    page === 'catalog'
-      ? 'Техника'
-      : page === 'gear-cart'
-        ? 'Корзина'
-        : page === 'gear-time'
-          ? 'Срок выдачи'
-          : page === 'kits'
-            ? 'Готовые наборы'
-            : model
-              ? 'Карточка модели'
-              : original
-                ? 'Изменить заявку'
-                : 'Детали и отправка'
+  const title = shop
+    ? 'Техника'
+    : page === 'gear-cart'
+      ? 'Корзина'
+      : page === 'gear-time'
+        ? 'Срок выдачи'
+        : page === 'kits'
+          ? 'Готовые наборы'
+          : model
+            ? 'Карточка модели'
+            : original
+              ? 'Изменить заявку'
+              : 'Детали и отправка'
   const heading = (
     <PageTitle
       title={title}
@@ -564,14 +581,48 @@ function GearForm({
           Назад
         </button>
       ) : null}
-      {page === 'catalog' && kitsButton}
+      {shop && kitsButton}
     </PageTitle>
+  )
+  const periodEditor = (
+    <GearPeriod
+      calendar={dates}
+      plan={data}
+      showPause={false}
+      pending={query.pending}
+      error={query.error}
+      errors={errs}
+      bad={bad}
+      empty={!amount && !selected}
+      columns={!timeFirst}
+      weekFirst={timeFirst}
+    >
+      {!!selected && <h2>{models.find((m) => m.id === selected)?.name}</h2>}
+      {amount > 0 && !timeFirst && inCart}
+      {/* This only keeps the dates. The cart and final submission each recheck availability. */}
+      <Button
+        arrow
+        disabled={!data || !validTime || !!query.error || closedEndpoint}
+        onClick={() => next(page)}
+      >
+        Применить срок
+      </Button>
+      <Button
+        kind="plain"
+        onClick={() => {
+          patch({ start: '', end: '' })
+          navigate('catalog')
+        }}
+      >
+        Без срока
+      </Button>
+    </GearPeriod>
   )
   return (
     <div
       className={
         'wide stack rent-page ' +
-        (page === 'catalog'
+        (shop
           ? 'catalog-view gear227 gear-shop'
           : page === 'gear-cart'
             ? 'gear227 gear-cart-page'
@@ -581,10 +632,12 @@ function GearForm({
                 ? 'gear227 gear-model'
                 : '')
       }
+      ref={basket}
+      data-time-first={timeFirst || undefined}
       data-pending={locked || undefined}
     >
-      {page !== 'catalog' && heading}
-      {page !== 'catalog' && <PauseNotice pause={pause} />}
+      {!shop && heading}
+      {!shop && <PauseNotice pause={pause} />}
       <div className="stack" inert={locked || busy}>
         {message}
         {removed && !d.items[removed.id] && (
@@ -609,144 +662,225 @@ function GearForm({
           original.version !== server.version &&
           original.status === 'correction' &&
           original.reason && <Notice>{original.reason}</Notice>}
-        {page === 'catalog' ? (
+        {shop ? (
           <>
             <div className="rent-split">
               <div className="gear-browser">
                 <div className="gear-navigation catalog-controls">
                   {heading}
                   <PauseNotice pause={pause} />
-                  <div className="gear-tools" data-options={options}>
-                    <div className="tabs-order">
+                  <div className="gear-tools" data-options={timeFirst || options}>
+                    <div
+                      className="tabs-order"
+                      role="group"
+                      aria-label="С чего начать бронирование"
+                      data-motion-local=""
+                      onKeyDown={(event) => {
+                        if (event.altKey || event.metaKey || event.ctrlKey) return
+                        const index =
+                          event.key === 'Home'
+                            ? 0
+                            : event.key === 'End'
+                              ? 1
+                              : event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+                                ? Number(timeFirst)
+                                : -1
+                        if (index < 0) return
+                        event.preventDefault()
+                        const target = event.currentTarget.querySelectorAll('button')[index]
+                        target.focus({ preventScroll: true })
+                        target.click()
+                      }}
+                    >
                       <button
-                        aria-pressed={sort === 'time'}
+                        type="button"
+                        aria-pressed={timeFirst}
                         onClick={() => {
-                          setSort('time')
-                          toTime()
+                          if (!timeFirst) toTime(undefined, true)
                         }}
                       >
                         Сначала время
                       </button>
-                      <button aria-pressed={sort === 'gear'} onClick={() => setSort('gear')}>
+                      <button
+                        type="button"
+                        aria-pressed={!timeFirst}
+                        onClick={() => {
+                          if (timeFirst) {
+                            if (original) navigate('catalog')
+                            else back()
+                          }
+                        }}
+                      >
                         Сначала техника
                       </button>
                     </div>
-                    {selectionPeriod}
-                    {timeIssue && <Notice tone="error">{timeIssue}</Notice>}
-                    <div className="gear-search">
-                      <div className="gear-keyword">
-                        <Search size={19} aria-hidden="true" />
-                        <TextField
-                          search
-                          label="Поиск по технике"
-                          value={q}
-                          placeholder="Модель или бренд"
-                          onChange={search}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        className="gear-filter"
-                        aria-label="Фильтры и порядок подбора"
-                        aria-expanded={options}
-                        aria-controls="gear-preferences"
-                        data-active={d.responsible || free}
-                        onClick={() => showOptions((v) => !v)}
-                      >
-                        <SlidersHorizontal size={21} />
-                      </button>
-                    </div>
-                    {options && catalogOptions}
+                    {!timeFirst && (
+                      <>
+                        {selectionPeriod}
+                        {timeIssue && <Notice tone="error">{timeIssue}</Notice>}
+                        <div className="gear-search">
+                          <div className="gear-keyword">
+                            <Search size={19} aria-hidden="true" />
+                            <TextField
+                              search
+                              label="Поиск по технике"
+                              value={q}
+                              placeholder="Модель или бренд"
+                              onChange={search}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            className="gear-filter"
+                            aria-label="Фильтры и порядок подбора"
+                            aria-expanded={options}
+                            aria-controls="gear-preferences"
+                            data-active={d.responsible || free}
+                            onClick={() => showOptions((v) => !v)}
+                          >
+                            <SlidersHorizontal size={21} />
+                          </button>
+                        </div>
+                        {options && catalogOptions}
+                      </>
+                    )}
                   </div>
-                  <div
-                    ref={rail}
-                    onScroll={(e) => keepRail(e.currentTarget.scrollLeft)}
-                    className="chips category-rail"
-                    role="group"
-                    aria-label="Категории техники"
-                  >
-                    <button aria-pressed={!cat} onClick={() => filter('')}>
-                      Все
-                    </button>
-                    {index?.categories.map((k) => (
-                      <button key={k} aria-pressed={cat === k} onClick={() => filter(k)}>
-                        {k}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="gear-results stack">
-                  {!index || searching ? (
-                    <Loading error={query.error} retry={query.retry} />
-                  ) : (
-                    <>
-                      <div
-                        className={
-                          'row ' + (cat || catalog.q || free ? 'gear-result-count' : 'sr-only-227')
+                  {!timeFirst && (
+                    <div
+                      onKeyDown={(event) => {
+                        if (event.altKey || event.metaKey || event.ctrlKey) return
+                        const controls = Array.from(event.currentTarget.querySelectorAll('button'))
+                        const current = controls.indexOf(event.target as HTMLButtonElement)
+                        if (current < 0) return
+                        const next: Record<string, number> = {
+                          Home: 0,
+                          End: controls.length - 1,
+                          ArrowLeft: current - 1,
+                          ArrowRight: current + 1,
+                          ArrowUp: current - 1,
+                          ArrowDown: current + 1,
                         }
-                      >
-                        <h2>{cat || 'Все позиции'}</h2>
-                        <Tag>{index.total}</Tag>
-                      </div>
-                      {!index.total ? (
-                        <div className="panel stack" role="status">
-                          <p>
-                            {free
-                              ? 'На этот срок нет свободной техники по твоему запросу.'
-                              : cat
-                                ? 'В этой категории ничего не нашлось.'
-                                : catalog.q
-                                  ? 'По запросу ничего не нашлось.'
-                                  : 'В каталоге пока нет техники.'}
-                          </p>
-                          {free && (
-                            <Button kind="secondary" onClick={() => filterFree(false)}>
-                              Показать все модели
-                            </Button>
-                          )}
-                          {cat && (
-                            <Button kind="secondary" onClick={() => filter('')}>
-                              Искать во всех категориях
-                            </Button>
-                          )}
-                          {(cat || q) && (
-                            <Button kind="plain" onClick={resetFilters}>
-                              Сбросить
-                            </Button>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="model-grid">
-                          {models
-                            .filter((m) => index.ids.includes(m.id))
-                            .map((m) => tile(m, index.compatibility?.[m.id]))}
-                          {Array.from(
-                            { length: Math.min(depth, Math.ceil(index.total / index.size)) - 1 },
-                            (_, i) => (
-                              <CatalogPage
-                                key={JSON.stringify([catalog, i])}
-                                request={catalog}
-                                items={d.items}
-                                number={i + 1}
-                                render={tile}
-                              />
-                            ),
-                          )}
-                        </div>
-                      )}
-                      {depth * index.size < index.total && (
-                        <Button kind="secondary" onClick={() => setDepth((v) => v + 1)}>
-                          Показать ещё
-                        </Button>
-                      )}
-                    </>
+                        const target = controls[next[event.key]]
+                        if (!target) return
+                        event.preventDefault()
+                        target.focus({ preventScroll: true })
+                        target.click()
+                      }}
+                      onClick={(event) => {
+                        if (!(event.target instanceof Element)) return
+                        const button = event.target.closest('button')
+                        const strip = event.currentTarget
+                        if (!button || strip.scrollWidth <= strip.clientWidth) return
+                        const area = strip.getBoundingClientRect()
+                        const item = button.getBoundingClientRect()
+                        const delta =
+                          item.left < area.left
+                            ? item.left - area.left - 4
+                            : Math.max(0, item.right + 15 - area.right)
+                        if (delta)
+                          strip.scrollBy({ left: delta, behavior: motionAllowed() ? 'smooth' : 'instant' })
+                      }}
+                      ref={rail}
+                      onScroll={(e) => keepRail(e.currentTarget.scrollLeft)}
+                      className="chips category-rail"
+                      role="group"
+                      aria-label="Категории техники"
+                    >
+                      <button aria-pressed={!cat} onClick={() => filter('')}>
+                        Все
+                      </button>
+                      {index?.categories.map((k) => (
+                        <button key={k} aria-pressed={cat === k} onClick={() => filter(k)}>
+                          {k}
+                        </button>
+                      ))}
+                    </div>
                   )}
-                  {!options && catalogOptions}
                 </div>
+                {timeFirst ? (
+                  <div className="gear-results gear-first-period panel stack">
+                    <div className="row">
+                      <h2>Срок выдачи</h2>
+                      <small>МСК</small>
+                    </div>
+                    {data ? periodEditor : <Loading error={query.error} retry={query.retry} />}
+                  </div>
+                ) : (
+                  <div className="gear-results stack">
+                    {!index || searching ? (
+                      <Loading error={query.error} retry={query.retry} />
+                    ) : (
+                      <>
+                        <div
+                          className={
+                            'row ' + (cat || catalog.q || free ? 'gear-result-count' : 'sr-only-227')
+                          }
+                        >
+                          <h2>{cat || 'Все позиции'}</h2>
+                          <Tag>{index.total}</Tag>
+                        </div>
+                        {!index.total ? (
+                          <div className="panel stack" role="status">
+                            <p>
+                              {free
+                                ? 'На этот срок нет свободной техники по твоему запросу.'
+                                : cat
+                                  ? 'В этой категории ничего не нашлось.'
+                                  : catalog.q
+                                    ? 'По запросу ничего не нашлось.'
+                                    : 'В каталоге пока нет техники.'}
+                            </p>
+                            {free && (
+                              <Button kind="secondary" onClick={() => filterFree(false)}>
+                                Показать все модели
+                              </Button>
+                            )}
+                            {cat && (
+                              <Button kind="secondary" onClick={() => filter('')}>
+                                Искать во всех категориях
+                              </Button>
+                            )}
+                            {(cat || q) && (
+                              <Button kind="plain" onClick={resetFilters}>
+                                Сбросить
+                              </Button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="model-grid">
+                            {models
+                              .filter((m) => index.ids.includes(m.id))
+                              .map((m) => tile(m, index.compatibility?.[m.id]))}
+                            {Array.from(
+                              { length: Math.min(depth, Math.ceil(index.total / index.size)) - 1 },
+                              (_, i) => (
+                                <CatalogPage
+                                  key={JSON.stringify([catalog, i])}
+                                  request={catalog}
+                                  items={d.items}
+                                  number={i + 1}
+                                  render={tile}
+                                />
+                              ),
+                            )}
+                          </div>
+                        )}
+                        {depth * index.size < index.total && (
+                          <Button kind="secondary" onClick={() => setDepth((v) => v + 1)}>
+                            Показать ещё
+                          </Button>
+                        )}
+                      </>
+                    )}
+                    {!options && catalogOptions}
+                  </div>
+                )}
               </div>
               <aside className="panel stack side-cart">
                 <div className="row">
-                  <h2>Корзина · {amount}</h2>
+                  <h2>
+                    Корзина · <span className="rent-total">{amount}</span>
+                  </h2>
                   <button
                     type="button"
                     className="gear-cart-open"
@@ -756,19 +890,29 @@ function GearForm({
                     <ChevronRight size={20} />
                   </button>
                 </div>
-                {amount ? inCart : <p>Добавь нужные позиции. Количество можно изменить перед отправкой.</p>}
-                <div className="gear-cart-dates">
-                  <h3>Когда нужна?</h3>
-                  <button className="gear-date-link" type="button" onClick={() => toTime()}>
-                    <CalendarDays size={18} /> {hasTime ? period(d) : 'Выбрать срок'}{' '}
-                    <ChevronRight size={17} />
-                  </button>
-                </div>
+                {amount ? (
+                  data ? (
+                    inCart
+                  ) : (
+                    <small>Проверяем состав…</small>
+                  )
+                ) : (
+                  <p>Добавь нужные позиции. Количество можно изменить перед отправкой.</p>
+                )}
+                {!timeFirst && (
+                  <div className="gear-cart-dates">
+                    <h3>Когда нужна?</h3>
+                    <button className="gear-date-link" type="button" onClick={() => toTime()}>
+                      <CalendarDays size={18} /> {hasTime ? period(d) : 'Выбрать срок'}{' '}
+                      <ChevronRight size={17} />
+                    </button>
+                  </div>
+                )}
                 {status}
                 {cartCta}
               </aside>
             </div>
-            {amount > 0 && <div className="mobile-cart">{cartCta}</div>}
+            {!timeFirst && amount > 0 && <div className="mobile-cart">{cartCta}</div>}
           </>
         ) : page === 'gear-cart' ? (
           <div className="cols">
@@ -776,7 +920,9 @@ function GearForm({
               <div className="row">
                 <h2>Техника</h2>
                 <Tag>
-                  {counts.length} поз. · {amount} шт.
+                  <span>
+                    {counts.length} поз. · <span className="rent-total">{amount}</span> шт.
+                  </span>
                 </Tag>
               </div>
               {amount ? inCart : <p>В корзине пока пусто. Выбери технику или начни с набора.</p>}
@@ -858,7 +1004,7 @@ function GearForm({
                   !amount ||
                   !validTime ||
                   bad ||
-                  !!data.error ||
+                  !!data?.error ||
                   !!query.error ||
                   checkingSelection
                 }
@@ -870,37 +1016,7 @@ function GearForm({
             </div>
           </div>
         ) : page === 'gear-time' ? (
-          <GearPeriod
-            calendar={dates}
-            plan={data}
-            showPause={false}
-            pending={query.pending}
-            error={query.error}
-            errors={errs}
-            bad={bad}
-            empty={!amount && !selected}
-            columns
-          >
-            {!!selected && <h2>{models.find((m) => m.id === selected)?.name}</h2>}
-            {amount > 0 && inCart}
-            {/* This only keeps the dates. The cart and final submission each recheck availability. */}
-            <Button
-              arrow
-              disabled={!validTime || !!query.error || closedEndpoint}
-              onClick={() => next(page)}
-            >
-              Применить срок
-            </Button>
-            <Button
-              kind="plain"
-              onClick={() => {
-                patch({ start: '', end: '' })
-                navigate('catalog')
-              }}
-            >
-              Без срока
-            </Button>
-          </GearPeriod>
+          periodEditor
         ) : page === 'kits' ? (
           kitList.data ? (
             <KitList
@@ -977,9 +1093,26 @@ function GearForm({
                     <MonthGrid
                       month={month}
                       move={move}
+                      allowWeek={!pause}
+                      weekFirst
+                      weekPreview={(date) => (
+                        <ModelHours
+                          key={date}
+                          date={date}
+                          plan={
+                            active.allowed && !query.pending && !query.error && !pause ? data : undefined
+                          }
+                          total={active.total}
+                          needed={d.items[active.id] || 1}
+                          choose={() => {
+                            toTime(active.id)
+                            move(date)
+                          }}
+                        />
+                      )}
                       from={day(d.start)}
                       to={day(d.end)}
-                      days={data.days}
+                      days={data?.days}
                       paused={!!pause}
                       onPick={(v) => {
                         pick(v)
@@ -987,15 +1120,6 @@ function GearForm({
                         navigate('gear-time')
                       }}
                     />
-                    {d.start &&
-                      data.timeline
-                        ?.filter((v) => day(v.end) >= day(d.start) && day(v.start) <= day(d.start))
-                        .map((v) => (
-                          <small key={v.start}>
-                            {day(v.start) < day(d.start) ? '00:00' : time(v.start)} –{' '}
-                            {day(v.end) > day(d.start) ? '24:00' : time(v.end)} · {v.available} шт.
-                          </small>
-                        ))}
                   </div>
                 </details>
                 <details
@@ -1114,7 +1238,7 @@ function GearForm({
                   </ul>
                 </>
               )}
-              {!pause && !!(rejectedPlan || data.error || data.warnings?.length) && (
+              {!pause && !!(rejectedPlan || data?.error || data?.warnings?.length) && (
                 <div id="field-availability" tabIndex={-1} className="stack">
                   <PlanNotices plan={data} error={rejectedPlan} />
                 </div>
@@ -1133,7 +1257,7 @@ function GearForm({
                   !!pause ||
                   !amount ||
                   bad ||
-                  !!data.error ||
+                  !!data?.error ||
                   checkingSelection ||
                   !!query.error ||
                   !validTime ||

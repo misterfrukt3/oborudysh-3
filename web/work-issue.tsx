@@ -82,28 +82,85 @@ function Delayed({ blockers }: { blockers: Blocker[] }) {
   ) : null
 }
 
+// These marks belong only to this staff member's local preparation list. Issuing
+// still requires a separate scan of the actual numbers and the server's checks.
 export function Assembly({ card }: { card: Card }) {
+  const [collected, setCollected] = useDraft<string[]>(card, 'assembly', [])
   if (!card.assembly?.length) return null
+  const shelves = card.assembly.map((group) => {
+    const pieces = group.lines.flatMap((line) => {
+      const model = card.models?.find((m) => m.id === line.model)
+      const candidates = model?.units.filter(
+        (u) => (u.place?.trim() || 'Место не указано') === (group.place || 'Место не указано'),
+      )
+      return Array.from({ length: line.quantity }, (_, i) => {
+        const missing = i >= line.quantity - line.missing
+        const candidate = missing ? undefined : candidates?.[i]
+        return {
+          key: JSON.stringify([group.place, line.model, i, candidate?.id, missing]),
+          name: line.name,
+          photo: model && modelPhoto(model),
+          hint: missing
+            ? 'Нужно подобрать замену'
+            : candidate && model?.numbered
+              ? 'Предложен №' + candidate.number
+              : model?.numbered === false
+                ? 'Без номера'
+                : 'Сверь при выдаче',
+        }
+      })
+    })
+    return { place: group.place, pieces }
+  })
+  const pieces = shelves.flatMap((s) => s.pieces)
+  const checked = new Set(collected)
+  const count = pieces.filter((p) => checked.has(p.key)).length
   return (
-    <details className="panel wk-more">
+    <details className="panel wk-more wk-assembly">
       <summary>
         Собрать комплект <MapPin size={17} />
       </summary>
       <div className="stack tight">
-        <small>Сборка не закрепляет номера. Сверь фактический состав при выдаче.</small>
-        {card.assembly.map((group) => (
-          <div className="subcard stack tight" key={group.place}>
-            {group.place && <strong>{group.place}</strong>}
-            {group.lines.map((line) => (
-              <div key={line.model}>
-                <p>
-                  {line.name} · {line.quantity} шт.
-                </p>
-                {line.missing > 0 && <small>Нужно подобрать ещё · {line.missing} шт.</small>}
+        <small>Отметь, что уже нашлось. Номера нужно будет сверить при выдаче.</small>
+        <div className="wk-shelves">
+          {shelves.map(({ place, pieces }, idx) => (
+            <section className="subcard" key={idx}>
+              <div className="row wrap">
+                <strong>{place || 'Место не указано'}</strong>
+                <small>{pieces.length} шт.</small>
               </div>
-            ))}
-          </div>
-        ))}
+              {pieces.map((p) => (
+                <button
+                  key={p.key}
+                  className="wk-pack"
+                  type="button"
+                  aria-pressed={checked.has(p.key)}
+                  onClick={() =>
+                    setCollected((old) =>
+                      old.includes(p.key) ? old.filter((k) => k !== p.key) : [...old, p.key],
+                    )
+                  }
+                >
+                  <span className="wk-box" aria-hidden="true">
+                    {checked.has(p.key) && <Check size={17} />}
+                  </span>
+                  <PieceImage src={p.photo} />
+                  <span>
+                    <b>{p.name}</b>
+                    <small>{p.hint}</small>
+                  </span>
+                </button>
+              ))}
+            </section>
+          ))}
+        </div>
+        <div className="wk-tally" role="status">
+          Собрано{' '}
+          <span key={count} className="wk-digit">
+            {count}
+          </span>{' '}
+          из {pieces.length}
+        </div>
       </div>
     </details>
   )
@@ -123,20 +180,25 @@ function UnitNumbers({
 }) {
   const [expanded, setExpanded] = useState(false)
   const fold = compact && free.length > 4
-  const visible = fold && !expanded ? free.filter((n, i) => i < 3 || n === chosen) : free
+  const visible = fold ? free.filter((n, i) => i < 3 || (!expanded && n === chosen)) : free
+  const renderNumber = (n: Unit) => (
+    <button
+      type="button"
+      key={n.id}
+      aria-pressed={chosen === n}
+      onClick={() => choose(chosen === n ? undefined : n.id)}
+    >
+      {model?.numbered ? '№' + n.number : 'Сверить'}
+      {chosen === n && (
+        <span className="wk-choice-mark" aria-hidden="true">
+          <Check size={11} strokeWidth={3} />
+        </span>
+      )}
+    </button>
+  )
   return (
     <div className="wk-numbers">
-      {visible.map((n) => (
-        <button
-          type="button"
-          key={n.id}
-          aria-pressed={chosen === n}
-          onClick={() => choose(chosen === n ? undefined : n.id)}
-        >
-          {model?.numbered ? '№' + n.number : 'Сверить'}
-          {chosen === n && <Check size={16} />}
-        </button>
-      ))}
+      {visible.map(renderNumber)}
       {fold && (
         <button
           type="button"
@@ -148,6 +210,7 @@ function UnitNumbers({
           {expanded ? 'Свернуть' : <MoreHorizontal size={17} />}
         </button>
       )}
+      {fold && expanded && <div className="wk-revealed">{free.slice(3).map(renderNumber)}</div>}
       {!free.length && <small>{model?.reason || 'Свободных номеров нет. Проверь замену.'}</small>}
     </div>
   )
@@ -283,7 +346,7 @@ export function Issue({
       {exchange && original && (
         <div className="subcard stack tight">
           <strong>Принимаем · {label(original)}</strong>
-          <div className="wk-choices">
+          <div className="wk-choices" data-motion-track="">
             {['Исправна', 'Повреждена'].map((s, i) => (
               <Button
                 key={s}
@@ -412,7 +475,7 @@ export function Issue({
                 )}
               </div>
               {u && (
-                <div className="wk-record stack compact">
+                <div className="wk-record stack compact" key={u.id}>
                   {!first && (
                     <small>
                       <MapPin size={15} /> {u.place}
@@ -489,7 +552,7 @@ export function Issue({
         })}
       </div>
       {!exchange && (
-        <details className="wk-more" open={!first || undefined}>
+        <details className="wk-more wk-add" open={!first || undefined}>
           <summary>
             <Plus size={18} /> Добавить вещь
           </summary>
@@ -564,7 +627,16 @@ export function Issue({
             )}
         </div>
       )}
-      <Note label="Заметка о выдаче" value={note} onChange={setNote} />
+      {first ? (
+        <details className="wk-more wk-note" open={editing || !!note || undefined}>
+          <summary>
+            Комментарий к выдаче <Plus size={18} />
+          </summary>
+          <Note label="Заметка о выдаче" value={note} onChange={setNote} />
+        </details>
+      ) : (
+        <Note label="Заметка о выдаче" value={note} onChange={setNote} />
+      )}
       {first && (
         <Button kind="plain" disabled={pictures.disabled} onClick={() => void cancelIssue()}>
           Отмена
@@ -574,7 +646,11 @@ export function Issue({
         {first ? (
           <div className="wk-progress">
             <small aria-live="polite">
-              Выбрано {selected.size} из {lines.length}
+              Выбрано{' '}
+              <span key={selected.size} className="wk-digit">
+                {selected.size}
+              </span>{' '}
+              из {lines.length}
             </small>
             <progress aria-label="Выбрано вещей" value={selected.size} max={Math.max(lines.length, 1)} />
           </div>

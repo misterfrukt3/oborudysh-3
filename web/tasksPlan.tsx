@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
   CalendarDays,
@@ -115,7 +115,7 @@ function TaskCard({ r, closest = false, reload }: { r: Task; closest?: boolean; 
           {r.user}
           {r.kind === 'equipment' && r.amount ? ' · ' + r.amount + ' шт.' : ''}
         </small>
-        <small>
+        <small className="task-owner" key={r.successor || r.owner || 'unassigned'}>
           {r.successor
             ? 'Передано · ' + r.successor
             : r.staff
@@ -310,7 +310,7 @@ function TaskFlags({ r }: { r: Task }) {
   const status = r.action === 'check' && !r.done && !r.successor ? 'Проверить сдачу' : tag(r)
   const Icon = r.done ? Check : r.late ? Clock3 : r.action === 'check' ? Search : CircleAlert
   return (
-    <span className="tp-flags">
+    <span className="tp-flags" key={[r.owner, r.successor, status, r.status].join(':')}>
       {status && (
         <span className={'tp-status ' + (r.done ? 'complete' : r.late ? 'late' : '')}>
           <Icon aria-hidden="true" size={14} />
@@ -635,6 +635,14 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
     tick,
   )
   const d = query.data
+  // Quick tabs filter the rows, not their totals. Keep the labels still while
+  // querying the same date, employee and resource. Never reuse the previous list.
+  const scope = [view, which, who, activeResource].join('|')
+  const [last, remember] = useState<{ scope: string; counts: Data['counts'] }>()
+  useEffect(() => {
+    if (d && !mine) remember({ scope, counts: d.counts })
+  }, [scope, d, mine])
+  const counts = d?.counts ?? (!query.error && last?.scope === scope ? last.counts : undefined)
   const top = usePosition(route, !!d)
   const move = (date: string) => {
     if (!validDay(date)) return
@@ -813,7 +821,7 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
           )}
           <div className="tp-quick" role="group" aria-label="Назначения">
             {(['all', 'mine', 'unclaimed'] as const).map((key, i) => {
-              const n = d?.counts[key]
+              const n = counts?.[key]
               return (
                 <button
                   type="button"
@@ -823,7 +831,9 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
                   onClick={() => pickQuick(key)}
                 >
                   {['Все', 'Мои', 'Свободные'][i]}
-                  {n !== undefined && <b>{n}</b>}
+                  <b className="tp-value" key={n}>
+                    {n ?? '–'}
+                  </b>
                 </button>
               )
             })}

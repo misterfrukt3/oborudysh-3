@@ -1,4 +1,5 @@
 import { tabStorage } from './tabStorage'
+import { CalendarViewport } from './rentalMotion227'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3 } from 'lucide-react'
 import { asError, preview } from './api'
@@ -201,13 +202,15 @@ export function PauseNotice({ pause }: { pause?: IntakePause }) {
 export function MonthGrid({
   month,
   move,
-  from,
-  to,
-  onPick,
+  from: start,
+  to: end,
+  onPick: pick,
+  weekPreview,
   days,
   paused = false,
   room = false,
   allowWeek = false,
+  weekFirst = false,
   operation,
 }: {
   month: string
@@ -215,17 +218,27 @@ export function MonthGrid({
   from: string
   to?: string
   onPick: (d: string) => void
+  weekPreview?: (date: string) => React.ReactNode
   days?: Record<string, GearDay>
   paused?: boolean
   room?: boolean
   allowWeek?: boolean
+  weekFirst?: boolean
   operation?: 'issue' | 'receive'
 }) {
   const { b } = useApp()
   const now = day(b.now)
-  const [week, setWeek] = useState(false)
+  const [week, setWeek] = useState(weekFirst)
+  const drag = useRef<{ id: number; x: number; y: number } | undefined>(undefined)
+  const swiped = useRef(false)
   const weekly = allowWeek && week
-  const first = weekly ? monday(month >= now ? month : now) : firstCell(month)
+  // The model's week only browses stock. The month retains the original date picker.
+  const browse = weekly && !!weekPreview
+  const focus = month >= now ? month : now
+  const from = browse ? focus : start
+  const to = browse ? undefined : end
+  const onPick = browse ? move : pick
+  const first = weekly ? monday(focus) : firstCell(month)
   const last = weekly ? addDay(first, 6) : ''
   const names = {
     closed: 'Передача закрыта',
@@ -234,10 +247,14 @@ export function MonthGrid({
     some: 'Доступна часть',
     schedule: paused ? 'По графику, приём заявок приостановлен' : 'Открыто по графику',
   }
+  const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
   const visible = Array.from({ length: weekly ? 7 : 42 }, (_, i) => addDay(first, i))
-  const stock = visible.some((d) => ['free', 'busy', 'some'].includes(days?.[d]?.state || ''))
-  const agreement = visible.some((d) => days?.[d]?.byAgreement)
+  const stock = !browse && visible.some((d) => ['free', 'busy', 'some'].includes(days?.[d]?.state || ''))
+  const agreement = !browse && visible.some((d) => days?.[d]?.byAgreement)
+  const atStart = weekly ? first <= monday(now) : firstOfMonth(month) <= firstOfMonth(now)
+  const atEnd = weekly ? last >= '2099-12-31' : month >= '2099-12-01'
   const step = (delta: number) => {
+    if (delta < 0 ? atStart : atEnd) return
     if (weekly) {
       move(addDay(first, delta * 7))
       return
@@ -277,7 +294,7 @@ export function MonthGrid({
         <button
           type="button"
           className="round"
-          disabled={weekly ? first <= monday(now) : firstOfMonth(month) <= firstOfMonth(now)}
+          disabled={atStart}
           aria-label={weekly ? 'Предыдущая неделя' : 'Предыдущий месяц'}
           onClick={() => step(-1)}
         >
@@ -296,55 +313,89 @@ export function MonthGrid({
         <button
           type="button"
           className="round"
-          disabled={weekly ? last >= '2099-12-31' : month >= '2099-12-01'}
+          disabled={atEnd}
           aria-label={weekly ? 'Следующая неделя' : 'Следующий месяц'}
           onClick={() => step(1)}
         >
           <ChevronRight />
         </button>
       </div>
-      <div className="calendar-grid">
-        {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => (
-          <small key={d}>{d}</small>
-        ))}
-        {visible.map((d) => {
-          const endpoint = d === from || d === to,
-            inside = from && to && d >= from && d <= to
-          const closed = operation && days?.[d]?.[operation]?.length === 0
-          const code = closed ? 'closed' : days?.[d]?.state
-          const confirm = !closed && !!days?.[d]?.byAgreement
-          const description =
-            confirm && code === 'schedule'
-              ? 'Передача по согласованию'
-              : code
-                ? names[code] + (confirm ? ', передача по согласованию' : '')
-                : ''
-          return (
-            <button
-              type="button"
-              key={d}
-              disabled={d < now || d > '2099-12-31' || closed || (weekly && !days?.[d])}
-              aria-label={caption(d) + (description ? ', ' + description : '')}
-              title={description || undefined}
-              aria-pressed={endpoint}
-              data-day={d}
-              data-mark={code}
-              data-agreement={confirm || undefined}
-              className={[
-                !weekly && d.slice(5, 7) !== month.slice(5, 7) ? 'other' : '',
-                endpoint ? 'edge' : '',
-                inside ? 'inside' : '',
-                d === from ? 'from' : '',
-                d === to ? 'to' : '',
-                d === now ? 'today' : '',
-              ].join(' ')}
-              onClick={() => onPick(d)}
-            >
-              <span>{Number(d.slice(8))}</span>
-            </button>
-          )
-        })}
-      </div>
+      <CalendarViewport
+        first={first}
+        mode={weekly ? 'week' : 'month'}
+        selected={operation === 'issue' && to ? to : from}
+      >
+        <div
+          className="calendar-grid"
+          onPointerDown={(e) => {
+            swiped.current = false
+            if (e.isPrimary && e.button === 0)
+              drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+          }}
+          onPointerCancel={() => {
+            drag.current = undefined
+          }}
+          onPointerUp={(e) => {
+            const start = drag.current
+            drag.current = undefined
+            if (!start || start.id !== e.pointerId) return
+            const dx = e.clientX - start.x
+            if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(e.clientY - start.y) * 1.3) {
+              swiped.current = true
+              step(dx < 0 ? 1 : -1)
+            }
+          }}
+        >
+          {!weekly && weekdays.map((d) => <small key={d}>{d}</small>)}
+          {visible.map((d, index) => {
+            const endpoint = d === from || d === to,
+              inside = from && to && d >= from && d <= to
+            const closed = operation && days?.[d]?.[operation]?.length === 0
+            const code =
+              browse && days?.[d]
+                ? days[d].issue.length
+                  ? 'schedule'
+                  : 'closed'
+                : closed
+                  ? 'closed'
+                  : days?.[d]?.state
+            const confirm = !browse && !closed && !!days?.[d]?.byAgreement
+            const description =
+              confirm && code === 'schedule'
+                ? 'Передача по согласованию'
+                : code
+                  ? names[code] + (confirm ? ', передача по согласованию' : '')
+                  : ''
+            return (
+              <button
+                type="button"
+                key={d}
+                disabled={d < now || d > '2099-12-31' || closed || (weekly && !days?.[d])}
+                aria-label={caption(d) + (description ? ', ' + description : '')}
+                title={description || undefined}
+                aria-pressed={endpoint}
+                data-day={d}
+                data-mark={code}
+                data-agreement={confirm || undefined}
+                className={[
+                  !weekly && d.slice(5, 7) !== month.slice(5, 7) ? 'other' : '',
+                  endpoint ? 'edge' : '',
+                  inside ? 'inside' : '',
+                  d === from ? 'from' : '',
+                  d === to ? 'to' : '',
+                  d === now ? 'today' : '',
+                ].join(' ')}
+                onClick={(event) => {
+                  if (!event.detail || !swiped.current) onPick(d)
+                }}
+              >
+                {weekly && <small aria-hidden="true">{weekdays[index]}</small>}
+                <span>{Number(d.slice(8))}</span>
+              </button>
+            )
+          })}
+        </div>
+      </CalendarViewport>
       {!room && !paused && (
         <div className="legend-dots">
           {stock && (
@@ -358,6 +409,7 @@ export function MonthGrid({
           {agreement && <small data-agreement>По согласованию</small>}
         </div>
       )}
+      {browse && weekPreview(focus)}
     </div>
   )
 }

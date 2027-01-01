@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { PhoneFrame, PhoneRoles, PhoneSwitch, type PreviousRole } from './phoneRoles'
-import { saveBeforeSwitch } from './tabStorage'
+import { saveBeforeSwitch, tabKey } from './tabStorage'
 import { settingsPath } from './settingsRoutes'
 import { createRoot } from 'react-dom/client'
 import {
@@ -37,14 +37,18 @@ import {
 import { Avatar, Brand, Button, Ctx, date, levelName, Loading, Mascot, Modal, ThemeSwitch } from './ui'
 import { day, local } from './bookingTypes'
 import { Admin, Home, OtherAccount } from './account'
+import { BookingLayouts } from './bookingHome'
 import { Entry } from './entry'
 import type { Boot, Command, Shell } from './types'
 import { HelpDialog } from './ui'
+import { LaunchScreen, BookingSent } from './mascot227'
 import './style.css'
 import './rental.css'
 import './pilot227.css'
 import './home227.css'
 import './account227.css'
+import { bindMotion, endColorTransition } from './motion227'
+import './motion227.css'
 import { clearFilters, forgetRouteFilters, useInputLimits } from './fields'
 const SimCommands = lazy(() => import('./simCommands'))
 const Training = lazy(() => import('./training'))
@@ -203,15 +207,18 @@ function applyTheme(v: string) {
     v === 'auto'
       ? tg?.colorScheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
       : v
+  if (document.documentElement.dataset.theme !== theme) endColorTransition()
   document.documentElement.dataset.theme = theme
   document.documentElement.style.colorScheme = theme
+  return theme
 }
 applyTheme(readTheme())
 function useTheme() {
   const [theme, set] = useState(readTheme)
+  const [, syncIcon] = useState(document.documentElement.dataset.theme)
   useEffect(() => {
     const media = matchMedia('(prefers-color-scheme: dark)')
-    const update = () => applyTheme(theme)
+    const update = () => syncIcon(applyTheme(theme))
     update()
     media.addEventListener('change', update)
     tg?.onEvent?.('themeChanged', update)
@@ -354,40 +361,34 @@ function Landing({ toggle }: { toggle: () => void }) {
   )
 }
 
-function Splash({ error, retry }: { error?: ApiError; retry: () => void }) {
+function Splash({ error, retry }: { error: ApiError; retry: () => void }) {
   const bot = document.documentElement.dataset.bot || ''
   const botLink = /^[a-zA-Z0-9_]{5,32}$/.test(bot) ? 'https://t.me/' + bot : ''
   return (
     <main className="splash">
       <Brand />
-      <Mascot pose={error ? 'down' : 'focus'} />
-      {error ? (
-        <>
-          <h1>Вход не выполнен</h1>
-          <p>{error.message}</p>
-          <small>
-            Код {error.code} {error.requestId}
-          </small>
-          <Button onClick={retry}>
-            <RefreshCw size={18} />
-            Попробовать снова
-          </Button>
-          {demo ? (
-            <a href="/" className="textlink">
-              К тестовым аккаунтам
-            </a>
-          ) : !tg?.initData && botLink ? (
-            <a className="button secondary" href={botLink} rel="noreferrer">
-              Перейти в чат бота
-            </a>
-          ) : (
-            <Button kind="secondary" onClick={() => tg?.close?.()}>
-              Вернуться в чат бота
-            </Button>
-          )}
-        </>
+      <Mascot pose="down" />
+      <h1>Вход не выполнен</h1>
+      <p>{error.message}</p>
+      <small>
+        Код {error.code} {error.requestId}
+      </small>
+      <Button onClick={retry}>
+        <RefreshCw size={18} />
+        Попробовать снова
+      </Button>
+      {demo ? (
+        <a href="/" className="textlink">
+          К тестовым аккаунтам
+        </a>
+      ) : !tg?.initData && botLink ? (
+        <a className="button secondary" href={botLink} rel="noreferrer">
+          Перейти в чат бота
+        </a>
       ) : (
-        <p role="status">Проверяем вход…</p>
+        <Button kind="secondary" onClick={() => tg?.close?.()}>
+          Вернуться в чат бота
+        </Button>
       )}
     </main>
   )
@@ -785,6 +786,8 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
     try {
       const r = await command(path, data, opts.method)
       await refresh()
+      if (path === '/rental/bookings' && r.ok && r.number && !opts.message)
+        toast(<BookingSent key={r.number} user={b ? tabKey(String(b.me.id)) : undefined} />)
       if (opts.then) go(opts.then, true)
       if (opts.message) toast(opts.message)
       return r
@@ -985,7 +988,11 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
         reading = false
       }
     }
-    const resume = () => void poll(true)
+    const activity = () => window.dispatchEvent(new Event('ob3-activity'))
+    const resume = () => {
+      activity()
+      void poll(true)
+    }
     const visible = () => {
       if (!document.hidden) resume()
     }
@@ -1001,6 +1008,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
     document.addEventListener('visibilitychange', visible)
     if (!localClient) {
       tg?.onEvent?.('activated', resume)
+      tg?.onEvent?.('deactivated', activity)
       window.addEventListener('focus', resume)
       window.addEventListener('click', catchUp, true)
       window.addEventListener('keydown', catchUp, true)
@@ -1014,6 +1022,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
       document.removeEventListener('visibilitychange', visible)
       if (!localClient) {
         tg?.offEvent?.('activated', resume)
+        tg?.offEvent?.('deactivated', activity)
         window.removeEventListener('focus', resume)
         window.removeEventListener('click', catchUp, true)
         window.removeEventListener('keydown', catchUp, true)
@@ -1088,7 +1097,14 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
         toggle={() => themes.setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')}
       />
     )
-  if (!b) return <Splash error={error} retry={() => void login()} />
+  if (!b)
+    return error ? (
+      <Splash error={error} retry={() => void login()} />
+    ) : (
+      <>
+        <LaunchScreen ready={false} />
+      </>
+    )
   const hideRole = expired && !!b.phoneRole
   const notice =
     !hideRole && hint && !(hint === restoredMessage && (offline || unstable)) ? (
@@ -1103,6 +1119,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
       <div className="offline" role="status">
         {offline ? (
           <>
+            <Mascot pose="down" />
             <div>
               Нет связи. Последняя проверка · {date(lastChecked.current || b.now)}
               {!localClient && (
@@ -1141,87 +1158,95 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
     ...themes,
   }
   return (
-    <Ctx.Provider value={shell}>
-      {!hideRole && (
-        <PhoneFrame>
-          {b.stage === 'member' ? (
-            <Member s={shell} notices={notices} />
-          ) : (
-            <div className={connection || notice ? 'entry-shell has-notice' : 'entry-shell'}>
-              {notices}
-              {extra(route) ? (
-                <main className="work limited-work" data-screen={route}>
-                  <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
-                </main>
-              ) : (
-                <Entry />
-              )}
-            </div>
-          )}
-        </PhoneFrame>
-      )}
-      {picker && b.phoneRole && !expired && (
-        <PhoneRoles
-          close={() => !gate.current && showPicker(false)}
-          error={roleError}
-          previous={previous}
-        />
-      )}
-      {!hideRole && leaving && (
-        <Modal title="Выйти без сохранения?" close={() => leave('')}>
-          <p>Изменения настроек останутся только на этом экране.</p>
-          <Button kind="secondary" onClick={() => leave('')}>
-            Остаться
-          </Button>
-          <Button
-            kind="danger"
-            onClick={() => {
-              go(leaving, true, true)
-              leave('')
-            }}
-          >
-            Выйти без сохранения
-          </Button>
-        </Modal>
-      )}
-      {!hideRole && help && <HelpDialog close={() => showHelp(false)} />}
-      {expired && (
-        <Modal title="Сеанс истёк" close={() => {}}>
-          {b.phoneRole && b.phoneRole !== 'self' ? (
-            <>
-              <p>
-                Учебный сеанс завершён. Вернись к личному профилю или заново открой приложение из меню бота.
-              </p>
-              {hint && <p role="status">{hint}</p>}
-              <Button
-                onClick={async () => {
-                  try {
-                    installRole(await personalSession())
-                  } catch {
-                    toast('Заново открой Оборудыш из меню бота.')
-                  }
-                }}
-              >
-                Мой профиль
-              </Button>
-              <Button kind="secondary" onClick={() => tg?.close?.()}>
-                Вернуться в Telegram
-              </Button>
-            </>
-          ) : (
-            <>
-              <p>Ввод сохранён. Открой приложение заново, чтобы продолжить.</p>
-              <Button onClick={() => (localClient ? void login() : tg?.close?.())}>
-                {localClient ? 'Войти снова' : 'Вернуться в Telegram'}
-              </Button>
-            </>
-          )}
-        </Modal>
-      )}
-    </Ctx.Provider>
+    <>
+      <LaunchScreen ready />
+      <Ctx.Provider value={shell}>
+        {!hideRole && (
+          <PhoneFrame>
+            {b.stage === 'member' ? (
+              <BookingLayouts>
+                <Member s={shell} notices={notices} />
+              </BookingLayouts>
+            ) : (
+              <div className={connection || notice ? 'entry-shell has-notice' : 'entry-shell'}>
+                {notices}
+                {extra(route) ? (
+                  <main className="work limited-work" data-screen={route}>
+                    <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
+                  </main>
+                ) : (
+                  <Entry />
+                )}
+              </div>
+            )}
+          </PhoneFrame>
+        )}
+        {picker && b.phoneRole && !expired && (
+          <PhoneRoles
+            close={() => !gate.current && showPicker(false)}
+            error={roleError}
+            previous={previous}
+          />
+        )}
+        {!hideRole && leaving && (
+          <Modal title="Выйти без сохранения?" close={() => leave('')}>
+            <p>Изменения настроек останутся только на этом экране.</p>
+            <Button kind="secondary" onClick={() => leave('')}>
+              Остаться
+            </Button>
+            <Button
+              kind="danger"
+              onClick={() => {
+                go(leaving, true, true)
+                leave('')
+              }}
+            >
+              Выйти без сохранения
+            </Button>
+          </Modal>
+        )}
+        {!hideRole && help && <HelpDialog close={() => showHelp(false)} />}
+        {expired && (
+          <Modal title="Сеанс истёк" close={() => {}}>
+            {b.phoneRole && b.phoneRole !== 'self' ? (
+              <>
+                <p>
+                  Учебный сеанс завершён. Вернись к личному профилю или заново открой приложение из меню
+                  бота.
+                </p>
+                {hint && <p role="status">{hint}</p>}
+                <Button
+                  onClick={async () => {
+                    try {
+                      installRole(await personalSession())
+                    } catch {
+                      toast('Заново открой Оборудыш из меню бота.')
+                    }
+                  }}
+                >
+                  Мой профиль
+                </Button>
+                <Button kind="secondary" onClick={() => tg?.close?.()}>
+                  Вернуться в Telegram
+                </Button>
+              </>
+            ) : (
+              <>
+                <p>Ввод сохранён. Открой приложение заново, чтобы продолжить.</p>
+                <Button onClick={() => (localClient ? void login() : tg?.close?.())}>
+                  {localClient ? 'Войти снова' : 'Вернуться в Telegram'}
+                </Button>
+              </>
+            )}
+          </Modal>
+        )}
+      </Ctx.Provider>
+    </>
   )
 }
-const root = createRoot(document.getElementById('root')!)
+const container = document.getElementById('root')!
+const root = createRoot(container)
+bindMotion(container)
 function installRole(result: RoleSession, target?: string, previous?: PreviousRole) {
   // Complete effect cleanups under the old identity before binding any new writer.
   flushSync(() => root.render(null))

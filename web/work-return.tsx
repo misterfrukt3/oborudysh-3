@@ -98,7 +98,11 @@ export function Receive({ card, save }: Props) {
         <div className="row wrap">
           <h3>Сверь номера</h3>
           <strong className="wk-total" aria-live="polite">
-            К приёму {card.held.length - left.length} из {card.held.length}
+            К приёму{' '}
+            <span key={left.length} className="wk-digit">
+              {card.held.length - left.length}
+            </span>{' '}
+            из {card.held.length}
           </strong>
         </div>
         <small>Отметь, что принесли. Нажми на название, чтобы сверить комплект или указать проблему.</small>
@@ -159,7 +163,7 @@ export function Receive({ card, save }: Props) {
               )}
               {p.left && <small>Не выдавали · {p.left}</small>}
               {problem && !open && <strong className="wk-problem-label">{reasons[v.kind]}</strong>}
-              <div id={'wk-inspect-' + p.unit} className="stack tight" hidden={!open}>
+              <div id={'wk-inspect-' + p.unit} className="wk-inspection stack tight" hidden={!open}>
                 {p.contents && <small>Состав · {p.contents}</small>}
                 <label className="field wk-compact">
                   Есть расхождение

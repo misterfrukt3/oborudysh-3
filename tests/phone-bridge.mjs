@@ -60,6 +60,10 @@ function sdk(initData, colorScheme) {
         this.colorScheme = value
         events.get('themeChanged')?.()
       },
+      setActive(value) {
+        this.isActive = value
+        events.get(value ? 'activated' : 'deactivated')?.()
+      },
       BackButton: {
         show() {
           window.shown = true

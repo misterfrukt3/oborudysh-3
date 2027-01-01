@@ -326,7 +326,7 @@ def history(c, t, b, page):
         direction = "after"
         pivot = first - 1
     elif page and page != ["unread"]:
-        if len(page) != 2 or page[0] not in ("before", "after"):
+        if len(page) != 2 or page[0] not in ("before", "after", "at"):
             hidden()
         anchor = c.one(
             "SELECT id FROM talk_messages WHERE public_id=? AND thread=? AND (private=0 OR ?)",
@@ -337,7 +337,9 @@ def history(c, t, b, page):
         if not anchor:
             hidden()
         direction = page[0]
-        pivot = anchor["id"]
+        # A quoted message may predate the current window. Include that visible
+        # anchor as the first row, using the same scope as the other cursors.
+        pivot = anchor["id"] - 1 if direction == "at" else anchor["id"]
     op, order = ("<", "DESC") if direction == "before" else (">", "ASC")
     rows = c.all(
         f"""SELECT m.*,r.at AS seen FROM talk_messages m LEFT JOIN talk_reads r

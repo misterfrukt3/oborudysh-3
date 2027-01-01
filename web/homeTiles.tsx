@@ -1,8 +1,8 @@
 import { ArrowUpRight, ChevronRight, Layers3, Users } from 'lucide-react'
+import { TileMascot } from './mascot227'
+import { tabKey } from './tabStorage'
 import { RoomNumber } from './roomNumber'
 import { useApp } from './ui'
-
-declare const __LOCAL_ART__: boolean
 
 function presence(n?: number) {
   if (n === undefined) return 'Расписание'
@@ -11,8 +11,9 @@ function presence(n?: number) {
   return n + ' ' + (n % 100 !== 11 && unit === 1 ? 'свободен' : 'свободны')
 }
 
-export function StartBooking({ board }: { board?: number }) {
-  const { go } = useApp()
+export function StartBooking({ board, empty }: { board?: number; empty?: boolean }) {
+  const { b, go } = useApp()
+  const person = tabKey(String(b.me.id))
   return (
     <div className="launch-grid">
       <button className="launch-gear" type="button" onClick={() => go('catalog')}>
@@ -22,7 +23,7 @@ export function StartBooking({ board }: { board?: number }) {
           <br />
           свет, звук и&nbsp;т.&nbsp;д.
         </span>
-        <img src={__LOCAL_ART__ ? '/art/mascot-camera.webp' : '/art/equipment-camera.svg'} alt="" />
+        <TileMascot key={person} user={person} empty={empty} />
         <ArrowUpRight />
       </button>
       {(['626', '628'] as const).map((room) => (

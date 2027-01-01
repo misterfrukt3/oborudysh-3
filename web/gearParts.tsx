@@ -1,4 +1,5 @@
 import { modelPhoto } from './modelPhoto'
+import { useQuantityMotion } from './rentalMotion227'
 import { accessoryReview, cameraMarks } from './own'
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -49,6 +50,7 @@ export function Quantity({
   disabled?: boolean
 }) {
   const [edit, set] = useState<string>()
+  const input = useQuantityMotion(amount)
   const available = model.allowed ? model.available : 0
   const { toast } = useApp()
   const record = onShortage && model.allowed && !disabled ? onShortage : undefined
@@ -63,6 +65,7 @@ export function Quantity({
       <Button
         kind={detail ? 'primary' : 'secondary'}
         className={quick ? 'gear-add' : ''}
+        data-quantity={model.id}
         disabled={!available || disabled}
         aria-label={(detail ? 'Добавить в корзину · ' : 'Добавить · ') + model.name}
         onClick={() => onChange(1)}
@@ -72,7 +75,7 @@ export function Quantity({
       </Button>
     )
   return (
-    <div className="rent-counter">
+    <div className="rent-counter" data-quantity={model.id}>
       <button
         aria-label={'Уменьшить · ' + model.name}
         type="button"
@@ -85,6 +88,7 @@ export function Quantity({
         {amount === 1 ? <Trash2 size={16} /> : <Minus size={17} />}
       </button>
       <input
+        ref={input}
         aria-label={'Количество · ' + model.name}
         type="text"
         inputMode="numeric"
@@ -324,6 +328,7 @@ export function Compatibility({
                         patch({ own: own ? [...marks].filter((t) => t !== mark) : [...marks, mark] })
                       }
                     >
+                      {own && <Check size={16} aria-hidden="true" />}
                       Есть своё
                     </button>
                     {!own &&

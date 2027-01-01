@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ArrowRight,
   ArrowUp,
@@ -12,7 +12,8 @@ import {
   Shield,
   X,
 } from 'lucide-react'
-import { command } from './api'
+import { appVisible, command, watchActivity } from './api'
+import { playMotion } from './motion227'
 import { OfflinePhotos, usePhotos, type DraftPhoto } from './talk-photos'
 import { Back, Button, date, Loading, Modal, Notice, ObjectLink, Submit, Tag, useApp, useLoad } from './ui'
 import { caption, day, time } from './bookingTypes'
@@ -243,7 +244,7 @@ function Rating({ d, act }: { d: Conversation; act: (o: object) => Promise<boole
       </Notice>
     )
   return (
-    <div className="subcard stack tight">
+    <div className="subcard stack tight tk-rating">
       <b>Удалось решить вопрос?</b>
       <div className="chips">
         {[true, false].map((v) => (
@@ -282,13 +283,48 @@ function Rating({ d, act }: { d: Conversation; act: (o: object) => Promise<boole
   )
 }
 
-function Bubble({ item: m, onReply }: { item: Message; onReply?: (m: Message) => void }) {
+function locateMessage(root: HTMLElement | null, id: number) {
+  return root?.querySelector<HTMLElement>('.tk-msg[data-mid="' + id + '"]')
+}
+
+function showSource(root: HTMLElement | null, id: number) {
+  const node = locateMessage(root, id)
+  if (!node) return false
+  // Move straight to the quoted message. Scrolling past other unread messages
+  // could mark them as read before the user has seen them.
+  node.focus({ preventScroll: true })
+  node.scrollIntoView({ block: 'center', behavior: 'instant' })
+  const color = getComputedStyle(node).color
+  playMotion(
+    node,
+    'quoted',
+    [
+      { boxShadow: 'inset 0 0 0 2px ' + color, offset: 0 },
+      { boxShadow: 'inset 0 0 0 2px ' + color, offset: 0.35 },
+      { boxShadow: 'inset 0 0 0 2px transparent' },
+    ],
+    1000,
+    { easing: 'ease-out' },
+  )
+  return true
+}
+
+function Bubble({
+  item: m,
+  onReply,
+  onQuote,
+}: {
+  item: Message
+  onReply?: (m: Message) => void
+  onQuote: (id: number) => void
+}) {
   const { b } = useApp()
   return (
     <article
       className={'tk-msg ' + (m.self ? 'tk-self ' : '') + (m.private ? 'tk-note ' : '')}
       data-unread={m.unread ? m.id : undefined}
       data-mid={m.id}
+      tabIndex={-1}
     >
       <header className="tk-metaline">
         <strong>{m.name}</strong>
@@ -301,8 +337,15 @@ function Bubble({ item: m, onReply }: { item: Message; onReply?: (m: Message) =>
         )}
       </header>
       {m.reply && (
-        <blockquote>
-          <b>{m.reply.name}</b> {m.reply.text}
+        <blockquote className="tk-reference">
+          <button
+            type="button"
+            className="tk-source"
+            onClick={() => onQuote(m.reply!.id)}
+            title="Перейти к сообщению"
+          >
+            <b>{m.reply.name}</b> {m.reply.text}
+          </button>
         </blockquote>
       )}
       {m.text && <p className="tk-copy">{m.text}</p>}
@@ -355,33 +398,46 @@ function History({
 }) {
   const { b, refresh } = useApp()
   const box = useRef<HTMLDivElement>(null)
+  const foreground = useSyncExternalStore(watchActivity, appVisible)
   const [retry, again] = useState(false)
   const visible = d.messages
   const first = visible[0],
     last = visible.at(-1)
   const unread = visible.find((m) => m.unread)
-  const latest = useRef<number | undefined>(undefined)
+  const latest = useRef<number | null | undefined>(undefined)
   useLayoutEffect(() => {
     const node = box.current
+    const previous = latest.current
+    latest.current = last?.id ?? null
     if (!node || !last) return
-    if (!d.later && latest.current !== last.id) {
+    if (!d.later && previous !== last.id) {
       const marker = node.querySelector<HTMLElement>('.tk-unread')
       if (marker && !last.self) node.scrollTop = marker.offsetTop - 8
       else node.scrollTop = node.scrollHeight
+      if (previous === null || visible.some((m) => m.id === previous)) {
+        playMotion(
+          locateMessage(node, last.id),
+          'message',
+          [
+            { opacity: 0.35, transform: 'translateY(7px) scale(.975)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          210,
+        )
+      }
     }
-    latest.current = last.id
   }, [last?.id, d.later])
   const signature = visible
     .filter((x) => x.unread)
     .map((x) => x.id)
     .join('-')
   useEffect(() => {
-    if (!box.current || !signature || retry) return
+    if (!box.current || !signature || retry || !foreground) return
     const ids = new Set<number>()
     let timer = 0,
       active = true
     const observer = new IntersectionObserver((events) => {
-      if (document.hidden) return
+      if (!active || !appVisible()) return
       for (const e of events)
         if (e.isIntersecting) {
           ids.add(Number((e.target as HTMLElement).dataset.unread))
@@ -390,6 +446,7 @@ function History({
       if (ids.size) {
         window.clearTimeout(timer)
         timer = window.setTimeout(async () => {
+          if (!active || !appVisible()) return
           const seen = Array.from(ids)
           ids.clear()
           try {
@@ -407,14 +464,14 @@ function History({
       observer.disconnect()
       window.clearTimeout(timer)
     }
-  }, [base, signature, refresh, retry])
+  }, [base, signature, refresh, retry, foreground])
   return (
     <div className="tk-log stack tight" ref={box} aria-label="Сообщения">
       {!!d.unread && (
         <Button
           kind="secondary"
           onClick={() => {
-            if (d.unread > visible.filter((x) => x.unread).length && d.earlier) nav('unread')
+            if (!unread || (d.unread > visible.filter((x) => x.unread).length && d.earlier)) nav('unread')
             else box.current?.querySelector('[data-unread]')?.scrollIntoView({ block: 'center' })
           }}
         >
@@ -453,7 +510,14 @@ function History({
             </time>
           )}
           {unread?.id === x.id && <div className="tk-unread">Непрочитанные</div>}
-          <Bubble key={x.id} item={x} onReply={d.closed ? undefined : reply} />
+          <Bubble
+            key={x.id}
+            item={x}
+            onReply={d.closed ? undefined : reply}
+            onQuote={(id) => {
+              if (!showSource(box.current, id)) nav('at/' + id)
+            }}
+          />
         </Fragment>
       ))}
       {last && d.later && (
@@ -470,7 +534,17 @@ function History({
   )
 }
 const blank = { text: '', photos: [] as DraftPhoto[] }
-function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (page: string) => void }) {
+function LiveDialog({
+  d,
+  base,
+  nav,
+  paging,
+}: {
+  d: Conversation
+  base: string
+  nav: (page: string) => void
+  paging: boolean
+}) {
   const { b, go, send, busy, toast } = useApp()
   const [publicText, change, clear] = usePen('answer.' + d.route, blank)
   const [privateText, annotate, drop] = usePen('note.' + d.route, blank)
@@ -554,7 +628,7 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
         {error && <Notice tone="error">{error}</Notice>}
       </div>
       <div className="tk-thread stack">
-        <History d={d} base={base} nav={nav} reply={reply} />
+        {paging ? <Loading /> : <History d={d} base={base} nav={nav} reply={reply} />}
         {d.closed && d.booking && (
           <>
             <div className="tk-complete">
@@ -572,7 +646,9 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
         )}
         {(!d.closed || (authorCanContinue && reopen)) && (
           <form
-            className={'tk-compose stack tight ' + (internal ? 'tk-note' : '')}
+            className={
+              'tk-compose stack tight ' + (internal ? 'tk-note' : '') + (reopen ? ' tk-reply-more' : '')
+            }
             ref={editor}
             onKeyDown={(e) => {
               if (
@@ -632,7 +708,7 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
                 <small>Команда не видит твоего аккаунта. Не указывай имя или контакты в тексте.</small>
               )}
               {quote && (
-                <div className="row tk-quote">
+                <div className="row tk-quote" key={quote.id}>
                   <blockquote className="text-four">
                     <b>{quote.name}</b> {quote.text || 'Фото'}
                   </blockquote>
@@ -727,21 +803,36 @@ export default function Thread({
 }) {
   const { b } = useApp()
   const base = '/talk/' + path
-  const [page, show] = useState('')
+  const scope = JSON.stringify([base, b.me.id, b.stage, b.phoneRole, b.rights, b.training?.generation])
+  const [{ page, editor }, show] = useState<{
+    page: string
+    editor?: { scope: string; data: Conversation }
+  }>({ page: '' })
   const load = useLoad<Conversation>(base + (page ? '/' + page : ''), b.revision)
   const root = useRef<HTMLDivElement>(null)
+  const jump = useRef<number | null>(null)
+  const current = load.data
   const nav = (next: string) => {
-    show(next)
+    if (!current || next === page) return
+    jump.current = next.startsWith('at/') ? Number(next.slice(3)) : null
+    // Keep the composer (including a private reply and an upload in progress)
+    // mounted only within this conversation and access scope. Drop old rows.
+    show({ page: next, editor: { scope, data: { ...current, messages: [] } } })
     if (next) root.current?.scrollIntoView({ block: 'start' })
   }
-  const current = load.data
+  const display = current || (!load.error && editor?.scope === scope ? editor.data : undefined)
+  useLayoutEffect(() => {
+    if (editor && (current || load.error || editor.scope !== scope)) show({ page })
+    if (load.error || (editor && editor.scope !== scope)) jump.current = null
+    if (jump.current !== null && current && showSource(root.current, jump.current)) jump.current = null
+  }, [current, editor, load.error, page, scope])
   useEffect(() => {
     if (current) identify({ route: current.route, mine: current.mine, booking: current.booking })
   }, [current?.route, current?.mine, current?.booking, identify])
-  if (!load.data) return <Loading error={load.error} retry={load.retry} />
+  if (!display) return <Loading error={load.error} retry={load.retry} />
   return (
-    <div ref={root} className="tk-dialog">
-      <LiveDialog key={load.data.route} d={load.data} base={base} nav={nav} />
+    <div ref={root} className="tk-dialog" inert={!current} aria-busy={!current}>
+      <LiveDialog key={scope} d={display} base={base} nav={nav} paging={!current} />
     </div>
   )
 }

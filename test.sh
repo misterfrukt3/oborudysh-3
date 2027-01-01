@@ -47,6 +47,8 @@ function ob3_run_bridge_tests() {
 }
 function ob3_run_foundation_tests() {
   node tests/browser.mjs
+  node tests/mascot-ui.mjs
+  .venv/bin/python -m tools.browser_suite motion-ui
   .venv/bin/python -m tools.browser_suite independent-ui
   .venv/bin/python -m tools.browser_suite affiliations-ui
   .venv/bin/python -m tools.browser_suite roles-directory-ui
@@ -78,6 +80,7 @@ function ob3_run_rental_tests() {
   .venv/bin/python -m tools.browser_suite recipient-ui
   .venv/bin/python -m tools.browser_suite recipient-history-ui
   .venv/bin/python -m tools.browser_suite catalog-ui
+  .venv/bin/python -m tools.browser_suite booking-motion-ui
   .venv/bin/python -m tools.browser_suite live-stock-ui
   .venv/bin/python -m tools.browser_suite cart-preview-ui
   .venv/bin/python -m tools.browser_suite cart-race-ui
@@ -92,6 +95,7 @@ function ob3_run_operations_tests() {
   .venv/bin/python -m tools.browser_suite dashboard-ui
   node tests/tasks-ui.mjs
   node tests/work-ui.mjs
+  node tests/work-motion-ui.mjs
   .venv/bin/python -m tools.browser_suite work-settings-ui
   .venv/bin/python -m tools.browser_suite work-exchange-ui
   .venv/bin/python -m tools.browser_suite photos-policy-ui

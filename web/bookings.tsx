@@ -14,7 +14,19 @@ import {
   Repeat2,
   SlidersHorizontal,
 } from 'lucide-react'
-import { Button, Loading, Modal, Notice, PageTitle, Tag, useApp, useLoad, date, fullName } from './ui'
+import {
+  Button,
+  Loading,
+  Mascot,
+  Modal,
+  Notice,
+  PageTitle,
+  Tag,
+  useApp,
+  useLoad,
+  date,
+  fullName,
+} from './ui'
 import { ReadMore, TextField, useFilter } from './fields'
 import {
   type Booking as BookingData,
@@ -35,7 +47,7 @@ import {
   periodLength,
   titleSlot,
 } from './bookingTypes'
-import { CompactBooking, SummaryCard, visitText } from './bookingHome'
+import { BookingList, SummaryCard, visitText } from './bookingHome'
 import { When, initialCart, usePlanning } from './planning'
 import { SaveKit } from './gearParts'
 import { type Assignment, AssignmentPreview, assignmentSlot, useQuery } from './tasksCommon'
@@ -195,18 +207,20 @@ export function Mine() {
         )}
       </div>
       {!error && ordered.size > 0 && (
-        <div className="my-grid bk-list">
-          {Array.from(ordered.values(), (r) => (
-            <CompactBooking key={r.number} row={r} unread={counts?.bookings[r.number]} />
-          ))}
-        </div>
+        <BookingList rows={Array.from(ordered.values())} counts={counts} filter={context} />
       )}
       {pending || error ? (
         <Loading error={pending ? undefined : error} retry={retry} />
       ) : !ordered.size ? (
         <div className="bk-blank bk-empty">
-          <CalendarRange aria-hidden="true" size={26} />
-          <h2>{history && !filters ? 'Здесь пока нет завершённых броней' : 'Нет подходящих заявок'}</h2>
+          {filters || history ? <CalendarRange aria-hidden="true" size={26} /> : <Mascot pose="rest" />}
+          <h2>
+            {filters
+              ? 'Нет подходящих заявок'
+              : history
+                ? 'Здесь пока нет завершённых броней'
+                : 'Пока нет броней'}
+          </h2>
           {filters ? (
             <Button kind="secondary" onClick={resetFilters}>
               Сбросить фильтры

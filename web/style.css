@@ -1907,7 +1907,10 @@ nav button[aria-current='page'] {
 }
 /* Telegram for macOS may pause a transition while the WebView remains interactive.
    Paint the actual selection and disclosure state immediately. */
-:root[data-mode='telegram'] :is(button, a, summary > svg:last-child) {
+:root[data-mode='telegram'] :is(button, a) {
+  transition: transform 0.15s ease-out;
+}
+:root[data-mode='telegram'] summary > svg:last-child {
   transition: none;
 }
 

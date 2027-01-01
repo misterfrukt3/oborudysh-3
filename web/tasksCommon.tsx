@@ -183,7 +183,10 @@ export function VisitText({ v }: { v: Appointment }) {
       </span>
       <small>
         {v.user}
-        {v.kind === 'equipment' ? ' · ' + v.amount + ' шт.' : ''} · {v.staff || 'Без куратора'}
+        {v.kind === 'equipment' ? ' · ' + v.amount + ' шт.' : ''} ·{' '}
+        <span className="task-owner" key={v.owner || 'unassigned'}>
+          {v.staff || 'Без куратора'}
+        </span>
       </small>
     </div>
   )
@@ -260,7 +263,7 @@ export function AssignmentPreview({
   invite?: boolean
 }) {
   return (
-    <section className="stack tight">
+    <section className="stack tight task-assignment" key={check.signature}>
       <h3>
         {check.visits.length === 1 ? 'Визит' : 'Визиты'} · {check.visits.length}
       </h3>

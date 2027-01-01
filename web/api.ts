@@ -23,6 +23,18 @@ declare global {
   }
 }
 export const tg = window.Telegram?.WebApp
+// The foreground Mini App on macOS can report document.hidden.
+export const appVisible = () => tg?.isActive ?? !document.hidden
+export function watchActivity(update: () => void) {
+  document.addEventListener('visibilitychange', update)
+  window.addEventListener('ob3-activity', update)
+  window.addEventListener('pageshow', update)
+  return () => {
+    document.removeEventListener('visibilitychange', update)
+    window.removeEventListener('ob3-activity', update)
+    window.removeEventListener('pageshow', update)
+  }
+}
 // Only controls the label shown before bootstrap. Permissions come from the server.
 export const connectedClient = document.documentElement.dataset.connected === 'true'
 export const reviewer = document.documentElement.dataset.mode === 'reviewer'

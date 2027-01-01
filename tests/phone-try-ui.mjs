@@ -267,20 +267,47 @@ async function previewSettings(original) {
   const tab = await phone(browser, 'owner', 390, 'light', true)
   const { p } = tab
   await screen(p, 'home')
+  // Telegram may keep document.hidden true for the foreground window on Mac.
+  await p.emulateMedia({ reducedMotion: 'no-preference' })
+  // WebKit dispatches the change to existing matchMedia listeners on the next paint.
+  await p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await p.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const nav = p.locator('.footnav nav')
+  await nav.getByRole('button', { name: 'Мои брони', exact: true }).press('Enter')
+  await nav.locator('.ob-glider').waitFor()
+  await p.evaluate(() => window.Telegram.WebApp.setActive(false))
+  await nav.locator('.ob-glider').waitFor({ state: 'detached' })
+  assert.equal(await nav.locator('[aria-current]').innerText(), 'Мои брони')
+  await p.evaluate(() => window.Telegram.WebApp.setActive(true))
+  await nav.getByRole('button', { name: 'Главная', exact: true }).press('Enter')
+  await nav.locator('.ob-glider').waitFor()
+  await p.evaluate(() => {
+    delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await screen(p, 'home')
   const role = roles.find((r) => r.actor === 'me-senior')
   const boot = await changeRole(tab, role)
   assert.equal(boot.me.id, original.me.id)
   await tap(p, 'Профиль · ' + original.me.profile.first)
-  const select = p.getByLabel('Стартовый экран на время примерки')
+  const settings = p.locator('.start-options')
+  await tap(p, settings.locator('summary').filter({ hasText: 'Стартовый экран на время примерки' }))
+  const select = settings.getByRole('group', { name: 'Стартовый экран', exact: true })
+  const queue = select.getByRole('button', { name: 'Проверка анкет', exact: true })
   const [saved] = await Promise.all([
     p.waitForResponse(
       async (r) =>
         r.url() === origin + '/api/v3/bootstrap' && r.ok() && (await r.json()).me.start === 'queue',
     ),
-    select.selectOption('queue'),
+    tap(p, queue),
   ])
   assert.equal((await saved.json()).phoneRole, 'me-senior')
-  assert.equal(await select.inputValue(), 'queue')
+  await queue.locator('svg').waitFor()
+  assert.equal(await queue.getAttribute('aria-pressed'), 'true')
+  assert.equal(await select.locator('[aria-pressed="true"]').count(), 1)
   await p.setViewportSize({ width: 1366, height: 840 })
   const restored = await changeRole(tab, { actor: 'self' })
   assert.equal(restored.me.start, original.me.start)

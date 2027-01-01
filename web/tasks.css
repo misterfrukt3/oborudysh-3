@@ -668,3 +668,110 @@
     font-size: 12px;
   }
 }
+
+/* Быстрая смена типа работает с тем же отбором, что и расширенные фильтры. */
+.task-screen .task-type {
+  display: flex;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 28px;
+  background: var(--studio);
+  width: min(100%, 420px);
+}
+.task-screen .task-type button {
+  min-height: 44px;
+  flex: 1 1 auto;
+  padding: 6px 10px;
+  border-radius: 24px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 680;
+}
+.task-screen .task-type button[aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--accent);
+}
+@media (max-width: 420px) {
+  .task-screen .task-type button {
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+}
+.task-screen .task-confirmed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.task-screen .task-confirmed svg {
+  color: var(--accent);
+}
+.task-screen .tp-value {
+  display: inline-block;
+  min-width: 1ch;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes task-enter {
+    from {
+      opacity: 0.42;
+      transform: translateY(4px);
+    }
+  }
+  @keyframes task-list-in {
+    from {
+      opacity: 0.48;
+    }
+  }
+  @keyframes task-mark {
+    from {
+      transform: scale(0.84);
+    }
+    60% {
+      transform: scale(1.05);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+  .task-assignment,
+  .task-screen .task-watch,
+  .task-screen .task-busy-range,
+  .task-screen .task-person .tag,
+  .task-screen .task-owner,
+  .task-screen .task-status,
+  .task-screen .tp-flags,
+  .task-screen .tp-extra:not([hidden]),
+  .task-screen .task-filter-body[data-active='true'],
+  .task-screen .tp-week-detail[open] > .tp-visits,
+  .task-screen .tp-completed[open] > .tp-visit,
+  .task-screen .task-register > aside,
+  .task-screen .tp-preview > .task-card {
+    animation: task-enter 185ms cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .task-screen .task-check input:checked,
+  .task-screen .task-confirmed svg,
+  .task-screen .tp-value {
+    animation: task-mark 188ms cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .task-screen .tp-agenda,
+  .task-screen .task-week-mobile,
+  .task-screen .task-week-grid,
+  .task-screen .task-register > table,
+  .task-screen .task-orders-mobile {
+    animation: task-list-in 240ms cubic-bezier(0.36, 0.09, 0.32, 1);
+  }
+  .task-screen .tp-week-detail > summary svg,
+  .task-screen .tp-completed > summary svg {
+    transition: transform 190ms ease-out;
+  }
+  .task-screen .tp-meter > span {
+    transition: width 235ms cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .task-screen .tp-visit,
+  .task-screen .task-register tr {
+    transition:
+      background-color 150ms ease-out,
+      border-color 150ms ease-out,
+      box-shadow 150ms ease-out;
+  }
+}

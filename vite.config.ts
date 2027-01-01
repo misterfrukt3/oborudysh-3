@@ -41,6 +41,25 @@ export default defineConfig({
       name: 'optional-local-art',
       generateBundle() {
         if (privateDesign) {
+          // Keep the poster a small independent file. The remaining frames
+          // travel together over the tunnel, only when this pose is visible.
+          for (const [clip, last] of Object.entries({
+            focus: 18,
+            hand: 54,
+            down: 16,
+            check: 18,
+            rest: 15,
+          })) {
+            const frames = Array.from({ length: last }, (_, i) => {
+              const file = clip + '-' + String(i + 1).padStart(2, '0') + '.webp'
+              return readFileSync(resolve('web/public/art', file)).toString('base64')
+            })
+            this.emitFile({
+              type: 'asset',
+              fileName: 'art/' + clip + '-frames.json',
+              source: JSON.stringify(frames),
+            })
+          }
           this.emitFile({
             type: 'asset',
             fileName: 'art/telegram-headings.css',

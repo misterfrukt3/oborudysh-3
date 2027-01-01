@@ -98,7 +98,9 @@ export function Board() {
                   <b>{p.name}</b>
                   <small>В рубке до {time(p.until)} мск</small>
                 </span>
-                <Tag tone={p.free ? 'good' : 'attention'}>{p.free ? 'Свободен' : 'Занят'}</Tag>
+                <Tag key={p.free ? 'free' : 'busy'} tone={p.free ? 'good' : 'attention'}>
+                  {p.free ? 'Свободен' : 'Занят'}
+                </Tag>
               </div>
             ))}
             {!!data.people.length && (
@@ -108,10 +110,12 @@ export function Board() {
             )}
           </section>
           {(data.watching || !data.count) && (
-            <section className="panel stack">
+            <section className="panel stack task-watch" key={data.watching ? 'subscribed' : 'subscribe'}>
               {data.watching ? (
                 <>
-                  <b>Уведомление включено</b>
+                  <b role="status" className="task-confirmed">
+                    <Check size={18} aria-hidden="true" /> Уведомление включено
+                  </b>
                   <Button disabled={busy || !!error} kind="secondary" onClick={() => toggle(false)}>
                     Отменить
                   </Button>
@@ -265,7 +269,7 @@ function PresenceForm({
         </>
       )}
       {form.busy.map((item, i) => (
-        <div className="subcard stack tight" key={i}>
+        <div className="subcard stack tight task-busy-range" key={i}>
           <div className="task-pair">
             {item.start === 'now' ? (
               <Button kind="secondary" onClick={() => span(i, { start: time(d.now) })}>
@@ -428,7 +432,12 @@ function Claims({ d, reload }: { d: DeskData; reload: () => void }) {
             вручную.
           </small>
           <Button disabled={busy || !picked.length} onClick={() => review(picked)}>
-            {picked.length === all.length ? 'Взять все' : 'Взять выбранные'} · {picked.length}
+            <span>
+              {picked.length === all.length ? 'Взять все' : 'Взять выбранные'} ·{' '}
+              <span key={picked.length} className="tp-value">
+                {picked.length}
+              </span>
+            </span>
           </Button>
         </>
       )}

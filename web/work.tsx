@@ -170,13 +170,11 @@ function Session({
   retry,
   invalidate,
   confirm,
-  notice,
 }: {
   card: Card
   retry: () => void
   invalidate: () => void
   confirm: (s: string) => void
-  notice: string
 }) {
   const { go, busy, send } = useApp()
   const [error, setError] = useState('')
@@ -273,7 +271,6 @@ function Session({
       <PageTitle title={heading} back share={'work/' + number}>
         {!handling && status}
       </PageTitle>
-      {notice && <Notice tone="success">{notice}</Notice>}
       {card.originalStudioClosed && (
         <Notice tone="error">
           На выбранное время студия закрыта. Уточни дальнейшие действия в чате брони.
@@ -491,7 +488,7 @@ function Problems({ items }: { items: Case[] }) {
   return (
     <div className="stack">
       <PageTitle title="Проблемы" back />
-      <div className="wk-choices">
+      <div className="wk-choices" data-motion-track="">
         {['На проверке', 'Решённые'].map((title, i) => (
           <Button
             key={title}
@@ -789,16 +786,16 @@ export default function Work() {
     target,
     b.revision,
   )
-  if (!data)
-    return (
-      <>
-        {notice && <Notice tone="success">{notice}</Notice>}
-        <Loading error={error} retry={retry} />
-      </>
-    )
   return (
-    <div className="wk">
-      {route === 'problems' ? (
+    <div className={data || notice ? 'wk' : undefined}>
+      {notice && (
+        <div className="wk-confirm">
+          <Notice tone="success">{notice}</Notice>
+        </div>
+      )}
+      {!data ? (
+        <Loading error={error} retry={retry} />
+      ) : route === 'problems' ? (
         <Problems items={(data as { items: Case[] }).items} />
       ) : route.startsWith('problems/') ? (
         <Problem
@@ -810,7 +807,6 @@ export default function Work() {
         <Settings initial={data as Config} retry={invalidate} />
       ) : (
         <Session
-          notice={notice}
           confirm={confirm}
           key={route + ':' + (data as Card).version}
           card={data as Card}

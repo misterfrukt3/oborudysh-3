@@ -330,6 +330,15 @@ export function Entry() {
     !['maintenance', 'locked', 'paused'].includes(s) &&
     !me.verified
   const dead = s === 'maintenance' || s === 'paused' || s === 'locked'
+  const result = s === 'waiting' && !correcting ? b.application?.status : undefined
+  const pose =
+    dead || result === 'rejected'
+      ? 'down'
+      : intro
+        ? 'hand'
+        : result === 'pending' || result === 'approved'
+          ? 'check'
+          : 'still'
   const block = config.maintenance || (s === 'paused' ? config.registration : config.service)
   const rule = { ...Object.fromEntries(b.rules.map((d) => [d.id, d.version])) }
   return (
@@ -342,10 +351,7 @@ export function Entry() {
       data-screen={correcting ? 'correct' : s}
     >
       <div className="book">
-        <Scene
-          intro={intro}
-          pose={dead ? 'down' : s === 'waiting' && !correcting ? 'check' : intro ? 'hand' : 'rest'}
-        />
+        <Scene intro={intro} pose={pose} />
         <div className="sheet">
           {!intro && (
             <div className="stepbar">

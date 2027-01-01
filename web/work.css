@@ -619,3 +619,168 @@
     gap: 8px;
   }
 }
+
+/* Отметки сборки живут отдельно от номеров, сверенных при выдаче. */
+.wk .wk-shelves {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+}
+.wk .wk-pack {
+  display: grid;
+  grid-template-columns: 24px auto minmax(0, 1fr);
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 6px 0;
+  color: var(--ink);
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.wk .wk-pack + .wk-pack {
+  border-top: 1px solid var(--edge);
+}
+.wk .wk-pack small {
+  display: block;
+  margin-top: 3px;
+}
+.wk .wk-box {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 9px;
+  border: 1.5px solid var(--muted);
+}
+.wk .wk-pack[aria-pressed='true'] .wk-box {
+  background: var(--solid);
+  color: white;
+  border-color: transparent;
+}
+.wk .wk-tally {
+  font-size: 14px;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+.wk .wk-digit {
+  display: inline-block;
+  min-width: 1ch;
+  font-variant-numeric: tabular-nums;
+}
+.wk .wk-add > summary {
+  justify-content: flex-start;
+}
+.wk .wk-note > summary {
+  color: var(--ink);
+}
+.wk .wk-add[open] > summary svg,
+.wk .wk-note[open] > summary svg {
+  transform: rotate(45deg);
+}
+.wk .wk-assembly[open] > summary svg {
+  transform: none;
+}
+.wk .wk-confirm {
+  padding: 10px min(var(--page-x), 22px) 0;
+}
+/* Маркер номера не раздвигает соседние кнопки при выборе и снятии. */
+.wk .wk-numbers button[aria-pressed] {
+  position: relative;
+}
+.wk .wk-revealed {
+  display: flex;
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wk .wk-choice-mark {
+  position: absolute;
+  top: -6px;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  background: inherit;
+  color: inherit;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.wk > .stack:has(> .wk-assembly) {
+  padding: clamp(8px, 2vw, 20px) min(var(--page-x), 22px) calc(26px + var(--safe-bottom));
+}
+/* Движение только на том элементе, который появился или изменил состояние. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes wk-in {
+    from {
+      opacity: 0.55;
+      transform: translateY(3px);
+    }
+  }
+  @keyframes wk-tick {
+    from {
+      transform: scale(0.84);
+    }
+    60% {
+      transform: scale(1.05);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+  @keyframes wk-photo-in {
+    from {
+      opacity: 0.5;
+      transform: translateY(5px);
+    }
+  }
+  .wk .wk-pack[aria-pressed='true'] .wk-box,
+  .wk .wk-check[aria-pressed='true'] span,
+  .wk .wk-revealed,
+  .wk .wk-case,
+  .wk .wk-alert,
+  .wk .wk-assembly[open] > .stack,
+  .wk .wk-record .wk-more[open] > .stack,
+  .wk .wk-inspection:not([hidden]),
+  .wk .wk-inspection > .field:not(:first-of-type),
+  .wk .wk-record,
+  .wk .wk-issue .wk-compact,
+  .wk .wk-prior,
+  .wk .wk-thumb img {
+    animation: wk-in 220ms ease-out;
+  }
+  .wk .wk-confirm,
+  .wk .wk-choice-mark,
+  .wk .wk-note[open] > .field,
+  .wk .wk-add[open] .wk-picker {
+    animation: wk-in 280ms ease-out;
+  }
+  .wk .wk-digit,
+  .wk .wk-confirm .notice > svg {
+    animation: wk-tick 188ms cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .wk .wk-photos .wk-frame,
+  .wk .wk-viewer[open] img {
+    animation: wk-photo-in 220ms ease-out;
+  }
+  .wk .wk-progress progress::-webkit-progress-value {
+    transition: width 220ms ease-out;
+  }
+  .wk .wk-inspect > svg,
+  .wk .wk-more > summary svg {
+    transition: transform 250ms ease;
+  }
+  .wk .wk-numbers button,
+  .wk .wk-check span,
+  .wk .wk-pack .wk-box,
+  .wk .wk-sheet .wk-sticky .button {
+    transition:
+      background-color 150ms ease-out,
+      border-color 150ms ease-out,
+      color 150ms ease-out,
+      box-shadow 150ms ease-out;
+  }
+}

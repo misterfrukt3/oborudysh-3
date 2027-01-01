@@ -14,6 +14,7 @@ import {
   TriangleAlert,
   Search,
   BookOpen,
+  ChevronDown,
   ChevronRight,
   CircleCheck,
   ClipboardCheck,
@@ -158,7 +159,7 @@ export function Home() {
               {!!counts?.personal && <span>{counts.personal}</span>}
             </button>
           </div>
-          <StartBooking board={data?.board} />
+          <StartBooking board={data?.board} empty={data ? data.total === 0 : undefined} />
         </section>
         <section className="home-upcoming">
           {b.application && b.application.status !== 'approved' && <MyStatus />}
@@ -188,7 +189,7 @@ export function Home() {
 }
 
 export function Profile() {
-  const { b, go, openHelp, send } = useApp()
+  const { b, go, openHelp, send, busy } = useApp()
   const active = b.application && ['pending', 'correction'].includes(b.application.status)
   const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
   const inquiries = (
@@ -247,30 +248,42 @@ export function Profile() {
           <h2>Оформление</h2>
           <ThemeSwitch />
           {b.rights.admin && (
-            <label className="field">
-              {b.phoneRole?.startsWith('me-') ? 'Стартовый экран на время примерки' : 'Стартовый экран'}
-              <select
-                value={b.me.start}
-                onChange={(e) =>
-                  void send(
-                    '/me/preferences',
-                    { version: b.me.version, start: e.target.value },
-                    {
-                      method: 'PUT',
-                      message: b.phoneRole?.startsWith('me-')
-                        ? 'До смены роли'
-                        : 'Стартовый экран сохранён',
-                    },
-                  )
-                }
-              >
+            <details className="start-options">
+              <summary>
+                <span>
+                  {b.phoneRole?.startsWith('me-') ? 'Стартовый экран на время примерки' : 'Стартовый экран'}
+                  <small>{titles[b.me.start]}</small>
+                </span>
+                <ChevronDown size={18} aria-hidden="true" />
+              </summary>
+              <p>При обычном входе откроется выбранный раздел. Уведомления ведут сразу к нужной записи.</p>
+              <div role="group" aria-label="Стартовый экран">
                 {b.starts.map((k) => (
-                  <option value={k} key={k}>
+                  <button
+                    type="button"
+                    key={k}
+                    disabled={busy}
+                    aria-pressed={k === b.me.start}
+                    onClick={() => {
+                      if (k === b.me.start) return
+                      void send(
+                        '/me/preferences',
+                        { version: b.me.version, start: k },
+                        {
+                          method: 'PUT',
+                          message: b.phoneRole?.startsWith('me-')
+                            ? 'До смены роли'
+                            : 'Стартовый экран сохранён',
+                        },
+                      )
+                    }}
+                  >
                     {titles[k]}
-                  </option>
+                    {k === b.me.start && <Check size={18} aria-hidden="true" />}
+                  </button>
                 ))}
-              </select>
-            </label>
+              </div>
+            </details>
           )}
         </div>
         <div className="profile-access">

@@ -1,0 +1,419 @@
+/* A mobile WebView can freeze transition:background between two states. Here the
+   actual button already reflects aria-current, only its decorative layer moves. */
+.ob-track {
+  isolation: isolate;
+}
+.bk-list {
+  position: relative;
+  isolation: isolate;
+}
+.ob-track .ob-pivot {
+  position: relative;
+  background: transparent !important;
+  box-shadow: none !important;
+  filter: none;
+  overflow: visible;
+}
+.ob-track .ob-pivot.ob-masked {
+  z-index: 2;
+  color: var(--ob-ink) !important;
+}
+.ob-track .ob-ink {
+  position: absolute;
+  max-width: none;
+  min-width: 0;
+  flex: none;
+  inset-block: 0;
+  z-index: 1;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: inherit;
+  line-height: inherit;
+  font: inherit;
+}
+.ob-ink::before {
+  content: attr(data-caption);
+}
+.ob-clipped {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--ob-base) !important;
+  color: var(--ob-caption) !important;
+}
+.ob-clipped .ob-fill {
+  display: flex;
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  z-index: 1;
+  justify-content: inherit;
+  align-items: center;
+  padding: inherit;
+  flex-direction: inherit;
+  gap: inherit;
+  border-radius: inherit;
+  font: inherit;
+}
+.ob-clipped .ob-fill::before {
+  content: attr(data-caption);
+}
+.ob-clipped .ob-fill[data-day]::after {
+  content: attr(data-day);
+  font-weight: 780;
+  font-size: 16px;
+}
+.profile-227 .themes button {
+  position: relative;
+}
+.profile-227 .themes button[aria-pressed='true']::after {
+  position: absolute;
+  content: '';
+  width: 7px;
+  height: 7px;
+  right: 7px;
+  top: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.ob-glider {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  inset: 0;
+  display: block;
+  min-height: 0;
+  padding: 0;
+  z-index: -1;
+  border-radius: inherit;
+  transform-origin: 0 0;
+}
+:is(
+    .apphead nav,
+    .footnav nav,
+    .themes,
+    .tab-strip,
+    .tabs,
+    .tp-quick,
+    .tp-tabs,
+    .task-type,
+    .tp-strip,
+    .tk-sections,
+    .category-rail,
+    .section-options,
+    [role='tablist'],
+    [data-motion-track]
+  )
+  > button:enabled {
+  transition-property: transform;
+}
+.start-options {
+  padding-top: 6px;
+}
+.start-options > summary {
+  display: flex;
+  gap: 12px;
+  min-height: 48px;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 660;
+}
+.start-options > summary > span {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.start-options > summary small {
+  color: var(--muted);
+  font-weight: 540;
+}
+.start-options [role='group'] {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+.start-options button {
+  min-height: 46px;
+  padding: 10px 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 20px;
+  background: var(--bg);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.start-options button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--soft);
+  font-weight: 690;
+}
+.start-options button svg {
+  flex: none;
+}
+.tk-msg .tk-source {
+  display: block;
+  width: 100%;
+  color: inherit;
+  min-height: 44px;
+  text-align: start;
+  white-space: pre-line;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.tk-msg blockquote.tk-reference {
+  padding-block: 0;
+  white-space: normal;
+}
+.tk-attached {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+}
+.tk-attached svg {
+  flex: none;
+}
+.tk-msg:focus-visible {
+  outline-offset: -3px;
+}
+
+@keyframes ob-in {
+  from {
+    opacity: 0.42;
+    transform: translateY(var(--ob-lift, -5px));
+  }
+}
+@keyframes ob-arrow {
+  from {
+    transform: rotate(0deg);
+  }
+}
+@keyframes ob-popup {
+  from {
+    opacity: 0.58;
+    transform: translateY(10px) scale(0.99);
+  }
+}
+@keyframes ob-selected {
+  from {
+    background: var(--bg);
+  }
+}
+@keyframes ob-shade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ob-switch-on {
+  from {
+    transform: translateX(0);
+  }
+}
+@keyframes ob-switch-off {
+  from {
+    transform: translateX(18px);
+  }
+}
+@keyframes ob-tap {
+  from {
+    transform: scale(0.84);
+  }
+  60% {
+    transform: scale(1.05);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* No opacity or timing changes to the hit target, native dialog or focus ring. */
+  dialog[open]::backdrop {
+    animation: ob-shade 0.17s ease-out;
+  }
+  dialog[open] .modal-body {
+    animation: ob-popup 0.2s cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .toast,
+  .offline,
+  .bk-draft,
+  .tk-privacy,
+  .tk-quote,
+  .tk-rating .tk-text,
+  .tk-rating > .button,
+  .tk-reply-more,
+  .tk-ask .ob-disclose,
+  .tk-attached,
+  .member-form :is(#field-unit, #field-clubs, .field:has(#field-other, #field-squad, #field-faculty)),
+  .tk-thread > .notice,
+  .help-materials,
+  .tk-log .tk-unread {
+    animation: ob-in 0.185s cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .tk-quote {
+    --ob-lift: 4px;
+  }
+  .tk-msg {
+    transform-origin: bottom left;
+  }
+  .tk-msg.tk-self {
+    transform-origin: bottom right;
+  }
+  .tk-attached svg {
+    animation: ob-tap 0.188s ease-out;
+  }
+  .tk-ask .tk-anon input[type='checkbox'] {
+    transition: background-color 0.182s cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .tk-ask .tk-anon input.ob-switched[type='checkbox']::before {
+    transition: none;
+    animation: ob-switch-off 0.18s cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .tk-ask .tk-anon input.ob-switched[type='checkbox']:checked::before {
+    animation-name: ob-switch-on;
+  }
+  .start-options button[aria-pressed='true'] {
+    animation: ob-selected 0.185s ease-out;
+  }
+  .profile-227 .themes button[aria-pressed='true']::after,
+  .start-options button[aria-pressed='true'] > svg,
+  .tk-quote button svg {
+    animation: ob-tap 0.188s cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .member-form .check input,
+  .radios input,
+  .tk .check:not(.tk-anon) input {
+    transition: scale 0.12s ease-out;
+  }
+  .member-form .check:active input,
+  .radios label:active input,
+  .tk .check:not(.tk-anon):active input {
+    scale: 0.93;
+  }
+  :is(
+      .docs,
+      .tk-context,
+      .start-options,
+      .help-question,
+      .snapshot,
+      .rent-details,
+      .rental-glossary,
+      .tk-manage
+    )
+    summary
+    > svg:last-child {
+    transition: transform 0.19s ease-out;
+  }
+  :root[data-mode='telegram'] details[open] > summary > svg:last-child {
+    animation: ob-arrow 0.19s ease-out;
+  }
+  @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+    :is(
+      .docs details,
+      .question,
+      .tk-context details,
+      .start-options,
+      .rental-glossary,
+      .rent-details,
+      .snapshot,
+      .tk-manage
+    ) {
+      interpolate-size: allow-keywords;
+    }
+    :is(
+      .docs details,
+      .question,
+      .tk-context details,
+      .start-options,
+      .rental-glossary,
+      .rent-details,
+      .snapshot,
+      .tk-manage
+    )::details-content {
+      height: 0;
+      opacity: 0;
+      overflow: clip;
+      transition:
+        height 0.19s ease-out,
+        opacity 0.16s ease-out,
+        content-visibility 0.19s allow-discrete;
+    }
+    :is(
+        .docs details,
+        .question,
+        .tk-context details,
+        .start-options,
+        .rental-glossary,
+        .rent-details,
+        .snapshot,
+        .tk-manage
+      )[open]::details-content {
+      height: auto;
+      opacity: 1;
+    }
+  }
+  @supports not ((interpolate-size: allow-keywords) and selector(details::details-content)) {
+    :is(
+        .docs details,
+        .question,
+        .tk-context details,
+        .start-options,
+        .rental-glossary,
+        .rent-details,
+        .snapshot,
+        .tk-manage
+      )[open]
+      > :is(p, div, small) {
+      animation: ob-in 0.18s ease-out;
+    }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .launch-grid button:not(:disabled):hover {
+      box-shadow:
+        var(--shadow),
+        0 0 0 2px var(--accent);
+    }
+    .launch-grid button:not(:disabled),
+    .bk-entry .bk-card,
+    .home-links .tile,
+    .account-rows .tile,
+    .admin-stats button,
+    .apphead .identity-link {
+      transition:
+        transform 0.19s cubic-bezier(0.2, 0.76, 0.24, 1),
+        box-shadow 0.19s ease-out;
+    }
+    :is(
+        .bk-entry .bk-card,
+        .home-links .tile,
+        .account-rows .tile,
+        .admin-stats button,
+        .apphead .identity-link
+      ):not(:disabled):hover {
+      transform: translateY(-2px);
+    }
+    :is(.launch-gear, .launch-room):enabled > svg.lucide-arrow-up-right {
+      transition: transform 0.19s cubic-bezier(0.2, 0.76, 0.24, 1);
+    }
+    :is(.launch-gear, .launch-room):hover > svg.lucide-arrow-up-right {
+      transform: translate(1px, -1px);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ob-glider,
+  .ob-fill,
+  .ob-ink {
+    display: none;
+  }
+  details::details-content,
+  dialog::backdrop {
+    transition: none !important;
+    animation: none !important;
+  }
+  .launch-grid button:hover,
+  button:enabled:active,
+  a:active {
+    transform: none;
+  }
+}

@@ -1,4 +1,14 @@
-import { useEffect, useState } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { motionAllowed, playMotion } from './motion227'
 import {
   CalendarRange,
   Check,
@@ -136,6 +146,125 @@ function VisitStatus({ row: r }: { row: Brief }) {
   )
 }
 
+type RowPosition = { x: number; y: number; status: string; version: number; index: number }
+type ListLayout = { width: number; filter: string; positions: Map<number, RowPosition> }
+const Layouts = createContext<Map<string, ListLayout> | null>(null)
+
+/** Keep only layout information while a member opens a booking and corrects it.
+ * The server owns the order. Never render an old booking, even during a transition. */
+export function BookingLayouts({ children }: { children: ReactNode }) {
+  const { b } = useApp()
+  const key = JSON.stringify([b.me.id, b.phoneRole, b.rights, b.training?.generation])
+  const layouts = useMemo(() => new Map<string, ListLayout>(), [key])
+  return <Layouts.Provider value={layouts}>{children}</Layouts.Provider>
+}
+
+export function BookingList({
+  rows,
+  counts,
+  overview = false,
+  filter = '',
+}: {
+  rows: Brief[]
+  counts?: Counters
+  overview?: boolean
+  filter?: string
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const layouts = useContext(Layouts)
+  const view = overview ? 'home' : 'mine'
+  const signature = rows.map((r) => r.number + '-' + r.version + '-' + r.status).join('/')
+  useLayoutEffect(() => {
+    const node = box.current
+    if (!node || !layouts) return
+    const previous = layouts.get(view)
+    if (!motionAllowed()) {
+      layouts.delete(view)
+      return
+    }
+    const width = node.clientWidth
+    const positions = new Map<number, RowPosition>()
+    const cards = Array.from(node.querySelectorAll<HTMLElement>('.bk-entry'))
+    cards.forEach((card, i) =>
+      positions.set(rows[i].number, {
+        x: card.offsetLeft,
+        y: card.offsetTop,
+        status: rows[i].status,
+        version: rows[i].version,
+        index: i,
+      }),
+    )
+    layouts.set(view, { width, filter, positions })
+    if (!previous || previous.filter !== filter || previous.width !== width) return
+    const another =
+      overview &&
+      Array.from(previous.positions).some(([id, old]) => old.status === 'correction' && !positions.has(id))
+    const changed = rows.some((row, index) => {
+      const old = previous.positions.get(row.number)
+      return old && (old.status !== row.status || (old.version !== row.version && old.index !== index))
+    })
+    if (!changed && !another) return
+    cards.forEach((card, i) => {
+      const id = rows[i].number
+      const old = previous.positions.get(id),
+        next = positions.get(id)!
+      if (!old) {
+        if (overview)
+          playMotion(
+            card,
+            'replacement',
+            [
+              { transform: 'translateY(7px)', opacity: 0.42 },
+              { transform: 'none', opacity: 1 },
+            ],
+            185,
+          )
+        return
+      }
+      const updated =
+        old.status !== next.status || (old.version !== next.version && old.index !== next.index)
+      if (old.status !== next.status) {
+        const status = card.querySelector('.bk-status')
+        playMotion(
+          status,
+          'status',
+          [
+            { transform: 'translateY(-5px)', opacity: 0.5 },
+            { transform: 'none', opacity: 1 },
+          ],
+          185,
+        )
+        playMotion(
+          status?.querySelector('svg'),
+          'clock',
+          [{ transform: 'rotate(-45deg)' }, { transform: 'none' }],
+          300,
+        )
+      }
+      const dx = old.x - next.x,
+        dy = old.y - next.y
+      if ((!dx && !dy) || Math.abs(dy) > window.innerHeight) return
+      playMotion(
+        card,
+        updated ? 'reorder' : 'advance',
+        [
+          { transform: 'translate(' + dx + 'px,' + dy + 'px)', zIndex: updated ? 2 : 1 },
+          { transform: 'none', zIndex: updated ? 2 : 1 },
+        ],
+        updated ? 360 : 290,
+        { delay: updated ? 0 : 24 },
+      )
+    })
+  }, [layouts, view, signature, filter])
+  return (
+    <div ref={box} className={overview ? 'bk-list' : 'my-grid bk-list'}>
+      {rows.map((r) => (
+        <CompactBooking key={r.number} row={r} unread={counts?.bookings?.[r.number]} overview={overview} />
+      ))}
+    </div>
+  )
+}
+
 /** Personal lists share a compact view. The team register keeps its full operational summary. */
 export function CompactBooking({
   row: r,
@@ -165,7 +294,7 @@ export function CompactBooking({
   const showRange = !deadline && (day(r.start) !== day(r.end) || (at !== r.start && at !== r.end))
   const title = kinds[r.kind] + ' №' + r.displayNo
   return (
-    <article className={'bk-entry' + (chat ? ' bk-chat-enabled' : '')}>
+    <article data-booking={r.number} className={'bk-entry' + (chat ? ' bk-chat-enabled' : '')}>
       <button
         type="button"
         className={'summary-card bk-card' + (r.urgent ? ' requires' : '')}
@@ -258,13 +387,7 @@ export function BookingSummary({
         )}
       </div>
       {error && <Notice tone="error">{error}</Notice>}
-      {!!data?.items.length && (
-        <div className="bk-list">
-          {data.items.map((r) => (
-            <CompactBooking key={r.number} row={r} unread={counts?.bookings?.[r.number]} overview />
-          ))}
-        </div>
-      )}
+      {!!data?.items.length && <BookingList rows={data.items} counts={counts} overview />}
       {data && !data.items.length && (
         <div className="summary-placeholder bk-blank">
           <span className="glyph">

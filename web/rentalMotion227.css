@@ -1,0 +1,285 @@
+/* Сдвигаем только календарную ленту. Стрелки, поля и сама форма остаются на месте. */
+.rent-calendar-frame {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  overflow: clip;
+  overflow-clip-margin: 3px;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rent-calendar-frame > :first-child {
+  position: relative;
+}
+.rent-calendar-frame > [data-outgoing] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.rent-calendar-frame .calendar-grid button {
+  touch-action: pan-y pinch-zoom;
+}
+.rent-day-marker {
+  position: absolute;
+  bottom: 3px;
+  height: 3px;
+  pointer-events: none;
+}
+.rent-day-marker::after {
+  content: '';
+  position: absolute;
+  inset: 0 12%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.studios-227 .studio-timeline.studio-loading-day {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  color: var(--muted);
+  background: var(--bg);
+  border-radius: 14px;
+}
+.rent-page .rent-total {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+.rent-page .gear-switch {
+  justify-content: space-between;
+}
+.rent-page .gear-switch input[type='checkbox'] {
+  order: 1;
+  appearance: none;
+  width: 46px;
+  height: 28px;
+  padding: 3px;
+  border: none;
+  border-radius: 22px;
+  background: var(--muted);
+  cursor: pointer;
+}
+.rent-page .gear-switch input[type='checkbox']::before {
+  content: '';
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--paper);
+}
+.rent-page .gear-switch input[type='checkbox']:checked {
+  background: var(--accent);
+}
+.rent-page .gear-switch input[type='checkbox']:checked::before {
+  transform: translateX(18px);
+}
+@media (forced-colors: active) {
+  .rent-page .gear-switch input[type='checkbox'] {
+    appearance: auto;
+  }
+  .rent-page .gear-switch input[type='checkbox']::before {
+    content: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rent-page .gear-switch input[type='checkbox'] {
+    transition: background-color 230ms ease;
+  }
+  .rent-page .gear-switch input[type='checkbox']::before {
+    transition: transform 230ms ease;
+  }
+  .gear-shop .model-art img,
+  .gear-kits .kit-art img,
+  .studios-227 .room-art .studio-preview {
+    transition: transform 230ms cubic-bezier(0.16, 0.76, 0.22, 1);
+  }
+  .gear227 .gear-fold > summary > svg:last-child,
+  .studios-227 .studio-info details > summary > svg:last-child {
+    transition: transform 190ms ease-out;
+  }
+  .gear227 .gear-fold[open] > .stack,
+  .studios-227 .studio-info details[open] > :is(p, h3, button),
+  .rent-page .studio-needs + .field {
+    animation: rent-reveal 220ms ease-out;
+  }
+  .gear-shop .gear-picked,
+  .gear227 .gear-fit .lucide-check,
+  .studios-227 .studio-needs .lucide-check {
+    animation: rent-check 188ms cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .gear-shop .gear-tools > .gear-preferences,
+  .studios-227 .quick-time[open] select {
+    animation: rent-reveal 180ms ease-out;
+  }
+  .studios-227 .studio-quick button[aria-pressed='true'],
+  .rent-page .clock-duration button[aria-pressed='true'],
+  .rent-page .studio-needs button[aria-pressed='true'] {
+    animation: rent-duration 210ms cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .studios-227 .quick-time summary::after {
+    transition: transform 190ms ease-out;
+  }
+  .studios-227 .studio-highlight {
+    transition:
+      top 185ms cubic-bezier(0.2, 0.76, 0.24, 1),
+      height 185ms cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+  .studios-227 .studio-highlight[data-dragging] {
+    transition: none;
+  }
+  .gear-shop .gear-add.button {
+    transition:
+      background-color 0.14s,
+      color 0.14s;
+  }
+  @media (hover: hover) {
+    .gear-shop .model-open:hover img,
+    .gear-kits .kit-card:hover .kit-art img,
+    .studios-227 .room-art:hover .studio-preview {
+      transform: scale(1.055);
+    }
+    .gear-shop .model-grid .model-tile,
+    .gear-kits .kit-grid .kit-card {
+      transition:
+        box-shadow 200ms ease,
+        border-color 200ms ease;
+    }
+    .gear-shop .model-grid .model-tile:hover,
+    .gear-kits .kit-grid .kit-card:hover {
+      box-shadow: var(--shadow);
+    }
+  }
+}
+@keyframes rent-check {
+  from {
+    transform: scale(0.84);
+  }
+  60% {
+    transform: scale(1.05);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes rent-reveal {
+  from {
+    opacity: 0.42;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes rent-duration {
+  from {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 currentColor;
+  }
+  to {
+    transform: none;
+    box-shadow: 0 0 0 4px transparent;
+  }
+}
+.gear-shop .tabs-order {
+  position: relative;
+  isolation: isolate;
+}
+.gear-shop .tabs-order::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 4px auto 4px 4px;
+  width: calc(50% - 6px);
+  border-radius: 30px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  transform: translateX(calc(100% + 4px));
+  pointer-events: none;
+}
+.gear-shop[data-time-first] .tabs-order::before {
+  transform: none;
+}
+.gear-shop .gear-tools .tabs-order button[aria-pressed='true'] {
+  background: transparent;
+  box-shadow: none;
+}
+.gear-shop .gear-first-period {
+  padding: clamp(10px, 1.65vw, 22px);
+}
+@media (min-width: 961px) {
+  .gear-shop[data-time-first] .gear-browser {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gear-shop .tabs-order::before {
+    transition: transform 420ms cubic-bezier(0.36, 0.09, 0.32, 1);
+  }
+  .gear-shop .gear-first-period > [data-range-editor],
+  .gear-shop .gear-results > .model-grid {
+    animation: rent-pane 300ms cubic-bezier(0.36, 0.09, 0.32, 1);
+  }
+}
+@keyframes rent-pane {
+  from {
+    opacity: 0.48;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.gear-model .gear-hours {
+  gap: 8px;
+  padding-top: 5px;
+}
+.gear-model .gear-window,
+.gear-model .gear-confirm-window {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 48px;
+  border-radius: 15px;
+  padding: 10px 12px;
+  background: var(--bg);
+  color: var(--accent);
+  font-weight: 650;
+}
+.gear-model .gear-window b {
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+}
+.gear-model .gear-window span {
+  flex: 1 1 70px;
+  font-size: 13px;
+  text-align: right;
+}
+.gear-model .gear-window[aria-pressed='false'] svg {
+  visibility: hidden;
+}
+.gear-model .gear-window[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.gear-model .gear-window:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+.gear-model .gear-confirm-window {
+  justify-content: center;
+  background: var(--paper);
+  min-height: 44px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gear-model .gear-hours,
+  .gear-model .gear-confirm-window {
+    animation: rent-reveal 220ms ease-out;
+  }
+  .gear-model .gear-window[aria-pressed='true'] {
+    animation: rent-check 188ms cubic-bezier(0.2, 0.76, 0.24, 1);
+  }
+}

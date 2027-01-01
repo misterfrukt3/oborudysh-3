@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { day, time, iso, period, type Period, type Plan } from './bookingTypes'
+import { addDay, caption, day, time, iso, period, type Period, type Plan } from './bookingTypes'
 import { MonthGrid, PauseNotice, PeriodInputs, PlanNotices } from './planning'
 import { Notice, useApp } from './ui'
+import { Check, ChevronRight } from 'lucide-react'
 
 export function periodProblem(value: Period) {
   if (!value.start || !value.end) return ''
@@ -69,6 +70,114 @@ export function useGearCalendar(value: Period, change: (v: Partial<Period>) => v
   return { grid, reset, from, pickStart: focusEndpoint, value, patch }
 }
 
+// Stock changes and staffed pickup hours are independent. Never turn a gap in
+// either data set into a proposed time, or infer a return time from stock alone.
+function pickupStock(date: string, plan: Plan | undefined) {
+  const hours = plan?.days?.[date]?.issue
+  if (!plan?.timeline?.length || !hours) return
+  const first = Math.max(Date.parse(iso(date, '00:00')), Date.parse(plan.now))
+  const last = Date.parse(iso(addDay(date, 1), '00:00'))
+  const slots: { start: number; end: number; count: number }[] = []
+  for (const [a, z] of hours) {
+    let cursor = Math.max(first, Date.parse(a))
+    const until = Math.min(last, Date.parse(z))
+    if (!Number.isFinite(cursor) || !Number.isFinite(until)) return
+    if (cursor >= until) continue
+    for (const row of plan.timeline) {
+      const start = Date.parse(row.start)
+      const end = Math.min(until, Date.parse(row.end))
+      if (end <= cursor) continue
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start > cursor ||
+        !Number.isSafeInteger(row.available) ||
+        row.available < 0
+      )
+        return
+      const previous = slots.at(-1)
+      if (previous?.end === cursor && previous.count === row.available) previous.end = end
+      else slots.push({ start: cursor, end, count: row.available })
+      cursor = end
+      if (cursor === until) break
+    }
+    if (cursor !== until) return
+  }
+  return slots.flatMap((row) => {
+    const start = Math.ceil(row.start / 60000) * 60000
+    const end = Math.floor(row.end / 60000) * 60000
+    if (end <= start) return []
+    const label =
+      time(new Date(start).toISOString()) +
+      '–' +
+      (end === last ? '24:00' : time(new Date(end).toISOString()))
+    return [{ label, count: row.count }]
+  })
+}
+
+export function ModelHours({
+  date,
+  plan,
+  needed,
+  total,
+  choose,
+}: {
+  date: string
+  plan?: Plan
+  needed: number
+  total: number
+  choose: () => void
+}) {
+  const [picked, select] = useState('')
+  const slots = pickupStock(date, plan)
+  const ready = slots?.some(({ label, count }) => label === picked && count >= needed)
+  return (
+    <section className="gear-hours stack tight" aria-live="polite">
+      <div className="row">
+        <b>Выдача · {caption(date)}</b>
+        <small>МСК</small>
+      </div>
+      {!slots || slots.some((row) => row.count > total) ? (
+        <small>Проверим наличие по выбранному сроку.</small>
+      ) : !slots.length ? (
+        <small>На этот день больше нет часов выдачи по графику.</small>
+      ) : (
+        <>
+          {slots.map(({ label, count }) => {
+            const canPick = count >= needed
+            const selected = canPick && picked === label
+            return (
+              <button
+                type="button"
+                className="gear-window"
+                key={label}
+                disabled={!canPick}
+                aria-pressed={selected}
+                onClick={() => select(selected ? '' : label)}
+              >
+                <b>{label}</b>
+                <span>
+                  {!count ? 'Занято' : (canPick ? 'Свободно ' : 'Есть ') + count + ' из ' + total}
+                </span>
+                <Check size={18} aria-hidden="true" />
+              </button>
+            )
+          })}
+          <small>
+            {needed > 1 ? 'Нужно ' + needed + ' шт. ' : ''}Наличие на весь срок проверим с учётом возврата.
+          </small>
+          {ready && (
+            <button type="button" className="gear-confirm-window" onClick={choose}>
+              Указать срок
+              <ChevronRight size={17} />
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
 export function GearPeriod({
   calendar,
   plan,
@@ -78,6 +187,7 @@ export function GearPeriod({
   bad,
   empty,
   columns,
+  weekFirst = false,
   showPause = true,
   children,
 }: {
@@ -89,6 +199,7 @@ export function GearPeriod({
   bad: boolean
   empty: boolean
   columns?: boolean
+  weekFirst?: boolean
   showPause?: boolean
   children?: React.ReactNode
 }) {
@@ -114,7 +225,7 @@ export function GearPeriod({
             Возврат
           </button>
         </div>
-        <MonthGrid {...grid} days={plan?.days} allowWeek paused={!!pause} />
+        <MonthGrid {...grid} days={plan?.days} allowWeek weekFirst={weekFirst} paused={!!pause} />
         <small>
           {pause
             ? 'Показан график выдачи и возврата. Срок можно оставить в корзине.'

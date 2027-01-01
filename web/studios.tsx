@@ -34,6 +34,7 @@ import {
 
 import { Durations, minute, type ClockWindow } from './clockInput'
 import { RoomNumber } from './roomNumber'
+import { CalendarViewport, rentalEffect } from './rentalMotion227'
 import './studios227.css'
 
 declare const __LOCAL_ART__: boolean
@@ -173,82 +174,89 @@ function StudioWeek({
           <ChevronRight />
         </button>
       </div>
-      <div
-        className="studio-week"
-        role="group"
-        aria-label={'Неделя с ' + caption(first)}
-        onPointerDown={(e) => {
-          swipe.current = false
-          if (e.isPrimary && e.button === 0) drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
-        }}
-        onPointerCancel={() => {
-          drag.current = undefined
-        }}
-        onPointerUp={(e) => {
-          const from = drag.current
-          drag.current = undefined
-          if (!from || from.id !== e.pointerId) return
-          const dx = e.clientX - from.x
-          if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(e.clientY - from.y) * 1.3) {
-            swipe.current = true
-            step(dx < 0 ? 1 : -1)
-          }
-        }}
-      >
-        {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((name, i) => {
-          const d = addDay(first, i)
-          const entry = d === date ? info : plan.week?.[d]?.[draft.kind]
-          const disabled = d < today || d > '2099-12-31'
-          const rows = !disabled && entry ? schedule(d, entry, plan.now).rows : []
-          const ranges = entry?.free.map((v) => time(v.start) + '–' + time(v.end)).join(', ')
-          const status = disabled
-            ? 'вне срока записи'
-            : paused
-              ? 'приём заявок приостановлен'
-              : !entry
-                ? 'уточнить расписание'
-                : ranges
-                  ? 'свободно ' + ranges
-                  : entry.hours.length
-                    ? 'нет свободного времени'
-                    : 'закрыто'
-          return (
-            <button
-              type="button"
-              key={i}
-              data-studio-day={d}
-              disabled={disabled}
-              aria-pressed={d === date}
-              aria-current={d === today ? 'date' : undefined}
-              aria-label={name + ' ' + caption(d) + ', ' + status}
-              title={caption(d) + ' · ' + status}
-              onClick={(event) => {
-                if (!event.detail || !swipe.current) pick(d, 'day')
-              }}
-            >
-              {name}
-              <b>{Number(d.slice(8))}</b>
-              <span className="studio-meter" aria-hidden="true">
-                {rows.map(({ start, end, kind }) => (
-                  <i key={start} data-band={kind} style={{ flex: end - start }} />
-                ))}
-              </span>
-            </button>
-          )
-        })}
-      </div>
+      <CalendarViewport first={first} mode="studio" selected={date}>
+        <div
+          className="studio-week"
+          role="group"
+          aria-label={'Неделя с ' + caption(first)}
+          onPointerDown={(e) => {
+            swipe.current = false
+            if (e.isPrimary && e.button === 0)
+              drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+          }}
+          onPointerCancel={() => {
+            drag.current = undefined
+          }}
+          onPointerUp={(e) => {
+            const from = drag.current
+            drag.current = undefined
+            if (!from || from.id !== e.pointerId) return
+            const dx = e.clientX - from.x
+            if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(e.clientY - from.y) * 1.3) {
+              swipe.current = true
+              step(dx < 0 ? 1 : -1)
+            }
+          }}
+        >
+          {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((name, i) => {
+            const d = addDay(first, i)
+            const entry = d === date ? info : plan.week?.[d]?.[draft.kind]
+            const disabled = d < today || d > '2099-12-31'
+            const rows = !disabled && entry ? schedule(d, entry, plan.now).rows : []
+            const ranges = entry?.free.map((v) => time(v.start) + '–' + time(v.end)).join(', ')
+            const status = disabled
+              ? 'вне срока записи'
+              : paused
+                ? 'приём заявок приостановлен'
+                : !entry
+                  ? 'уточнить расписание'
+                  : ranges
+                    ? 'свободно ' + ranges
+                    : entry.hours.length
+                      ? 'нет свободного времени'
+                      : 'закрыто'
+            return (
+              <button
+                type="button"
+                key={i}
+                data-studio-day={d}
+                disabled={disabled}
+                aria-pressed={d === date}
+                aria-current={d === today ? 'date' : undefined}
+                aria-label={name + ' ' + caption(d) + ', ' + status}
+                title={caption(d) + ' · ' + status}
+                onClick={(event) => {
+                  if (!event.detail || !swipe.current) pick(d, 'day')
+                }}
+              >
+                {name}
+                <b>{Number(d.slice(8))}</b>
+                <span className="studio-meter" aria-hidden="true">
+                  {rows.map(({ start, end, kind }) => (
+                    <i key={start} data-band={kind} style={{ flex: end - start }} />
+                  ))}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </CalendarViewport>
       <div className="studio-key" aria-hidden="true">
         {!paused && <span data-band="free">Свободно</span>}
         <span data-band="busy">Занято</span>
         <span>Недоступно</span>
       </div>
-      {info && (
+      {info ? (
         <small className="studio-hours">
           {info.hours.length
             ? info.hours.map(([a, z]) => time(a) + '–' + time(z)).join(', ') +
               ' мск' +
               (gap ? ' · Перерыв ' + gap + ' мин' : '')
             : 'Студия закрыта'}
+        </small>
+      ) : (
+        <small className="studio-hours" aria-hidden="true">
+          &nbsp;
         </small>
       )}
     </>
@@ -286,6 +294,21 @@ function StudioTime({
   const track = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | undefined>(undefined)
   const [preview, setPreview] = useState<Period>()
+  const previous = useRef(draft.date)
+  useLayoutEffect(() => {
+    const old = previous.current
+    previous.current = draft.date
+    if (old === draft.date || !track.current) return
+    rentalEffect(
+      track.current,
+      'interval',
+      [
+        { opacity: 0.42, transform: 'translateY(4px)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      185,
+    )
+  }, [draft.date])
   if (span <= 0)
     return (
       <div className="studio-closed">
@@ -429,7 +452,7 @@ function StudioTime({
           return choices
         })}
         {selected && (
-          <div className="studio-highlight" style={area(from, to)}>
+          <div className="studio-highlight" data-dragging={!!preview || undefined} style={area(from, to)}>
             <b>{interval(from, to)}</b>
             {handle(false)}
             {handle(true)}
@@ -675,7 +698,39 @@ export default function Studios({ original, stale }: { original?: Booking; stale
     warn('')
   }, [query.pending, query.error, query.data, errors])
   const rule = cfg.data?.data[d.kind]
-  const pause = query.data?.pauses?.[d.kind]
+  // Keep the calendar mounted during a date switch. A preview uses only the target day's
+  // schedule from this exact week and viewer. Continuing still requires the fresh query.
+  const scope = JSON.stringify([
+    b.me.id,
+    b.me.profileVersion,
+    b.stage,
+    b.training?.generation,
+    b.rights,
+    b.revision,
+    d.kind,
+    original?.number,
+  ])
+  const priorWeek = useRef<{ scope: string; data: Pick<Plan, 'now' | 'week' | 'pauses'> }>(undefined)
+  useLayoutEffect(() => {
+    if (next || query.error || priorWeek.current?.scope !== scope) priorWeek.current = undefined
+    if (next || query.error || !query.data?.week) return
+    const { now, week, pauses } = query.data
+    priorWeek.current = { scope, data: { now, week, pauses } }
+  }, [scope, query.data, query.error, next])
+  const cached =
+    !next && query.pending && !query.error && priorWeek.current?.scope === scope
+      ? priorWeek.current.data
+      : undefined
+  const plan: Plan | undefined =
+    query.data ||
+    (cached && {
+      ...cached,
+      rooms: cached.week?.[d.date],
+      error: '',
+      warnings: [],
+      fields: {},
+    })
+  const pause = plan?.pauses?.[d.kind]
   useLayoutEffect(() => {
     const target = calendarFocus.current
     if (!target || !calendar.current || !query.data) return
@@ -795,7 +850,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
       selecting.current = false
     }
   }
-  if (!cfg.data || !rule || !query.data)
+  if (!cfg.data || !rule || !plan)
     return (
       <div className="wide stack">
         <PageTitle title={'Студия ' + d.kind} back />
@@ -808,7 +863,6 @@ export default function Studios({ original, stale }: { original?: Booking; stale
         />
       </div>
     )
-  const plan = query.data
   const startError = plan.fields.start || errors.start
   const endError = plan.fields.end || errors.end
   const editTime = () => {
@@ -915,7 +969,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
         <small>от {rule.minimum} мин</small>
       </div>
       <small className="studio-hint">Нажми на свободное время и потяни за края.</small>
-      {plan.rooms && (
+      {plan.rooms ? (
         <StudioTime
           draft={d}
           info={plan.rooms[d.kind]}
@@ -923,6 +977,10 @@ export default function Studios({ original, stale }: { original?: Booking; stale
           minimum={rule.minimum}
           change={patch}
         />
+      ) : (
+        <div className="studio-timeline studio-loading-day" role="status">
+          Уточняем расписание…
+        </div>
       )}
       <div className="studio-controls" ref={selection}>
         <div className="time-pair">
@@ -949,7 +1007,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
             error={d.start && d.end && !valid ? 'Конец должен быть позже начала.' : endError}
           />
         </div>
-        <div className="studio-quick">
+        <div className="studio-quick" data-motion-local="">
           <b>Быстрый выбор</b>
           <div role="group" aria-label="Быстрый выбор длительности">
             {durationButtons}
@@ -1008,7 +1066,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
               <h2>Студия {d.kind}</h2>
               <ReviewPeriod value={d} />
               <EventFields data={d} patch={patch} errors={errors} locked={!!original} />
-              <div className="field">
+              <div className="field studio-needs">
                 <b>Подготовка студии</b>
                 <div className="chips">
                   {[...new Set([...rule.needs, ...d.needs])].map((k) => {
