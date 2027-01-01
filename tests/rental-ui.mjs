@@ -33,6 +33,16 @@ async function hit(p, target) {
 function selection(p, role, label) {
   return p.getByRole(role, { name: label, exact: true }).first()
 }
+async function confirmCancellation(p) {
+  // The dialog can put its confirmation at the same spot as the opening
+  // button. Confirm deliberately, then repeat the physical tap while pending.
+  const booking = new URL(p.url()).hash.match(/^#booking\/(\d+)$/)
+  assert(booking)
+  await repeatCommand(p, p.locator('dialog .danger'), 'rental/booking/' + booking[1], async () => {
+    await p.locator('dialog').waitFor({ state: 'hidden' })
+    await seen(p, 'Отменена')
+  })
+}
 async function repeatApproval(p) {
   const original = p.url()
   const endpoint = 'rental/booking/1'
@@ -399,8 +409,7 @@ async function scenario(browser, engine, width, theme) {
     await title(p, 'Техника №1')
     await seen(p, 'Согласована')
     await hit(p, 'Отменить заявку')
-    await hit(p, p.locator('dialog .danger'))
-    await seen(p, 'Отменена')
+    await confirmCancellation(p)
     await hit(p, 'Мои брони')
     await hit(p, 'История')
     await seen(p, 'Прямой эфир · МГТУ')
@@ -544,8 +553,7 @@ async function scenario(browser, engine, width, theme) {
     await seen(p, 'Та же съёмка')
     await check(p, '15-linked')
     await hit(p, 'Отменить заявку')
-    await hit(p, p.locator('dialog .danger'))
-    await seen(p, 'Отменена')
+    await confirmCancellation(p)
     await seen(p, 'Студия 626 №1 остаётся в силе')
     await hit(p, 'Открыть для отмены №1')
     await title(p, 'Студия 626 №1')

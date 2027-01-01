@@ -24,6 +24,8 @@ async function stalledDisclosure(p) {
   await p.emulateMedia({ reducedMotion: 'no-preference' })
   const box = p.locator('.gear-product-info details.gear-fit')
   await box.waitFor()
+  await p.waitForFunction(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  await p.evaluate(() => document.fonts.ready)
   const first = await box.evaluate(async (el) => {
     Object.defineProperty(document, 'hidden', { value: true, configurable: true })
     document.dispatchEvent(new Event('visibilitychange'))
@@ -43,19 +45,33 @@ async function stalledDisclosure(p) {
     }
     const opacity = () => Number(getComputedStyle(body).opacity)
     const initial = opacity()
-    const start = performance.now()
+    // A busy renderer can skip the entire 220 ms reveal between two reads.
+    // Advance the clock under test by at most one frame per sample until we
+    // actually see motion. Completion and the deadline use real elapsed time.
+    const now = performance.now.bind(performance)
+    const start = now()
+    let frame = start
+    Object.defineProperty(performance, 'now', { value: () => frame, configurable: true })
     let mid = false
     let done = false
-    while (performance.now() - start < 2200) {
-      await new Promise((resolve) => setTimeout(resolve, 16))
-      const current = opacity()
-      mid ||= current > initial && current < 1
-      if (current === 1 && new DOMMatrixReadOnly(getComputedStyle(arrow).transform).a < -0.99) {
-        done = true
-        break
+    try {
+      while (now() - start < 2200) {
+        await new Promise((resolve) => setTimeout(resolve, 16))
+        frame = Math.min(now(), frame + 16)
+        const current = opacity()
+        if (!mid && current > initial && current < 1) {
+          mid = true
+          delete performance.now
+        }
+        if (current === 1 && new DOMMatrixReadOnly(getComputedStyle(arrow).transform).a < -0.99) {
+          done = true
+          break
+        }
       }
+    } finally {
+      delete performance.now
+      for (const name of blocked) window.removeEventListener(name, stop, true)
     }
-    for (const name of blocked) window.removeEventListener(name, stop, true)
     return { paused, initial, mid, done, active: window.Telegram.WebApp.isActive }
   })
   assert(first.active && first.paused.includes('rent-reveal') && first.paused.includes('ob-arrow'))
