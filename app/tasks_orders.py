@@ -5,7 +5,7 @@ import re
 import unicodedata
 
 from . import access, rental_views, reports_digest
-from .booking_core import key, profile_name, team
+from .booking_core import key, opening_pending, profile_name, team
 from .common import bad, clean, hidden, limited, names, only, organization_names, packed
 from .schedule import DAY, parse_day, settings
 
@@ -320,7 +320,13 @@ def clauses(c, f, group, search):
     if group == "check":
         where.append("b.status='returned'")
     if group == "priority":
-        where.append("json_array_length(b.data,'$.reconfirm')>0")
+        # Older handbacks without an opening mark can still mention that visit.
+        where.append(
+            """json_array_length(b.data,'$.reconfirm')>0 AND (
+                 (b.status IN ('pending','approved') AND b.issue_at IS NULL)
+                 OR EXISTS (SELECT 1 FROM json_each(b.data,'$.reconfirm') WHERE value='receiver')
+            )"""
+        )
     if not search and group != "archive":
         limits = settings(c)["priority"]
         args.update(
@@ -497,7 +503,7 @@ def orders(c, b):
             availableTask=bool(
                 not row["closed_at"]
                 and row["status"] in ("pending", "approved", "issued", "returned", "problem")
-                and ((not row["issue_at"] and not item["opener"]) or not item["receiver"])
+                and ((opening_pending(row) and not item["opener"]) or not item["receiver"])
             ),
         )
     return {

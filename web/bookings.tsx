@@ -308,8 +308,11 @@ function CalendarLinks({ r }: { r: Booking }) {
   )
 }
 type Action = (action: string, data?: object, onOccupied?: () => void) => Promise<boolean>
+function openingPassed(r: Booking) {
+  return Boolean(r.issued || r.submitted)
+}
 function visitNames(r: Booking, slot: string) {
-  if (slot === 'receiver' || r.issued) return 'Приём'
+  if (slot === 'receiver' || openingPassed(r)) return 'Приём'
   return titleSlot(r.kind, 'opener') + (slot === 'both' ? ' и приём' : '')
 }
 function historyVisit(kind: Kind, slot: unknown) {
@@ -411,6 +414,7 @@ function BookingDialog({
   const scope = slot === 'both' ? 'оба визита' : slot === 'receiver' ? 'приём' : firstVisit
   const heading = release ? 'Освободить ' + scope : actionLabel
   const unchanged = () => {
+    if (!r.issued && r.submitted) return 'Автор уже отправил фото студии.'
     if (r.issued) return r.kind === 'equipment' ? 'Техника уже выдана.' : 'Студия уже открыта.'
     const visit = titleSlot(r.kind, remaining)
     if (staff?.[remaining] === b.me.id) return visit + ' остаётся за тобой.'
@@ -708,7 +712,7 @@ function TeamActions({
   const { b, go, busy } = useApp()
   const s = r.staff!
   const gear = r.kind === 'equipment'
-  const unassigned = !s.opener && !s.receiver
+  const unassigned = !s.receiver && (!s.opener || openingPassed(r))
   return (
     <div className="panel stack">
       <h2>Работа команды</h2>
@@ -775,14 +779,14 @@ function TeamActions({
               Назначить куратора
             </Button>
           )}
-          {!r.issued && s.curator === b.me.id && (
+          {!openingPassed(r) && s.curator === b.me.id && (
             <div className="chips">
               <button onClick={() => open('transfer')}>Передать коллеге</button>
               <button onClick={() => open('release')}>Освободить оба визита</button>
             </div>
           )}
           {(['opener', 'receiver'] as Visit[])
-            .filter((slot) => slot === 'receiver' || !r.issued)
+            .filter((slot) => slot === 'receiver' || !openingPassed(r))
             .map((slot) => (
               <section className="subcard stack tight" key={slot}>
                 <h3>
@@ -1206,6 +1210,7 @@ export default function BookingCard({ id }: { id: number }) {
     )
   const gear = r.kind === 'equipment'
   const open = (action: string, slot = 'both', invite?: number) => {
+    if (slot === 'both' && openingPassed(r)) slot = 'receiver'
     show({ action, slot, version: r.version, invite })
     warn('')
   }

@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 
 from . import access, channel_cleanup, rental_actions, talk_actions, talk_core, tasks
-from .booking_core import assigned, booking_label, commit
+from .booking_core import assigned, booking_label, commit, opening_pending
 from .common import bad, conflict, digest, iso, packed
 from .rental_views import LABELS
 from .schedule import DAY, midnight
@@ -29,7 +29,7 @@ def counters(c, uid):
         times = [
             row["starts" if slot == "opener" else "ends"]
             for slot in SLOTS
-            if (slot == "receiver" or not row["issue_at"]) and assigned(row, slot) == uid
+            if (slot == "receiver" or opening_pending(row)) and assigned(row, slot) == uid
         ]
         count += sum(today <= stamp < today + DAY for stamp in times)
         active += int(bool(times))
@@ -89,7 +89,7 @@ def assignments(c, uid):
     result = []
     for row in visits(c, uid):
         for slot in SLOTS:
-            if assigned(row, slot) != uid or (slot == "opener" and row["issue_at"]):
+            if assigned(row, slot) != uid or (slot == "opener" and not opening_pending(row)):
                 continue
             label = (
                 ("Выдача" if row["kind"] == "equipment" else "Открытие")

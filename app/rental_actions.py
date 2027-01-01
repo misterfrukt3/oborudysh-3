@@ -5,7 +5,17 @@ import json
 from . import access
 from . import rental_cart as cart
 from . import schedule as sc
-from .booking_core import assigned, booking, booking_label, commit, key, name, notice, record
+from .booking_core import (
+    assigned,
+    booking,
+    booking_label,
+    commit,
+    key,
+    name,
+    notice,
+    opening_pending,
+    record,
+)
 from .common import (
     OTHER,
     Problem,
@@ -147,7 +157,19 @@ def create(c, b):
     )
 
 
+def offer_active(c, row):
+    if not opening_pending(row) or row["status"] == "correction":
+        return False
+    if row["kind"] == "equipment":
+        return True
+    # Until the end of an approved booking the employee can still keep the
+    # original time. The author cannot choose a new slot after the start.
+    return c.now < (row["ends"] if row["status"] == "approved" else row["starts"])
+
+
 def offer(c, row):
+    if not offer_active(c, row):
+        return None
     return c.one("SELECT * FROM schedule_offers WHERE booking_id=?", row["id"])
 
 
@@ -244,13 +266,13 @@ def scope_changes(c, row, slot, uid):
     slots = SLOTS if slot == "both" else (slot,)
     # Materialise both visits on any split. NULL should never inherit a removed curator.
     a, b = (assigned(row, k) for k in SLOTS)
-    if "opener" in slots and not row["issue_at"]:
+    if "opener" in slots and opening_pending(row):
         a = uid
     if "receiver" in slots:
         b = uid
     changes.update(opener=a, receiver=b, curator=a if a == b else None)
-    if row["issue_at"] and slot == "opener":
-        conflict("Выдача уже состоялась.")
+    if not opening_pending(row) and slot == "opener":
+        conflict("Этот визит уже завершён.")
     c.sql(
         """UPDATE transfers SET ended=? WHERE booking_id=? AND ended IS NULL
         AND (slot=? OR slot='both' OR ?='both')""",
@@ -293,9 +315,9 @@ def reassign(c, row, b):
         if not invitation:
             conflict("Приглашение больше не действует.")
         slot = invitation["slot"]
-    if row["issue_at"] and slot == "both":
+    if not opening_pending(row) and slot == "both":
         slot = "receiver"
-    slots = [s for s in SLOTS if slot in ("both", s) and not (row["issue_at"] and s == "opener")]
+    slots = [s for s in SLOTS if slot in ("both", s) and (s == "receiver" or opening_pending(row))]
     if not slots:
         conflict("Эта передача уже завершена.")
     owners = {assigned(row, s) for s in slots}

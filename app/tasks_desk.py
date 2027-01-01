@@ -5,7 +5,7 @@ from collections import defaultdict
 
 from . import access, rental_actions, schedule
 from . import tasks_board as board
-from .booking_core import assigned, booking, booking_label, commit, key, name
+from .booking_core import assigned, booking, booking_label, commit, key, name, opening_pending
 from .common import bad, conflict, digest, hidden, iso, only, packed, require_version
 from .reports_digest import ACTIONS, snapshot
 from .work_common import valid_permit
@@ -155,7 +155,7 @@ def proposed_assignment(c, b):
         relevant = [
             k
             for k in ("opener", "receiver")
-            if slot in ("both", k) and not (k == "opener" and row["issue_at"])
+            if slot in ("both", k) and (k == "receiver" or opening_pending(row))
         ]
         if not relevant or any(assigned(row, k) != c.uid for k in relevant):
             hidden()

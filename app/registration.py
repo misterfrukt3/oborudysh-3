@@ -33,9 +33,12 @@ from .common import (
     validate_draft,
 )
 from .directory import (
+    SheetUnavailable,
     accept_initial_match,
+    candidates,
     initial_name_match,
     lookup,
+    read_sheet,
     review_matches,
     row_token,
     save_profile,
@@ -82,17 +85,36 @@ def stage(c):
     return "manual", None, reason
 
 
-def form_config(c):
-    # A member can keep each of their verified communities in a profile edit.
-    # Do not publish names from other users' records to new applicants.
-    if not c.me["profile"]:
+def form_config(c, *, matched=None, application=None):
+    # A club outside the public picker may only come from the author's verified
+    # profile, or the exact ID match they are correcting. Never trust a draft.
+    if c.me["profile"]:
+        orgs = json.loads(c.me["profile"]).get("org", [])
+    elif matched is not None:
+        orgs = matched["data"]["org"]
+    elif application and application["scenario"] == "wrong":
+        # A submitted dispute hides the directory row. Keep only the author's
+        # submitted clubs. A temporary outage must not prevent manual review.
+        extra = [x for x in application["data"]["org"] if x not in c.cfg["organizations"]]
+        if not extra:
+            return c.cfg
+        try:
+            rows, _ = read_sheet(c)
+        except SheetUnavailable:
+            orgs = extra
+        else:
+            # lookup() rejects a whole row if one organization is closed.
+            # On correction validate each remaining choice separately instead.
+            options = candidates(rows, c.me)
+            if len(options) != 1 or options[0]["disabled"]:
+                return c.cfg
+            orgs = [x for x in extra if x in options[0]["data"]["org"]]
+    else:
         return c.cfg
-    orgs = json.loads(c.me["profile"]).get("org", [])
     return {**c.cfg, "organizations": list(dict.fromkeys([*c.cfg["organizations"], *orgs]))}
 
 
-def public_config(c):
-    config = form_config(c)
+def public_config(c, config):
     cfg = {
         k: config[k]
         for k in (
@@ -129,6 +151,8 @@ def bootstrap(c: Context):
     current = latest(c, c.uid)
     permitted = rights(c)
     visible = current is not None and s in ("waiting", "member")
+    application = card(c, current) if visible else None
+    config = form_config(c, matched=row if s == "wrong" else None, application=application)
     me = summary(c, c.me, own=True)
     me["start"] = me["start"] if me["start"] in starts(c) else "home"
     return {
@@ -138,12 +162,12 @@ def bootstrap(c: Context):
         "now": iso(c.now),
         "revision": c.revision(),
         "rules": documents(c),
-        "config": public_config(c),
+        "config": public_config(c, config),
         "matchReason": reason,
         "match": {"data": row["data"], "token": row_token(row), "head": bool(row.get("head"))}
         if row
         else None,
-        "application": card(c, current) if visible else None,
+        "application": application,
         "starts": starts(c),
         "needsConsent": needs_rules(c, c.uid),
         "demo": c.demo,
@@ -224,7 +248,7 @@ def act(c, b):
         check_draft(b, own_draft(c, s, 0))
         if not c.me["username"]:
             deny()
-        data = validate(b.get("data"), c.cfg)
+        data = validate(b.get("data"), form_config(c, matched=row if s == "wrong" else None))
         if s == "manual" and (match := initial_name_match(c, data)):
             # Use only the verified source for the new profile. Form values cannot grant access.
             accept_initial_match(c, match)
@@ -539,7 +563,9 @@ def resubmit(c, a, b):
         deny()
     check_draft(b, own_draft(c, f"application-{a['number']}", a["version"]))
     obj = card(c, a)
-    data = validate(current_units(b.get("data"), submitted=True), form_config(c), change=change)
+    data = validate(
+        current_units(b.get("data"), submitted=True), form_config(c, application=obj), change=change
+    )
     explanation = note(b.get("explanation"))
     if units(explanation) > 2000:
         field_errors({"explanation": "Сократи пояснение до 2000 символов"})
@@ -612,6 +638,11 @@ def decide(c, a, b):
         else:
             if u["verified"] or not u["username"]:
                 conflict("Для подтверждения нужно актуальное имя пользователя Telegram.")
+            closed = [x for x in data["org"] if x in c.cfg["disabledOrgs"]]
+            if closed:
+                errors["org"] = (
+                    f"Регистрация в «{'», «'.join(closed)}» закрыта. Верни анкету на исправление."
+                )
             level = participant_level(data["org"], b.get("level"))
             if level not in c.cfg["levels"] or b.get("level") != level:
                 errors["level"] = "Выбери уровень доступа"

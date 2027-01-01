@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChevronRight, Clock3, Mail, TriangleAlert } from 'lucide-react'
 import { Button, date, Loading, Modal, Notice, Submit, Tag, useApp, useLoad } from './ui'
 import { asError, read, tg } from './api'
+import { openOrderCounter } from './fields'
 import { Choices, day, dayText, Restore, Screen, useSelection } from './reports-common'
 
 export type Item = {
@@ -158,7 +159,7 @@ export function Letter({ body: x, staff = false }: { body: Message; staff?: bool
   const open = async (i: Item) => {
     if (!i.route || loading) return
     if (!i.number || !staff) {
-      go(i.route)
+      openOrderCounter(i.route, go)
       return
     }
     setLoading(true)
@@ -270,7 +271,7 @@ export function Letter({ body: x, staff = false }: { body: Message; staff?: bool
         </div>
       ))}
       {!!x.route && (
-        <Button kind="secondary" onClick={() => go(x.route)}>
+        <Button kind="secondary" onClick={() => openOrderCounter(x.route, go)}>
           {x.label}
         </Button>
       )}

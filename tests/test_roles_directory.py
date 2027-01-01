@@ -397,6 +397,142 @@ async def test_missing_affiliation_isolated_from_valid_rows(env, parent, field):
     assert not (await user.get())["rights"]["special"]
 
 
+async def wrong_club(env):
+    author, senior = await env.actor("anna"), await env.actor("senior")
+    raw = (await senior.get("/test-table"))["data"]
+    row = next(item for item in raw["rows"] if item[0] == "r01")
+    row[6] = [MB, "Клуб кино", "Клуб науки"]
+    await env.app[STORE].call(directory.import_sheet, raw)
+    boot = await author.enroll()
+    assert boot["stage"] == "match" and "Клуб кино" not in boot["config"]["organizations"]
+    await author.cmd(REG, {"action": "branch", "scenario": "wrong", "version": boot["me"]["version"]})
+    found = await author.get()
+    assert found["stage"] == "wrong" and found["match"]["data"]["org"] == row[6]
+    assert found["config"]["organizations"] == [*boot["config"]["organizations"], *row[6][1:]]
+    body = {
+        "action": "submit",
+        "version": found["me"]["version"],
+        "scenario": "wrong",
+        "data": {**found["match"]["data"], "org": [MB, "Клуб кино"]},
+    }
+    return author, senior, body
+
+
+async def test_wrong_only_exposes_id_matched_clubs_to_the_same_applicant(env):
+    author, _, body = await wrong_club(env)
+    invented = {**body["data"], "org": [MB, "Чужой клуб"]}
+    assert "org" in (await author.cmd(REG, {**body, "data": invented}, 422))["fields"]
+    await author.cmd(REG, {"action": "back", "version": body["version"]})
+    matched = await author.get()
+    await author.cmd(
+        REG, {"action": "branch", "scenario": "other", "version": matched["me"]["version"]}
+    )
+    other = await env.actor("new")
+    await other.enroll()
+    for who, scenario in ((author, "other"), (other, "manual")):
+        boot = await who.get()
+        assert boot["stage"] == scenario and "Клуб кино" not in str(boot)
+        attempt = {**body, "version": boot["me"]["version"], "scenario": scenario}
+        assert "org" in (await who.cmd(REG, attempt, 422))["fields"]
+        assert not (await who.get())["rights"]["member"]
+
+
+@pytest.mark.parametrize("source", ["same", "offline", "removed", "disabled"])
+async def test_wrong_preserves_selected_club_on_unit_only_correction(env, source):
+    author, senior, body = await wrong_club(env)
+    saved = await author.cmd(REG, body)
+    assert saved["status"] == "pending"
+    path = f"/applications/{saved['number']}"
+    cmd = path + "/actions"
+    pending = await author.get()
+    assert not pending["match"] and not pending["rights"]["member"]
+    assert "Клуб науки" not in str(pending)
+    await senior.cmd(
+        cmd, {"action": "return", "fields": ["unit"], "reason": "Уточни отдел", "version": 1}
+    )
+    if source == "disabled":
+        orgs = (await senior.get("/settings"))["data"]["organizations"]
+        await senior.settings({"organizations": [*orgs, "Клуб кино"], "disabledOrgs": ["Клуб кино"]})
+    elif source != "same":
+        table = await senior.get("/test-table")
+        if source == "offline":
+            table["data"]["available"] = False
+        else:
+            row = next(item for item in table["data"]["rows"] if item[0] == "r01")
+            row[6] = [MB, "Другой клуб"]
+        await senior.cmd("/test-table", table, method="PUT")
+    author = await env.actor("anna")
+    boot = await author.get()
+    assert "Другой клуб" not in str(boot)
+    assert ("Клуб кино" in boot["config"]["organizations"]) == (source != "removed")
+    corrected = {**body["data"], "unit": ["Фотоотдел"]}
+    edit = {"action": "resubmit", "version": 2, "data": corrected}
+    if source in ("removed", "disabled"):
+        assert "org" in (await author.cmd(cmd, edit, 422))["fields"]
+        assert (await senior.get(path))["version"] == 2
+        corrected["org"] = [MB]
+    else:
+        more = {**corrected, "org": [*corrected["org"], "Клуб науки"]}
+        assert "org" in (await author.cmd(cmd, {**edit, "data": more}, 422))["fields"]
+    assert (await author.cmd(cmd, edit))["number"] == saved["number"]
+    assert not (await author.get())["rights"]["member"]
+    reviewed = await senior.get(path)
+    assert set(reviewed["history"][-1]["diff"]) == (
+        {"org", "unit"} if source in ("removed", "disabled") else {"unit"}
+    )
+    await senior.cmd(
+        cmd,
+        {
+            "action": "approve",
+            "version": reviewed["version"],
+            "level": "Активист",
+            "reason": "Сведения проверены",
+            "reviewToken": reviewed["matches"]["reviewToken"],
+        },
+    )
+    final = await author.get()
+    assert final["me"]["profile"]["org"] == corrected["org"]
+    assert final["me"]["label"] == "Активист"
+    assert not final["rights"]["admin"] and not final["me"]["mediaTech"]
+
+
+async def test_closing_registration_blocks_pending_approval_but_preserves_member(env):
+    author, senior, body = await wrong_club(env)
+    member = await env.actor("member")
+    before = await member.get()
+    n = (await author.cmd(REG, body))["number"]
+    path = f"/applications/{n}"
+    await senior.settings({"disabledOrgs": [MB]})
+    current = await senior.get(path)
+    error = await senior.cmd(
+        path + "/actions",
+        {
+            "action": "approve",
+            "version": current["version"],
+            "reason": "Проверено",
+            "level": "Стажёр",
+            "reviewToken": current["matches"]["reviewToken"],
+        },
+        422,
+    )
+    assert MB in error["fields"]["org"]
+    assert (await senior.get(path))["status"] == "pending"
+    assert not (await author.get())["rights"]["member"]
+    after = await member.get()
+    assert after["rights"] == before["rights"] and after["me"]["profile"] == before["me"]["profile"]
+    # Closing one of the source organizations must not force removal of the other.
+    await senior.cmd(
+        path + "/actions",
+        {"action": "return", "version": 1, "fields": ["org"], "reason": "Проверь организацию"},
+    )
+    assert "Клуб кино" in (await author.get())["config"]["organizations"]
+    fixed = {**body["data"], "org": ["Клуб кино"], "level": EXTERNAL}
+    fixed.pop("unit")
+    await author.cmd(path + "/actions", {"action": "resubmit", "version": 2, "data": fixed})
+    assert (await senior.get(path))["data"] == fixed
+    assert not (await author.get())["rights"]["member"]
+
+
 async def test_external_communities_remain_separate_and_private_in_profile_edits(env):
     senior, user, other = await env.actor("senior"), await env.actor("nick"), await env.actor("new")
     raw = (await senior.get("/test-table"))["data"]

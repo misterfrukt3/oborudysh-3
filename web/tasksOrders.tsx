@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
-import { TextField, forgetRouteFilters, useFilter } from './fields'
+import { TextField, openOrderCounter, useFilter } from './fields'
 import { Button, Loading, Modal, Notice, Tag, useApp, useLoad, date } from './ui'
 import { SummaryCard } from './bookingHome'
 import { type Brief, type Counters, kinds, period } from './bookingTypes'
@@ -400,15 +400,7 @@ function Decisions() {
         <p className="task-empty">Сейчас нет вопросов, требующих решения.</p>
       ) : (
         data.items.map((item) => (
-          <Button
-            kind="secondary"
-            key={item.key}
-            arrow
-            onClick={() => {
-              if (item.route.startsWith('orders/')) forgetRouteFilters(item.route)
-              go(item.route)
-            }}
-          >
+          <Button kind="secondary" key={item.key} arrow onClick={() => openOrderCounter(item.route, go)}>
             {item.text}
           </Button>
         ))

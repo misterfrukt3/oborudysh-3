@@ -29,6 +29,8 @@ import './bookings227.css'
 
 export function visitText(row: Brief, slot: Visit, name: string | null) {
   if (name) return name + (row.reconfirm.includes(slot) ? ' · ждём подтверждения нового времени' : '')
+  if (slot === 'opener' && row.kind !== 'equipment' && ['returned', 'problem'].includes(row.status))
+    return 'Автор отправил фото'
   if (slot === 'opener' && ['issued', 'returned', 'problem'].includes(row.status))
     return row.kind === 'equipment' ? 'Комплект выдан' : 'Студия открыта'
   return 'Ожидается назначение'

@@ -15,6 +15,7 @@ from .booking_core import (
     display_items,
     key,
     name,
+    opening_pending,
     profile_name,
     review_accessories,
     team,
@@ -83,6 +84,8 @@ def guidance(c, row, suggestion=None, *, visits, studio_closed=False):
     data = json.loads(row["data"])
     if row["closed_at"]:
         return data.get("reason") or hint(c, "closed" if state == "closed" else "released")
+    if state in ("problem", "returned"):
+        return hint(c, state)
     if legacy := actions.legacy_correction_hint(c, row, studio_closed=studio_closed):
         return legacy
     author = c.uid == row["user_id"]
@@ -95,6 +98,8 @@ def guidance(c, row, suggestion=None, *, visits, studio_closed=False):
             return message + hint(c, "correction", срок=sc.fmt(row["due"]))
         return message + hint(c, "studioAuthor" if author else "studioStaff")
     if suggestion:
+        if author and not equipment and row["starts"] <= c.now:
+            return hint(c, "studioStarted")
         return hint(c, "offerAuthor" if author else "offerStaff")
     if state == "correction":
         return hint(c, "correction", срок=sc.fmt(row["due"]))
@@ -107,8 +112,6 @@ def guidance(c, row, suggestion=None, *, visits, studio_closed=False):
         return hint(c, "pending", кто=label)
     if any(visits.get(slot) for slot in data.get("reconfirm", [])):
         return hint(c, "reconfirm")
-    if state in ("problem", "returned"):
-        return hint(c, state)
     if state == "issued" or (state == "approved" and not equipment and row["starts"] <= c.now):
         if not equipment:
             return hint(c, "studioPhotos")
@@ -164,7 +167,7 @@ def briefs(c, records, *, contacts=None, completed=None):
     for uid in ids:
         u, active = staff.get(uid, (None, False))
         contacts[uid] = {"name": names[uid], "username": u["username"]} if active else None
-    active_ids = [row["id"] for row in rows if not row["closed_at"]]
+    active_ids = [row["id"] for row in rows if actions.offer_active(c, row)]
     proposals = (
         {
             x[0]
@@ -258,7 +261,11 @@ def _brief(c, r, contacts, names, hint, link, performed, completed, *, studio_cl
         **visits,
         "reconfirm": []
         if r["closed_at"]
-        else [slot for slot in data.get("reconfirm", []) if visits.get(slot)],
+        else [
+            slot
+            for slot in data.get("reconfirm", [])
+            if visits.get(slot) and (slot == "receiver" or opening_pending(r))
+        ],
     }
 
 
@@ -505,10 +512,10 @@ def details(c, n):
                     "id": r["id"],
                     "sender": name(c, r["sender"]),
                     "recipient": r["recipient"],
-                    "slot": "receiver" if row["issue_at"] else r["slot"],
+                    "slot": r["slot"] if opening_pending(row) else "receiver",
                 }
                 for r in c.all("SELECT * FROM transfers WHERE booking_id=? AND ended IS NULL", n)
-                if not row["issue_at"] or r["slot"] != "opener"
+                if opening_pending(row) or r["slot"] != "opener"
             ],
             "shortNotice": row["starts"] - row["created"] < 48 * 3600,
             "saturday": any(sc.moscow(t).weekday() == 5 for t in (row["starts"], row["ends"])),

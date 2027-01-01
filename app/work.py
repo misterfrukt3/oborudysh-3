@@ -44,6 +44,18 @@ def submit(c, row, b):
         "submitted_at": c.now,
         "data": {"submittedVersion": row["version"] + 1, "permit": None, "submissionNote": note},
     }
+    if row["kind"] != "equipment":
+        # A missing opening mark must not revive the offer or turn opening into
+        # another future visit. Do not invent an opener or confirm the receiver.
+        c.sql("DELETE FROM schedule_offers WHERE booking_id=?", row["id"])
+        c.sql(
+            "UPDATE transfers SET ended=? WHERE booking_id=? AND slot='opener' AND ended IS NULL",
+            c.now,
+            row["id"],
+        )
+        pending = data(row).get("reconfirm", [])
+        if "opener" in pending:
+            changes["data"]["reconfirm"] = [s for s in pending if s != "opener"]
     receiver = core.assigned(row, "receiver")
     message = f"{core.booking_label(row)}. Автор отправил фото. Нужен приём."
     key = f"work-submit:{row['id']}:{row['version']}"

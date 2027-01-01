@@ -18,7 +18,7 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { addDay, caption, day, kinds, time } from './bookingTypes'
-import { useFilter } from './fields'
+import { openOrderCounter, useFilter } from './fields'
 import { openTeamDigest } from './reports-common'
 import { Back, Button, Loading, Modal, Notice, Tag, useApp, date } from './ui'
 import {
@@ -1004,7 +1004,12 @@ export function Plan({ page, selected, uid }: { page: string; selected?: string;
                 d.extra
                   .filter((x) => x.key.startsWith('count:'))
                   .map((x) => (
-                    <button className="textlink" type="button" onClick={() => go(x.route)} key={x.key}>
+                    <button
+                      className="textlink"
+                      type="button"
+                      onClick={() => openOrderCounter(x.route, go)}
+                      key={x.key}
+                    >
                       {x.text}
                     </button>
                   ))}

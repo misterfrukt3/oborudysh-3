@@ -9,6 +9,12 @@ export function forgetRouteFilters(route: string) {
   for (const key of transient.keys()) if (key.startsWith(route + '.')) transient.delete(key)
 }
 
+// A counter starts a fresh queue. Back from a booking keeps the previous filters.
+export function openOrderCounter(route: string, go: (route: string) => void) {
+  if (route.startsWith('orders/')) forgetRouteFilters(route)
+  go(route)
+}
+
 export function useFilter<T>(key: string, initial: T): [T, Dispatch<SetStateAction<T>>] {
   const [value, set] = useState<T>(() => (transient.has(key) ? (transient.get(key) as T) : initial))
   useEffect(() => {

@@ -62,6 +62,15 @@ def assigned(row, slot):
     return row[slot] or (row["curator"] if row["kind"] == "equipment" else None)
 
 
+def opening_pending(row):
+    """A studio may be submitted with photos without recording who opened it."""
+    return (
+        not row["closed_at"]
+        and not row["issue_at"]
+        and row["status"] in ("pending", "approved", "correction")
+    )
+
+
 def can_return(row, now):
     return not row["closed_at"] and (
         row["status"] in ("issued", "returned", "problem")

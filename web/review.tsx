@@ -62,7 +62,11 @@ function Decision({
   ) {
     incomplete.push('отдел Media BMSTU')
   }
-  const blocked = a.stale || incomplete.length > 0
+  const closed = change ? [] : a.data.org.filter((org) => b.config.disabledOrgs.includes(org))
+  const closedReason = closed.length
+    ? 'Регистрация в «' + closed.join('», «') + '» закрыта. Верни анкету на исправление.'
+    : ''
+  const blocked = a.stale || incomplete.length > 0 || !!closedReason
   const allowed = [
     'last',
     'first',
@@ -146,6 +150,7 @@ function Decision({
   return (
     <div className="stack">
       {a.stale && <Notice tone="error">Исходный профиль изменился. Верни запрос автору для сверки.</Notice>}
+      {closedReason && <Notice tone="error">{closedReason}</Notice>}
       {!!incomplete.length && (
         <Notice tone="error">Верни анкету на исправление. Нужно уточнить {incomplete.join(' и ')}.</Notice>
       )}
@@ -283,7 +288,9 @@ function Decision({
               {check.label('Обновить таблицу')}
             </Button>
             {check.notice}
-            {changedSource ? (
+            {mode === 'approve' && (closedReason || errors.org) ? (
+              <Notice tone="error">{closedReason || errors.org}</Notice>
+            ) : changedSource ? (
               <Notice tone="error">
                 Данные для сверки изменились. Закрой подтверждение и проверь совпадения.
               </Notice>
@@ -291,7 +298,7 @@ function Decision({
               <Notice tone="error">{errors.general}</Notice>
             ) : null}
             <div className="dialog-actions">
-              <Submit disabled={changedSource || check.pending}>
+              <Submit disabled={changedSource || check.pending || (mode === 'approve' && blocked)}>
                 {mode === 'approve'
                   ? change
                     ? 'Применить изменения'
