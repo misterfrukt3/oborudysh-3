@@ -477,7 +477,7 @@ function GearForm({
   if (!data && !shop)
     return (
       <div className="wide stack">
-        <PageTitle title="Техника" back />
+        <PageTitle title="Техника" back share={model && !original ? null : undefined} />
         <Loading error={query.error} retry={query.retry} />
       </div>
     )

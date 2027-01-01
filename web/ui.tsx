@@ -281,15 +281,17 @@ export function PageTitle({
 }: {
   title: string
   back?: boolean
-  share?: string
+  // null reserves the controls row while the server checks access. Keep the
+  // Back button mounted if a response arrives between pointer-down and click.
+  share?: string | null
   children?: ReactNode
 }) {
   return (
     <div className="page-title">
-      {share ? (
+      {share !== undefined ? (
         <div className="row">
           {back ? <Back /> : <span />}
-          <ObjectLink route={share} />
+          {share && <ObjectLink route={share} />}
         </div>
       ) : (
         back && <Back />

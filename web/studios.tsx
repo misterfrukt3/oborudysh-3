@@ -733,12 +733,14 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   const pause = plan?.pauses?.[d.kind]
   useLayoutEffect(() => {
     const target = calendarFocus.current
-    if (!target || !calendar.current || !query.data) return
+    // A cached week is already interactive. Don't move focus away from the
+    // next control when the server later confirms the selected day or hours.
+    if (!target || !calendar.current) return
     const arrow = calendar.current.querySelector<HTMLButtonElement>('[data-week="' + target + '"]:enabled')
     const date = calendar.current.querySelector<HTMLButtonElement>('[data-studio-day][aria-pressed=true]')
     ;(arrow || date)?.focus({ preventScroll: true })
     calendarFocus.current = undefined
-  }, [query.data])
+  }, [d.date, query.data])
   // Only prefill a new, empty form once. Refreshes never replace manual input.
   const suggest = useRef(!original && !prior.current && !next)
   useEffect(() => {
@@ -853,7 +855,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   if (!cfg.data || !rule || !plan)
     return (
       <div className="wide stack">
-        <PageTitle title={'Студия ' + d.kind} back />
+        <PageTitle title={'Студия ' + d.kind} back share={!original && !next ? null : undefined} />
         <Loading
           error={cfg.error || query.error}
           retry={() => {

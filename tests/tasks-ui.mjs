@@ -338,10 +338,34 @@ async function run(browser, engine, width, theme) {
     await click(btn(/Студии 2/))
     await page.getByText('Студии · 2', { exact: true }).waitFor()
     await btn(/Студия 628( ·)? №1/).waitFor()
-    await click(btn(/Студия 626( ·)? №1/))
-    if (width >= 860) await click('Открыть заявку')
-    await page.waitForURL(/#booking\/3$/)
-    await page.getByRole('button', { name: 'Назад', exact: true }).first().click()
+    // Complete the card request between pressing Back and releasing the pointer.
+    // Replacing the button during that interval silently cancels the click.
+    const details = server.url + '/api/v3/rental/booking/3'
+    const gate = Promise.withResolvers()
+    const holdCard = async (route) => {
+      await gate.promise
+      await route.fallback()
+    }
+    await page.route(details, holdCard)
+    try {
+      await click(btn(/Студия 626( ·)? №1/))
+      if (width >= 860) await click('Открыть заявку')
+      await page.waitForURL(/#booking\/3$/)
+      await page.getByRole('heading', { name: 'Заявка', exact: true }).waitFor()
+      assert.equal(await btn('Скопировать ссылку').count(), 0)
+      const box = await btn('Назад').boundingBox()
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+      try {
+        gate.resolve()
+        await page.getByRole('heading', { name: 'Студия 626 №1', exact: true }).waitFor()
+      } finally {
+        await page.mouse.up()
+      }
+    } finally {
+      gate.resolve()
+      await page.unroute(details, holdCard)
+    }
     await page.getByText('Студии · 2', { exact: true }).waitFor()
     assert.equal(await page.getByRole('searchbox').inputValue(), '№1')
     await page.getByRole('searchbox').fill('demo_sonya')

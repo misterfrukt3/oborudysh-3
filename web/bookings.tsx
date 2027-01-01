@@ -1217,8 +1217,8 @@ export default function BookingCard({ id }: { id: number }) {
   const r = info.data
   if (!r)
     return (
-      <div className="narrow stack">
-        <PageTitle title="Заявка" back />
+      <div className="wide stack rent-page">
+        <PageTitle title="Заявка" back share={null} />
         <Loading error={info.error} retry={info.retry} />
       </div>
     )

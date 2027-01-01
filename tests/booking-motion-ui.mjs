@@ -80,11 +80,11 @@ const capture = async (name) => {
     await p.screenshot({ path: process.env.MOTION_SHOTS + '/' + engine + '-' + name + '.png' })
   }
 }
-async function turn(selector, ms) {
+async function turn(selector, ms, advance = () => press('Следующая неделя')) {
   await reset()
   const grid = p.locator(selector).first()
   const height = (await grid.boundingBox()).height
-  await press('Следующая неделя')
+  await advance()
   await event('ob-rent-week-in', ms)
   await event('ob-rent-week-out', ms)
   await p.locator('[data-outgoing][inert][aria-hidden=true]').first().waitFor()
@@ -271,10 +271,35 @@ try {
   const day = p.locator('[data-studio-day="2027-01-19"]')
   await day.press('Enter')
   await event('ob-rent-day-marker', 420)
-  await button('5 часов').press('Enter')
-  await event('rent-duration', 210)
+  // A delayed answer must not steal focus after the user has reached the next arrow.
+  const planPath = site.origin + '/api/v3/planning'
+  const fiveHours = (request) => {
+    if (request.url() !== planPath) return false
+    const { day, start, end } = request.postDataJSON()
+    return day === '2027-01-19' && Date.parse(end) - Date.parse(start) === 5 * 3600000
+  }
+  const gate = Promise.withResolvers()
+  const delayPlan = async (route) => {
+    if (fiveHours(route.request())) await gate.promise
+    await route.fallback()
+  }
+  await p.route(planPath, delayPlan)
+  const arrow = button('Следующая неделя')
+  try {
+    await Promise.all([p.waitForRequest(fiveHours), button('5 часов').press('Enter')])
+    await event('rent-duration', 210)
+    await arrow.focus()
+    const reply = p.waitForResponse((response) => fiveHours(response.request()))
+    gate.resolve()
+    await (await reply).finished()
+    await button('Далее').and(p.locator(':enabled')).waitFor()
+    assert(await arrow.evaluate((el) => document.activeElement === el))
+  } finally {
+    gate.resolve()
+    await p.unroute(planPath, delayPlan)
+  }
   const before = await p.getByLabel('Время · Конец').inputValue()
-  await turn('.studio-week', 520)
+  await turn('.studio-week', 520, () => p.keyboard.press('Enter'))
   assert.equal(await day.getAttribute('aria-pressed'), 'true')
   assert.equal(await p.getByLabel('Время · Конец').inputValue(), before)
   const info = p.locator('.studio-info details summary').first()
