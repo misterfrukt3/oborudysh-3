@@ -97,6 +97,27 @@ async function selectedStage(p, hint) {
   assert.equal(await mark.count(), 0)
   await stage.selectOption('pending')
 }
+// A sample door sign, also available in a clean checkout without local branding.
+async function doorSign(p, room) {
+  const image = await p.evaluate((number) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 640
+    canvas.height = 360
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#e2ddd6'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = number === 626 ? '#452185' : '#145646'
+    ctx.fillRect(110, 67, 420, 226)
+    ctx.fillStyle = '#fff'
+    ctx.textAlign = 'center'
+    ctx.font = 'bold 34px sans-serif'
+    ctx.fillText('СТУДИЯ', 320, 132)
+    ctx.font = 'bold 104px sans-serif'
+    ctx.fillText(String(number), 320, 248)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }, room)
+  return { name: 'studio-' + room + '.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') }
+}
 async function picture(p, file, replace = false) {
   const before = await p.locator('.help-photo img').count()
   const pending = p.waitForEvent('filechooser')
@@ -202,7 +223,7 @@ try {
   await p.getByLabel('Категория', { exact: true }).fill('Студия 626')
   await p.getByLabel('Вопрос', { exact: true }).fill(question)
   await p.getByLabel('Ответ', { exact: true }).fill(answer)
-  await picture(p, 'fixtures/welcome.png')
+  await picture(p, await doorSign(p, 626))
   await p.getByLabel('Подпись к фото').fill(title)
   await sizeLimit(p)
   await press(p, 'Добавить видео')
@@ -249,7 +270,7 @@ try {
   await press(p, /Где вход в студию/)
   assert.equal(await p.getByLabel('Ссылка на видео').inputValue(), video)
   await p.getByRole('img', { name: title }).waitFor()
-  await picture(p, 'fixtures/welcome.png', true)
+  await picture(p, await doorSign(p, 628), true)
   await press(p, 'Убрать материал 2')
   assert.equal(await p.getByLabel('Ссылка на видео').count(), 0)
   const second = await save(p)
