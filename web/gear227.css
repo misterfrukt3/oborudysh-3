@@ -711,6 +711,17 @@
   border-radius: 26px;
   padding: 6px 17px;
 }
+.gear-model .gear-fit .gear-accessory {
+  gap: 6px;
+  padding: 13px;
+  background: var(--bg);
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+}
+.gear-model .gear-fit > .stack {
+  gap: 10px;
+  padding-bottom: 13px;
+}
 .gear-model .gear-when {
   border-top: 0;
 }

@@ -252,6 +252,97 @@ export function CartList({
   )
 }
 
+export function CameraAccessories({
+  cam,
+  models,
+  items,
+  marks,
+  onMarks,
+  change,
+}: {
+  cam: Model
+  models: Model[]
+  items: Items
+  marks: Set<string>
+  onMarks: (marks: string[]) => void
+  change?: (k: string, n: number) => void
+}) {
+  return (
+    <>
+      {(['lens', 'battery'] as const).map((type) => {
+        const lens = type === 'lens',
+          label = lens ? 'Объектив' : 'Аккумулятор',
+          key = lens ? 'mount' : 'battery'
+        const included = lens ? cam.lensIncluded : cam.batteryIncluded
+        const target = cam[key]
+        const fits = models.filter((m) => m.kind === type && target && m[key] === target)
+        const selected = models.filter((m) => m.kind === type && items[m.id])
+        const match = fits.some((m) => items[m.id])
+        const unknown = !target || selected.some((m) => !m[key])
+        const mark = type + ':' + cam.id
+        const own = marks.has(mark)
+        const state = included
+          ? 'Входит в комплект'
+          : match
+            ? 'Подходит'
+            : own
+              ? 'Есть своё'
+              : unknown
+                ? 'Нет данных о совместимости'
+                : selected.length
+                  ? 'Крепление или тип не подходит'
+                  : 'Подбери ' + target
+        if (change && included && !own) return <small key={type}>{label} уже входит в комплект</small>
+        return (
+          <div key={type} className="stack tight gear-accessory">
+            {change ? (
+              <small>
+                {label} · {state}
+              </small>
+            ) : (
+              <>
+                <b>
+                  {lens ? 'Объектив' : 'Питание'}
+                  {target && ' · ' + target}
+                </b>
+                <small>
+                  {!included && !match && !unknown && !selected.length ? 'В комплект не входит' : state}
+                </small>
+              </>
+            )}
+            {(own || (!match && !included)) && (
+              <div className="chips">
+                <button
+                  type="button"
+                  aria-label={'Есть своё · ' + cam.name + ' · ' + label}
+                  aria-pressed={own}
+                  onClick={() => onMarks(own ? [...marks].filter((t) => t !== mark) : [...marks, mark])}
+                >
+                  {own && <Check size={16} aria-hidden="true" />}
+                  Есть своё
+                </button>
+                {change &&
+                  !own &&
+                  fits.map((m) => (
+                    <button
+                      type="button"
+                      key={m.id}
+                      disabled={!m.allowed || m.available < 1}
+                      onClick={() => change(String(m.id), 1)}
+                    >
+                      <Plus size={16} />
+                      {m.name}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
 export function Compatibility({
   models,
   d,
@@ -291,63 +382,14 @@ export function Compatibility({
       {cameras.map((cam) => (
         <div className="stack tight" key={cam.id}>
           <b>{cam.name}</b>
-          {(['lens', 'battery'] as const).map((type) => {
-            const lens = type === 'lens',
-              label = lens ? 'Объектив' : 'Аккумулятор',
-              key = lens ? 'mount' : 'battery'
-            if (lens ? cam.lensIncluded : cam.batteryIncluded)
-              return <small key={type}>{label} уже входит в комплект</small>
-            const target = cam[key]
-            const fits = models.filter((m) => m.kind === type && target && m[key] === target)
-            const selected = models.filter((m) => m.kind === type && d.items[m.id])
-            const match = fits.some((m) => d.items[m.id])
-            const unknown = !target || selected.some((m) => !m[key])
-            const mark = type + ':' + cam.id
-            const own = marks.has(mark)
-            return (
-              <div key={type} className="stack tight">
-                <small>
-                  {label} ·{' '}
-                  {match
-                    ? 'Подходит'
-                    : own
-                      ? 'Есть своё'
-                      : unknown
-                        ? 'Нет данных о совместимости'
-                        : selected.length
-                          ? 'Крепление или тип не подходит'
-                          : 'Подбери ' + target}
-                </small>
-                {!match && (
-                  <div className="chips">
-                    <button
-                      type="button"
-                      aria-label={'Есть своё · ' + cam.name + ' · ' + label}
-                      aria-pressed={own}
-                      onClick={() =>
-                        patch({ own: own ? [...marks].filter((t) => t !== mark) : [...marks, mark] })
-                      }
-                    >
-                      {own && <Check size={16} aria-hidden="true" />}
-                      Есть своё
-                    </button>
-                    {!own &&
-                      fits.map((m) => (
-                        <button
-                          type="button"
-                          key={m.id}
-                          disabled={!m.allowed || m.available < 1}
-                          onClick={() => change(String(m.id), 1)}
-                        >
-                          <Plus size={16} />
-                          {m.name}
-                        </button>
-                      ))}
-                  </div>
-                )}
-              </div>
-            )
-          })}
+          <CameraAccessories
+            cam={cam}
+            items={d.items}
+            models={models}
+            marks={marks}
+            onMarks={(own) => patch({ own })}
+            change={change}
+          />
         </div>
       ))}
       <small>Подсказки не препятствуют отправке.</small>

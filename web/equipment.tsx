@@ -30,11 +30,19 @@ import {
   qty,
 } from './bookingTypes'
 import { TextField, useFilter } from './fields'
-import { Availability, CartList, Compatibility, KitList, Quantity, SaveKit } from './gearParts'
+import {
+  Availability,
+  CameraAccessories,
+  CartList,
+  Compatibility,
+  KitList,
+  Quantity,
+  SaveKit,
+} from './gearParts'
 import { command } from './api'
 import { GearPeriod, ModelHours, periodProblem, validGearPeriod, useGearCalendar } from './gearPeriod'
 import { useCart } from './cart'
-import { retainedMarks } from './own'
+import { cameraMarks, retainedMarks } from './own'
 import {
   EventFields,
   firstCell,
@@ -167,6 +175,11 @@ function GearForm({
   const [highlight, highlightModel] = useState<number>()
   const model = page.startsWith('model/') ? Number(page.split('/')[1]) : undefined
   const selected = model || highlight
+  // A personal lens on an unselected camera is only a preview. Persist the
+  // marks together with the camera, never as a detached draft or a reservation.
+  const [previewOwn, previewAccessories] = useState<string[]>()
+  const modelInCart = !!(model && d.items[model])
+  useEffect(() => previewAccessories(undefined), [selected, modelInCart])
   const calendar = page === 'gear-time' || page === 'gear-cart' || !!model
   const requested = page === 'kits' && kitRange ? kitRange : d
   const common = {
@@ -183,9 +196,8 @@ function GearForm({
     category: cat,
   }
   const query = usePlanning<GearPlan>({
-    ...(page === 'catalog'
-      ? catalog
-      : { ...common, view: page === 'kits' ? 'kits' : model ? undefined : 'cart' }),
+    // The catalog summary omits mounts and batteries of the other selected models.
+    ...(page === 'catalog' ? catalog : { ...common, view: page === 'kits' ? 'kits' : 'cart' }),
     items: { ...d.items, ...(selected && !d.items[selected] ? { [selected]: 1 } : {}) },
     ...(calendar ? { month: firstCell(month), model: selected } : {}),
   })
@@ -263,6 +275,12 @@ function GearForm({
     if (n > 0) {
       items[k] = n
       if (removed?.id === k) undo(undefined)
+      if (model === Number(k) && !d.items[k] && previewOwn?.length) {
+        const own = [...retainedMarks(d.own, d.items, items, models), ...previewOwn]
+        previewAccessories(undefined)
+        patch({ items, own })
+        return
+      }
     } else {
       if (items[k])
         undo({ id: k, count: items[k], name: models.find((x) => String(x.id) === k)?.name || 'Позиция' })
@@ -1146,21 +1164,45 @@ function GearForm({
                     <p>{active.contents}</p>
                   </div>
                 </details>
-                {(active.mount || active.battery) && (
-                  <details className="gear-fold">
+                {(active.mount || active.battery || active.kind === 'camera') && (
+                  <details className="gear-fold gear-fit" key={active.id}>
                     <summary>
                       Совместимость
                       <ChevronDown size={18} />
                     </summary>
                     <div className="stack tight">
-                      {active.mount && <p>Байонет · {active.mount}</p>}
-                      {active.battery && <p>Аккумулятор · {active.battery}</p>}
-                      {active.kind === 'camera' && (
-                        <p>
-                          {active.batteryIncluded
-                            ? 'Аккумулятор входит в комплект.'
-                            : 'Аккумулятор нужен отдельно.'}
-                        </p>
+                      {active.kind === 'camera' && active.allowed ? (
+                        <>
+                          <CameraAccessories
+                            cam={active}
+                            models={models}
+                            items={d.items}
+                            marks={
+                              modelInCart
+                                ? cameraMarks(
+                                    d.own,
+                                    models.filter((m) => m.kind === 'camera' && d.items[m.id]),
+                                  )
+                                : new Set(previewOwn)
+                            }
+                            onMarks={(own) => (modelInCart ? patch({ own }) : previewAccessories(own))}
+                          />
+                          {!modelInCart && !!previewOwn?.length && (
+                            <small>Сохраним выбор, когда добавишь камеру в корзину.</small>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {active.mount && <p>Байонет · {active.mount}</p>}
+                          {active.battery && <p>Аккумулятор · {active.battery}</p>}
+                          {active.kind === 'camera' && (
+                            <p>
+                              {active.batteryIncluded
+                                ? 'Аккумулятор входит в комплект.'
+                                : 'Аккумулятор нужен отдельно.'}
+                            </p>
+                          )}
+                        </>
                       )}
                     </div>
                   </details>
