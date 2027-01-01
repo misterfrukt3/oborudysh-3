@@ -168,9 +168,88 @@ async function occupiedStudio() {
   await p.close()
 }
 
+// A room may be blocked while a responsible employee is confirming the old time.
+// The proposed room can also change its hours before the author decides.
+async function closedStudio() {
+  const day = '2027-01-20'
+  const stamp = (time) => day + 'T' + time + ':00+03:00'
+  const original = { kind: '626', start: stamp('10:00'), end: stamp('11:00') }
+  const proposed = { kind: '628', start: stamp('11:30'), end: stamp('12:30') }
+  const confirmed = await change(senior, await order(member, original), 'approve_take')
+  const r = await propose(senior, confirmed, proposed)
+  const [staff, author] = await Promise.all([open('senior', r), open('member', r)])
+  const keep = 'Оставить исходное время'
+  const accept = button(author, 'Принять время')
+  await accept.waitFor()
+  const calendar = author.getByText('В календарь', { exact: true })
+  await calendar.waitFor()
+  await hit(calendar)
+  await author.getByText(/Запись разовая/).waitFor()
+  const transfer = await open('member', r)
+  await hit(button(transfer, 'Передача и возврат'))
+  await transfer.getByText(/Снимки можно отправить с начала брони/).waitFor()
+  await hit(button(staff, keep))
+  const popup = staff.getByRole('dialog')
+  await button(popup, keep).waitFor()
+  const reason = 'Учебная закрытая подготовка'
+  await senior('rental/blocks', { room: '626', start: original.start, end: original.end, reason })
+  await popup.getByText(/Студия закрыта на это время/).waitFor()
+  assert(await button(popup, keep).isDisabled())
+  await hit(button(popup, 'Назад'))
+  await popup.waitFor({ state: 'hidden' })
+  assert.equal(await button(staff, keep).count(), 0)
+  await author.getByText(/На выбранное время студия закрыта/).waitFor()
+  for (const page of [author, staff, transfer])
+    await page.getByText('Студия закрыта', { exact: true }).first().waitFor()
+  for (const page of [author, staff]) {
+    assert.equal(await page.getByText('В календарь', { exact: true }).count(), 0)
+    assert.equal(await button(page, 'Передача и возврат').count(), 0)
+    assert.equal(await button(page, 'Выдача и приём').count(), 0)
+    await page.getByText(/старая запись не обновится сама/).waitFor()
+    await fit(page)
+  }
+  assert.equal(await transfer.getByText(/Снимки можно отправить с начала брони/).count(), 0)
+  assert(!(await transfer.locator('body').innerText()).includes(reason))
+  await hit(button(transfer, 'К брони'))
+  await transfer.getByText('Студия закрыта', { exact: true }).first().waitFor()
+  await transfer.close()
+  assert(!(await author.locator('body').innerText()).includes(reason))
+  assert.equal((await member(route(r))).version, r.version)
+
+  const schedule = await senior('rental/config')
+  schedule.data['628'].exceptions[day] = { open: '13:00–21:30' }
+  await senior('rental/config', { data: schedule.data, version: schedule.version }, 'PUT')
+  const denied = author.waitForResponse(
+    (res) => res.url().endsWith('/' + route(r)) && res.request().method() === 'POST',
+  )
+  await hit(accept)
+  assert.equal((await denied).status(), 422)
+  await author.getByText('Другие окна той же длительности').waitFor()
+  await author.getByText(/Это окно тоже недоступно/).waitFor()
+  assert.doesNotMatch(await author.locator('body').innerText(), /Исходная бронь сохранена/)
+  const choice = author.getByRole('button', { name: /Студия 628 .*13:00 – 14:00/ })
+  await hit(choice)
+  const dialog = author.getByRole('dialog')
+  await dialog.getByText(/Исходное время недоступно/).waitFor()
+  assert.equal((await member(route(r))).version, r.version)
+  await fit(author)
+  await hit(button(dialog, 'Отправить на согласование'))
+  await dialog.waitFor({ state: 'hidden' })
+  await author.getByText('На повторном согласовании', { exact: true }).first().waitFor()
+  const after = await member(route(r))
+  assert.equal(after.status, 'pending')
+  assert.equal(after.kind, '628')
+  assert.equal(after.originalStudioClosed, false)
+  assert.equal(after.offer, null)
+  assert.equal(Date.parse(after.start), Date.parse(stamp('13:00')))
+  await Promise.all([staff.close(), author.close()])
+  console.log(engine, '· закрыли 626, поменяли часы 628, автор выбрал новое время · OK')
+}
+
 try {
   await keepAndDelegate()
   await occupiedStudio()
+  await closedStudio()
   assert.deepEqual(errors, [])
   console.log(engine, '· исходное время, передача приёма, два конфликта студии и новая проверка · OK')
 } finally {

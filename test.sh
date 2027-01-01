@@ -37,6 +37,7 @@ function ob3_run_server_tests() {
 function ob3_run_bridge_tests() {
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite telegram-ui
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-try-ui
+  AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-offline-ui
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-roles-ui
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-roles-race
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-equipment-ui
@@ -57,11 +58,14 @@ function ob3_run_foundation_tests() {
 function ob3_run_rental_tests() {
   node tests/rental-ui.mjs
   .venv/bin/python -m tools.browser_suite kits-ui
+  .venv/bin/python -m tools.browser_suite kit-refresh-ui
+  .venv/bin/python -m tools.browser_suite own-ui
   .venv/bin/python -m tools.browser_suite clock-ui
   .venv/bin/python -m tools.browser_suite dates-ui
   .venv/bin/python -m tools.browser_suite schedule-ui
   .venv/bin/python -m tools.browser_suite studio-refresh-ui
   .venv/bin/python -m tools.browser_suite booking-offers-ui
+  .venv/bin/python -m tools.browser_suite visit-actions-ui
   .venv/bin/python -m tools.browser_suite time-rollover-ui
   .venv/bin/python -m tools.browser_suite gear-refresh-ui
   .venv/bin/python -m tools.browser_suite recipient-ui

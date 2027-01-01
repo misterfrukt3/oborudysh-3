@@ -8,6 +8,7 @@ from . import schedule as sc
 from .booking_core import assigned, booking, booking_label, commit, key, name, notice, record
 from .common import (
     OTHER,
+    Problem,
     bad,
     conflict,
     deny,
@@ -192,6 +193,10 @@ def keep_time(c, row, b, rights):
         conflict("Срок брони истёк. Проверь время.")
     if not can_keep_time(c, row, proposal, rights):
         deny()
+    if sc.closed_studio_bookings(c, [row]):
+        raise Problem(
+            409, "OCCUPIED", "На исходное время студия закрыта. Предложение переноса остаётся."
+        )
     check_reserved(c, row)
     c.sql("DELETE FROM schedule_offers WHERE booking_id=?", row["id"])
     decision = "Согласование сохранено." if row["status"] == "approved" else "Заявка ждёт согласования."
@@ -455,8 +460,9 @@ def edit(c, row, b, *, accepted=None):
         changes["purpose"] = purpose
         changes["items"] = items
         if "own" in b:
-            cart.check_gear(c, {"items": items, "own": b["own"]})
-            update["own"] = b["own"]
+            selection = {"items": items, "own": b["own"]}
+            cart.check_gear(c, selection)
+            update["own"] = selection["own"]
         added = any(q > old.get(m, 0) for m, q in items.items())
     else:
         update = extras(c, {**data, **b}, kind)
@@ -661,6 +667,12 @@ def act(c, n, b):
         if not isinstance(b.get("options"), list) or not 1 <= len(b["options"]) <= 10:
             bad()
         options = [check_option(c, row, o) for o in b["options"]]
+        if gear:
+            hint = "Исходный резерв сохранён."
+        elif sc.closed_studio_bookings(c, [row]):
+            hint = "На исходное время студия закрыта. Выбери другой вариант или напиши в чат брони."
+        else:
+            hint = "Проверь доступность студии и варианты переноса в карточке брони."
         c.sql(
             "INSERT OR REPLACE INTO schedule_offers VALUES(?,?,?,?,?)",
             row["id"],
@@ -674,7 +686,7 @@ def act(c, n, b):
             row,
             "Предложен перенос",
             detail={"options": options, "reason": reason},
-            message=f"Предложили другое время. {reason} Исходный резерв сохранён.",
+            message=f"Предложили другое время. {reason} {hint}",
         )
     if action in ("approve", "approve_take"):
         only(b, "action", "version", *(("scheduleAck",) if action == "approve_take" else ()))

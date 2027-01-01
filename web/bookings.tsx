@@ -365,18 +365,29 @@ function BookingDialog({
       ? assignmentSlot(staff?.assignment, slot)
       : undefined
   const changed = version !== r.version
+  const closedTime = r.originalStudioClosed && ['approve', 'approve_take', 'keep_time'].includes(action)
   const winner =
     changed && r.status === 'approved' && ['approve', 'approve_take'].includes(action)
       ? staff?.history.find((event) => event.detail.approved && event.version > version)?.actor
       : null
   const pending = scheduling && !check
   const actionLabel = action === 'answer_transfer' && slot !== 'both' ? 'Принять визит' : labels[action]
+  const release = action === 'release'
+  const selected = (['opener', 'receiver'] as const).filter((visit) => slot === 'both' || slot === visit)
+  const remaining = slot === 'opener' ? 'receiver' : 'opener'
+  const firstVisit = r.kind === 'equipment' ? 'выдачу' : 'открытие'
+  const scope = slot === 'both' ? 'оба визита' : slot === 'receiver' ? 'приём' : firstVisit
+  const heading = release ? 'Освободить ' + scope : actionLabel
+  const unchanged = () => {
+    if (r.issued) return r.kind === 'equipment' ? 'Техника уже выдана.' : 'Студия уже открыта.'
+    const visit = titleSlot(r.kind, remaining)
+    if (staff?.[remaining] === b.me.id) return visit + ' остаётся за тобой.'
+    return r[remaining]
+      ? visit + ' без изменений · ' + r[remaining]
+      : visit + ' остаётся без ответственного.'
+  }
   const label =
-    check?.warning && action !== 'transfer'
-      ? other
-        ? 'Назначить всё равно'
-        : 'Взять всё равно'
-      : actionLabel
+    check?.warning && action !== 'transfer' ? (other ? 'Назначить всё равно' : 'Взять всё равно') : heading
   const reasonRequired = ['propose', 'correct', 'decline', 'cancel_staff'].includes(action)
   const [err, warning] = useState('')
   const suggestions = action === 'propose'
@@ -411,13 +422,29 @@ function BookingDialog({
   const cancel = action.startsWith('cancel')
   return (
     <Modal
-      title={actionLabel + ' · ' + kinds[r.kind] + ' №' + r.displayNo + '?'}
+      title={heading + ' · ' + kinds[r.kind] + ' №' + r.displayNo + '?'}
       close={() => !busy && close()}
     >
       <b>{r.title}</b>
-      <p>{period(r)}</p>
+      {release ? (
+        <>
+          {selected.map((visit) => (
+            <div className="subcard stack tight" key={visit}>
+              <b>{titleSlot(r.kind, visit)}</b>
+              <span>{date(visit === 'opener' ? r.start : r.end, true)}</span>
+            </div>
+          ))}
+          <Notice>
+            {slot === 'both' ? 'Оба визита вернутся в очередь.' : 'Визит вернётся в очередь.'}{' '}
+            {r.approved ? 'Бронь и согласование сохранятся.' : 'Бронь сохранится.'}
+          </Notice>
+          {slot !== 'both' && <p>{unchanged()}</p>}
+        </>
+      ) : (
+        <p>{period(r)}</p>
+      )}
       {['transfer', 'answer_transfer'].includes(action) && <b>{visitNames(r, slot)}</b>}
-      {action === 'keep_time' && (
+      {action === 'keep_time' && !closedTime && (
         <Notice>
           Подтверди, что вы с автором договорились оставить это время. Предложение переноса закроется, бронь
           и назначения сохранятся.{' '}
@@ -458,7 +485,11 @@ function BookingDialog({
       )}
       {suggestions && (
         <>
-          <Notice>До принятия нового времени исходный резерв остаётся за автором.</Notice>
+          {r.originalStudioClosed ? (
+            <Notice tone="error">В это время студия закрыта. Предложи другое время или помещение.</Notice>
+          ) : (
+            <Notice>До принятия нового времени исходный резерв остаётся за автором.</Notice>
+          )}
           {options.map((option, i) => {
             const patch = (patch: Partial<Period & { kind: Kind }>) =>
               change(options.map((v, k) => (k === i ? { ...v, ...patch } : v)))
@@ -524,7 +555,11 @@ function BookingDialog({
       )}
       {check && <AssignmentPreview check={check} other={other} invite={action === 'transfer'} />}
       {other && !check && <Loading error={proposed.error} retry={proposed.retry} />}
-      {changed ? (
+      {closedTime ? (
+        <Notice tone="error">
+          Студия закрыта на это время. Вернись в карточку и обсуди с автором перенос.
+        </Notice>
+      ) : changed ? (
         <Notice tone="error">
           {winner
             ? 'Заявка уже согласована. Решение принял сотрудник «' + winner + '».'
@@ -537,7 +572,7 @@ function BookingDialog({
         {cancel ? 'Оставить' : 'Назад'}
       </Button>
       <Button
-        disabled={busy || pending || changed}
+        disabled={busy || pending || changed || closedTime}
         kind={cancel || action === 'decline' ? 'danger' : 'primary'}
         onClick={() => void submit()}
       >
@@ -652,7 +687,7 @@ function TeamActions({
         {s.saturday && <Tag>Суббота</Tag>}
         {r.needs.includes('Помощь Media Tech') && <Tag>Помощь Media Tech</Tag>}
       </div>
-      {s.canDecide && r.status === 'pending' && !r.offer && (
+      {s.canDecide && r.status === 'pending' && !r.offer && !r.originalStudioClosed && (
         <>
           <Button onClick={() => open('approve')}>Согласовать</Button>
           {unassigned && (
@@ -692,10 +727,10 @@ function TeamActions({
               Назначить куратора
             </Button>
           )}
-          {s.curator === b.me.id && (
+          {!r.issued && s.curator === b.me.id && (
             <div className="chips">
               <button onClick={() => open('transfer')}>Передать коллеге</button>
-              <button onClick={() => open('release')}>Освободить</button>
+              <button onClick={() => open('release')}>Освободить оба визита</button>
             </div>
           )}
           {(['opener', 'receiver'] as Visit[])
@@ -706,24 +741,27 @@ function TeamActions({
                   {titleSlot(r.kind, slot)} ·{' '}
                   {slot === 'opener' ? r.opener || 'Свободно' : r.receiver || 'Свободно'}
                 </h3>
+                <small>{date(slot === 'opener' ? r.start : r.end)}</small>
+                {r.reconfirm.includes(slot) && (
+                  <p>{s[slot] === b.me.id ? 'Подтверди время визита.' : 'Ждём подтверждения времени.'}</p>
+                )}
                 {s[slot] === b.me.id && r.reconfirm.includes(slot) && (
-                  <>
-                    <p>Подтверди новое время.</p>
-                    <div className="chips">
-                      <button disabled={busy} onClick={() => open('confirm', slot)}>
-                        Подтверждаю
-                      </button>
-                      <button disabled={busy} onClick={() => void act('confirm', { slot, accept: false })}>
-                        Не могу
-                      </button>
-                    </div>
-                  </>
+                  <div className="chips">
+                    <button disabled={busy} onClick={() => open('confirm', slot)}>
+                      Подтверждаю
+                    </button>
+                    <button disabled={busy} onClick={() => void act('confirm', { slot, accept: false })}>
+                      Не могу
+                    </button>
+                  </div>
                 )}
                 <div className="chips">
                   {s[slot] === b.me.id && (
                     <>
                       <button onClick={() => open('transfer', slot)}>Передать</button>
-                      <button onClick={() => open('release', slot)}>Освободить</button>
+                      <button onClick={() => open('release', slot)}>
+                        Освободить {slot === 'receiver' ? 'приём' : gear ? 'выдачу' : 'открытие'}
+                      </button>
                     </>
                   )}
                   {!s[slot] && ['approved', 'issued', 'returned', 'problem'].includes(r.status) && (
@@ -896,7 +934,9 @@ function OfferOption({
             <Notice>
               {plan && !plan.error && !checking
                 ? 'Предложенное время снова свободно.'
-                : 'Это окно уже недоступно. Исходная бронь сохранена.'}
+                : r.originalStudioClosed
+                  ? 'Это окно тоже недоступно. Выбери другое время или обсуди перенос в чате.'
+                  : 'Это окно уже недоступно. Исходная бронь сохранена.'}
             </Notice>
           )}
           {checking ? (
@@ -942,7 +982,10 @@ function OfferOption({
               </b>
               {!!missing.length && <p>Без опций · {missing.join(', ')}</p>}
               <Notice>
-                После переноса потребуется согласование. До сохранения за тобой остаётся исходная бронь.
+                После переноса потребуется согласование.{' '}
+                {r.originalStudioClosed
+                  ? 'Исходное время недоступно.'
+                  : 'До сохранения за тобой остаётся исходная бронь.'}
                 {!!r.links.length && ' Проверь сроки связанной техники отдельно.'}
               </Notice>
               {!checking && !current && (
@@ -1062,7 +1105,8 @@ export default function BookingCard({ id }: { id: number }) {
       { action, version: dialog?.version ?? r.version, ...opts },
       {
         onError: (e) => {
-          if (e.code === 'OCCUPIED' && onOccupied) {
+          const hoursChanged = !gear && e.code === 'FIELDS' && (e.fields.start || e.fields.end)
+          if (onOccupied && (e.code === 'OCCUPIED' || hoursChanged)) {
             warn('')
             onOccupied()
           } else {
@@ -1081,11 +1125,17 @@ export default function BookingCard({ id }: { id: number }) {
     return false
   }
   const reference = kinds[r.kind] + ' №' + r.displayNo
-  const waiting = r.label === 'Ожидает согласования'
+  const unavailable = r.originalStudioClosed && r.status !== 'correction'
+  const statusText = unavailable ? 'Студия закрыта' : r.label
+  const waiting = statusText === 'Ожидает согласования'
   const caution = r.action || r.status === 'correction' || r.reconfirm.length > 0
-  const problem = r.urgent || r.status === 'problem'
+  const problem = r.originalStudioClosed || r.urgent || r.status === 'problem'
   const label = (
-    <Tag tone={r.status === 'approved' || r.status === 'closed' ? 'good' : 'accent'}>{r.label}</Tag>
+    <Tag
+      tone={unavailable ? 'negative' : r.status === 'approved' || r.status === 'closed' ? 'good' : 'accent'}
+    >
+      {statusText}
+    </Tag>
   )
   const actions = (
     <>
@@ -1117,10 +1167,14 @@ export default function BookingCard({ id }: { id: number }) {
           <p>{r.next}</p>
         </div>
       ) : (
-        <Notice tone={r.approved ? 'success' : 'info'}>{r.next}</Notice>
+        <Notice tone={r.originalStudioClosed ? 'error' : r.approved ? 'success' : 'info'}>{r.next}</Notice>
       )}
       {r.reason && !r.closed && <ReadMore text={r.reason} />}
-      {r.approved && <small>Согласована {date(r.approved)}</small>}
+      {r.approved && (
+        <small>
+          {unavailable ? 'Ранее согласована' : 'Согласована'} {date(r.approved)}
+        </small>
+      )}
       {!r.closed &&
         (['opener', 'receiver'] as const).map((slot) => {
           const contact = slot === 'opener' ? r.opening : r.receiving
@@ -1173,6 +1227,7 @@ export default function BookingCard({ id }: { id: number }) {
         </Button>
       )}
       {!r.closed &&
+        (!r.originalStudioClosed || r.canReturn) &&
         !(r.offer && gear && r.status === 'approved') &&
         ['issued', 'approved', 'returned', 'problem'].includes(r.status) && (
           <Button arrow onClick={() => go('work/' + id)}>
@@ -1192,7 +1247,10 @@ export default function BookingCard({ id }: { id: number }) {
         <MessageCircle size={18} />
         Чат заявки {counts?.bookings?.[r.number] ? '· ' + counts.bookings[r.number] : ''}
       </Button>
-      {r.approved && !r.closed && <CalendarLinks r={r} />}
+      {r.approved && !r.closed && !r.originalStudioClosed && <CalendarLinks r={r} />}
+      {r.approved && r.originalStudioClosed && (
+        <small>Если добавлял съёмку в календарь, старая запись не обновится сама.</small>
+      )}
       {r.status === 'cancelled' && (
         <Notice>Если добавлял бронь в календарь, удали сохранённую запись вручную.</Notice>
       )}
@@ -1219,7 +1277,10 @@ export default function BookingCard({ id }: { id: number }) {
     </>
   )
   return (
-    <div className={'wide stack rent-page' + (r.mine ? ' bk-detail' : '')}>
+    <div
+      className={'wide stack rent-page' + (r.mine ? ' bk-detail' : '')}
+      data-step={`booking-${r.status}-${r.version}`}
+    >
       <PageTitle title={r.mine ? 'Моя бронь' : reference} back share={'booking/' + id}>
         {!r.mine && label}
       </PageTitle>
@@ -1242,7 +1303,7 @@ export default function BookingCard({ id }: { id: number }) {
                             : 'accent'
                   }
                 >
-                  {waiting ? 'На проверке' : r.label}
+                  {waiting ? 'На проверке' : statusText}
                 </Tag>
               </div>
             )}

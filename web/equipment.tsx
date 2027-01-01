@@ -33,6 +33,7 @@ import { Availability, CartList, Compatibility, KitList, Quantity, SaveKit } fro
 import { command } from './api'
 import { GearPeriod, periodProblem, validGearPeriod, useGearCalendar } from './gearPeriod'
 import { useCart } from './cart'
+import { retainedMarks } from './own'
 import {
   EventFields,
   firstCell,
@@ -216,7 +217,11 @@ function GearForm({
     (!query.pending && data?.code === 'SCHEDULE')
   const showDates = cartEditing || !validTime || bad || (!!data?.error && !pause)
   const patch = (v: Partial<Cart>) => {
-    state.change(v)
+    state.change(
+      v.items && !v.own && d.own?.length
+        ? { ...v, own: retainedMarks(d.own, d.items, v.items, models) }
+        : v,
+    )
     errors({})
     warn('')
   }
@@ -793,7 +798,7 @@ function GearForm({
               </div>
               <Compatibility collapsible models={models} d={d} change={add} patch={patch} />
             </div>
-            <div className="panel stack gear-basket-time">
+            <div className="panel stack gear-basket-time" aria-busy={query.pending}>
               <div className="row">
                 <h2>Срок выдачи</h2>
                 <small>МСК</small>
@@ -803,7 +808,7 @@ function GearForm({
                   calendar={dates}
                   plan={data}
                   showPause={false}
-                  pending={query.pending}
+                  pending={checkingSelection}
                   error={query.error}
                   errors={errs}
                   bad={bad}
@@ -836,13 +841,19 @@ function GearForm({
                 </Button>
               )}
               {responsibility}
-              {bad && !query.pending && (
+              {bad && !checkingSelection && (
                 <Notice tone="error">Часть техники недоступна. Остальные позиции сохранены.</Notice>
               )}
               {status}
               <Button
                 disabled={
-                  !!pause || !amount || !validTime || bad || !!data.error || !!query.error || query.pending
+                  !!pause ||
+                  !amount ||
+                  !validTime ||
+                  bad ||
+                  !!data.error ||
+                  !!query.error ||
+                  checkingSelection
                 }
                 onClick={() => next(page)}
                 arrow
@@ -889,6 +900,7 @@ function GearForm({
               exclude={original?.number}
               shortageFor={shortageFor}
               pending={query.pending || !!query.error}
+              retryStock={query.retry}
               d={kitRange ? { ...d, ...kitRange } : d}
               choosePeriod={setKitRange}
               previewPeriod={kitRange}

@@ -264,7 +264,7 @@ def offer_card(c, proposal):
         result = []
         for mid, qty in items.items():
             m = c.one(
-                """SELECT name,photo,kind,mount,battery,lens_included AS lensIncluded,
+                """SELECT id,name,photo,kind,mount,battery,lens_included AS lensIncluded,
                     battery_included AS batteryIncluded FROM models WHERE id=?""",
                 int(mid),
             )
@@ -314,6 +314,7 @@ def detail(c, row):
         "kind": row["kind"],
         "status": row["status"],
         "title": row["title"],
+        "originalStudioClosed": bool(schedule.closed_studio_bookings(c, [row])),
         "owner": c.uid == row["user_id"],
         "holder": person(c, row["user_id"]),
         "admin": user["admin"],
@@ -332,7 +333,7 @@ def detail(c, row):
         "submitted": iso(row["submitted_at"]),
         "received": iso(d.get("receivedAt")),
         "needs": d.get("needs", []),
-        "own": d.get("own", []),
+        "own": core.camera_accessories(c, json.loads(row["items"]), d["own"]) if d.get("own") else [],
         "responsible": person(c, core.assigned(row, "receiver")),
         "openerName": person(c, d.get("actualOpener") or row["opener"]),
         "reviewPending": bool(

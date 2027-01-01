@@ -227,6 +227,8 @@ def allowed(c, row, action):
         if action in ("withdraw", "refuse"):
             return
         if c.one("SELECT 1 FROM schedule_offers WHERE booking_id=?", row["id"]):
+            if action == "open":
+                conflict("Сначала обсуди с автором перенос в карточке брони.")
             conflict("В карточке заявки согласуйте перенос или договоритесь оставить исходное время.")
         if d.get("reconfirm"):
             conflict("Сначала подтвердите назначения на новое время.")

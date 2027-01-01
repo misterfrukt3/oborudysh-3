@@ -4,7 +4,7 @@ import json
 import re
 
 from .access import maintenance, rights, staff_ids
-from .common import conflict, deny, hidden, packed
+from .common import bad, conflict, deny, hidden, packed
 
 
 def key(value):
@@ -280,6 +280,38 @@ def record(c, row, event, details):
     return {"number": row["id"], "version": row["version"]}
 
 
+def camera_accessories(c, items, own, *, strict=False):
+    """Resolve legacy marks against the original basket, never the proposed replacement."""
+    error = "Уточни, для какой камеры у тебя есть свой объектив или аккумулятор."
+    if not isinstance(own, list):
+        if strict:
+            bad(error)
+        return []
+    if not own:
+        return []
+    if strict and len(own) > 2 * len(items):
+        bad(error)
+    cameras = [
+        str(row["id"])
+        for row in c.all(
+            """SELECT id FROM models WHERE kind='camera'
+               AND id IN (SELECT CAST(key AS INTEGER) FROM json_each(?))""",
+            packed(items),
+        )
+    ]
+    valid = {f"{kind}:{mid}" for mid in cameras for kind in ("lens", "battery")}
+    result = []
+    for mark in own:
+        if mark in ("lens", "battery") and len(cameras) == 1:
+            mark = f"{mark}:{cameras[0]}"
+        if isinstance(mark, str) and mark in valid:
+            result.append(mark)
+            valid.remove(mark)
+        elif strict:
+            bad(error)
+    return result
+
+
 def commit(c, row, event, *, changes=None, detail=None, message=None):
     fields = dict(changes or {})
     if fields.keys() - set(row.keys()) or fields.keys() & {
@@ -294,6 +326,14 @@ def commit(c, row, event, *, changes=None, detail=None, message=None):
         "updated",
     }:
         raise ValueError("Недопустимое изменение брони")
+    if "items" in fields and row["kind"] == "equipment" and not row["issue_at"]:
+        # Edits without a new choice, an accepted replacement and the issue checklist
+        # must not transfer a mark to another model. Returns only reduce the live balance.
+        original = json.loads(row["data"]).get("own")
+        if original and "own" not in fields.get("data", {}):
+            marks = camera_accessories(c, json.loads(row["items"]), original)
+            kept = [mark for mark in marks if mark.split(":")[1] in fields["items"]]
+            fields["data"] = {**fields.get("data", {}), "own": kept}
     if "data" in fields:
         fields["data"] = packed({**json.loads(row["data"]), **fields["data"]})
     if "items" in fields:

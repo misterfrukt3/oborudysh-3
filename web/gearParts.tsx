@@ -1,5 +1,6 @@
 import { modelPhoto } from './modelPhoto'
-import { useEffect, useRef, useState } from 'react'
+import { cameraMarks } from './own'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
   Check,
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react'
 import { Button, Modal, Notice, Tag, useApp, Loading } from './ui'
 import { TextField, useFilter } from './fields'
-import { asError, read } from './api'
+import { asError, preview } from './api'
 import { firstCell, ReviewPeriod, usePlanning } from './planning'
 import { GearPeriod, validGearPeriod, useGearCalendar } from './gearPeriod'
 import {
@@ -262,6 +263,7 @@ export function Compatibility({
 }) {
   const cameras = models.filter((m) => m.kind === 'camera' && d.items[m.id])
   if (!cameras.length) return null
+  const marks = cameraMarks(d.own, cameras)
   const contents = (
     <>
       {cameras.map((cam) => (
@@ -278,7 +280,8 @@ export function Compatibility({
             const selected = models.filter((m) => m.kind === type && d.items[m.id])
             const match = fits.some((m) => d.items[m.id])
             const unknown = !target || selected.some((m) => !m[key])
-            const own = d.own?.includes(type)
+            const mark = type + ':' + cam.id
+            const own = marks.has(mark)
             return (
               <div key={type} className="stack tight">
                 <small>
@@ -297,9 +300,10 @@ export function Compatibility({
                   <div className="chips">
                     <button
                       type="button"
+                      aria-label={'Есть своё · ' + cam.name + ' · ' + label}
                       aria-pressed={own}
                       onClick={() =>
-                        patch({ own: own ? d.own.filter((t) => t !== type) : [...(d.own || []), type] })
+                        patch({ own: own ? [...marks].filter((t) => t !== mark) : [...marks, mark] })
                       }
                     >
                       Есть своё
@@ -332,7 +336,7 @@ export function Compatibility({
         const key = type === 'lens' ? 'mount' : 'battery'
         return (
           (type === 'lens' ? cam.lensIncluded : cam.batteryIncluded) ||
-          d.own?.includes(type) ||
+          marks.has(type + ':' + cam.id) ||
           (cam[key] && models.some((m) => m.kind === type && d.items[m.id] && m[key] === cam[key]))
         )
       }),
@@ -586,6 +590,16 @@ export function SaveKit({
   )
 }
 
+function kitStock(models: GearPlan['models'], items: Items) {
+  const index = new Map(models.map((m) => [String(m.id), m]))
+  return JSON.stringify(
+    Object.keys(items).map((id) => {
+      const m = index.get(id)
+      return m ? [id, m.name, m.allowed, m.total, m.available ?? m.total] : [id]
+    }),
+  )
+}
+
 // Only the missing amount is replaced. Lines already in the cart never shrink
 // during a merge, even if they became unavailable after a change of dates.
 function KitPreview({
@@ -596,6 +610,7 @@ function KitPreview({
   done,
   exclude,
   pending: loading,
+  retryStock,
   shortageFor,
   close,
   edit,
@@ -624,19 +639,16 @@ function KitPreview({
   const original: Items = merge ? d.items : {}
   const full = { ...original }
   for (const [id, q] of Object.entries(draft)) full[id] = (original[id] || 0) + q
-  const query = usePlanning<GearPlan>(
-    editing || chosen
-      ? {
-          view: 'kits',
-          kind: 'equipment',
-          responsible: d.responsible,
-          exclude,
-          items: full,
-          ...(timed ? value : {}),
-          ...(editing ? { month: firstCell(calendar.grid.month) } : {}),
-        }
-      : null,
-  )
+  const request = {
+    view: 'kits',
+    kind: 'equipment',
+    responsible: d.responsible,
+    exclude,
+    items: full,
+    ...(timed ? { start: value.start, end: value.end } : {}),
+    ...(editing ? { month: firstCell(calendar.grid.month) } : {}),
+  }
+  const query = usePlanning<GearPlan>(editing || chosen ? request : null)
   const models = query.data?.models.map((m) => ({ ...m, available: m.available ?? m.total })) || initial
   const plan = query.data && { ...query.data, models }
   const pending = loading || query.pending || !!query.error
@@ -652,8 +664,23 @@ function KitPreview({
   const adding = qty(partial) - qty(original)
   const disabled = pending || checking || !qty(draft) || needsChoice
   const changed = useRef('')
-  const snapshot = JSON.stringify([d, value, mode, draft, pending, b.revision])
-  useEffect(() => {
+  // An unrelated booking also changes the global revision. Compare the user's
+  // actual selection and the affected models instead of cancelling a valid tap.
+  const stock = kitStock(models, full)
+  const snapshot = JSON.stringify([
+    b.me.id,
+    b.me.profileVersion,
+    b.training?.generation,
+    b.rights,
+    d,
+    value,
+    editing,
+    mode,
+    draft,
+    exclude,
+    stock,
+  ])
+  useLayoutEffect(() => {
     changed.current = snapshot
     return () => {
       changed.current = ''
@@ -661,16 +688,19 @@ function KitPreview({
   }, [snapshot])
   const apply = async (onlyAvailable: boolean) => {
     if (disabled || (onlyAvailable ? !adding : blocked)) return
+    const unavailable = 'Набор изменён или больше не доступен. Открой список заново. Корзина не изменена.'
     check(true)
     warn('')
     try {
-      const latestKit = (await read<{ items: Kit[] }>('/rental/kits')).items.find((k) => k.id === pick.id)
+      const currentPlan = await preview<GearPlan>({ ...request, kit: pick.id })
       if (!changed.current) return
-      if (!latestKit || latestKit.version !== pick.version) {
-        warn('Набор изменён или больше не доступен. Открой список заново. Корзина не изменена.')
+      if (currentPlan.kitVersion !== pick.version) {
+        warn(unavailable)
         return
       }
-      if (changed.current !== snapshot) {
+      if (changed.current !== snapshot || kitStock(currentPlan.models, full) !== stock) {
+        if (chosen) query.retry()
+        else retryStock()
         warn('Данные обновились. Проверь состав ещё раз.')
         return
       }
@@ -682,7 +712,8 @@ function KitPreview({
       close()
       done(current)
     } catch (e) {
-      warn(asError(e).message)
+      const failure = asError(e)
+      warn(failure.status === 404 ? unavailable : failure.message)
     } finally {
       check(false)
     }
@@ -908,6 +939,7 @@ type KitProps = {
   done: (value: Period) => void
   exclude?: number
   pending: boolean
+  retryStock: () => void
   shortageFor: (value: Period) => Shortage | undefined
 }
 

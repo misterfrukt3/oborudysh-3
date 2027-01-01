@@ -219,7 +219,9 @@ function Session({
     : receiving
       ? 'Приём техники'
       : kinds[card.kind] + ' №' + card.displayNo
-  const status = (
+  const status = card.originalStudioClosed ? (
+    <Tag tone="negative">Студия закрыта</Tag>
+  ) : (
     <Tag>{room && card.status === 'issued' ? 'Студия передана' : states[card.status] || 'Проверка'}</Tag>
   )
   const overview = (
@@ -272,6 +274,11 @@ function Session({
         {!handling && status}
       </PageTitle>
       {notice && <Notice tone="success">{notice}</Notice>}
+      {card.originalStudioClosed && (
+        <Notice tone="error">
+          На выбранное время студия закрыта. Уточни дальнейшие действия в чате брони.
+        </Notice>
+      )}
       {card.mismatches.map((m, i) => (
         <Notice key={i}>
           <strong>Различие номеров · {m.name}</strong>
@@ -363,7 +370,7 @@ function Session({
       {studioWaiting && !card.owner && !previous && (
         <Notice>Ожидаем фото от автора брони. После отправки можно будет принять помещение.</Notice>
       )}
-      {room && card.owner && card.status === 'approved' && !studioWaiting && (
+      {room && card.owner && card.status === 'approved' && !studioWaiting && !card.originalStudioClosed && (
         <Notice>
           Снимки можно отправить с начала брони. Даже если сотрудник рядом, заверши съёмку со своего
           аккаунта.

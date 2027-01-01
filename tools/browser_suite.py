@@ -101,6 +101,8 @@ async def run(name):
         env = os.environ.copy()
         if name in {
             "kits-ui",
+            "kit-refresh-ui",
+            "own-ui",
             "clock-ui",
             "dates-ui",
             "affiliations-ui",
@@ -126,6 +128,7 @@ async def run(name):
             "live-stock-ui",
             "studio-refresh-ui",
             "booking-offers-ui",
+            "visit-actions-ui",
             "time-rollover-ui",
             "gear-refresh-ui",
         }:
@@ -165,6 +168,7 @@ async def run(name):
             "phone-equipment-ui",
             "phone-incident-ui",
             "phone-try-ui",
+            "phone-offline-ui",
         }:
             from app.phone import PhoneRoles
             from app.schedule import parse_day
@@ -258,8 +262,11 @@ if __name__ == "__main__":
             "phone-equipment-ui",
             "phone-incident-ui",
             "phone-try-ui",
+            "phone-offline-ui",
             "guide",
             "kits-ui",
+            "kit-refresh-ui",
+            "own-ui",
             "clock-ui",
             "dates-ui",
             "affiliations-ui",
@@ -285,6 +292,7 @@ if __name__ == "__main__":
             "live-stock-ui",
             "studio-refresh-ui",
             "booking-offers-ui",
+            "visit-actions-ui",
             "time-rollover-ui",
             "gear-refresh-ui",
         ],

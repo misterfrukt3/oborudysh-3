@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button, date, Modal, Notice, useApp } from './ui'
 import { day, kinds, type Booking, type Cart, type StudioDraft } from './bookingTypes'
 import { initialCart, retrieve, stash } from './planning'
+import { accessoryLabel } from './own'
 
 type StudioLocal = StudioDraft & { date: string }
 type Local = { version: number; data: Cart } | StudioLocal
@@ -27,7 +28,7 @@ function text(r: Booking, field: Field) {
       return (
         [
           ...Object.entries(r.items).map(([k, n]) => (r.models[k] || 'Модель №' + k) + ' × ' + n),
-          ...r.own.map((v) => 'С собой · ' + v),
+          ...r.own.map((v) => accessoryLabel(v, r.models)).sort(),
         ].join(', ') || 'Нет позиций'
       )
     case 'needs':

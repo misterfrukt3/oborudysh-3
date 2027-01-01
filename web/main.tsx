@@ -578,6 +578,8 @@ function Member({ s, notices }: { s: Shell; notices?: React.ReactNode }) {
   )
 }
 
+const restoredMessage = 'Связь восстановлена. Данные обновлены.'
+
 function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole }) {
   const themes = useTheme()
   const [b, setBoot] = useState<Boot | null>(initial || null),
@@ -625,7 +627,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
   useEffect(() => {
     if (offlineBefore.current && !offline && b && !expired) {
       window.dispatchEvent(new Event('ob3-reconnected'))
-      toast('Связь восстановлена. Данные обновлены.')
+      toast(restoredMessage)
     }
     offlineBefore.current = offline
   }, [offline, b, expired, toast])
@@ -1083,7 +1085,7 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
   if (!b) return <Splash error={error} retry={() => void login()} />
   const hideRole = expired && !!b.phoneRole
   const notice =
-    !hideRole && hint ? (
+    !hideRole && hint && !(hint === restoredMessage && (offline || unstable)) ? (
       <div className="toast" role="status" onClick={() => setHint('')}>
         {hint}
       </div>
@@ -1091,17 +1093,31 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
   // Telegram may bring a suspended WebView back on the previous test address.
   // Leave the form mounted and let the user retry before deciding to close it.
   const connection =
-    !localClient && b.stage === 'member' && offline && !expired ? (
-      <div className="offline offline-inline" role="status">
-        <div>
-          Нет связи. Последняя проверка · {date(lastChecked.current || b.now)}
-          <small>Если связь не вернётся, закрой окно крестиком и нажми «Оборудыш» в чате бота.</small>
-        </div>
-        <button type="button" onClick={() => void refresh()}>
-          Обновить
-        </button>
+    (offline || unstable) && !expired ? (
+      <div className="offline" role="status">
+        {offline ? (
+          <>
+            <div>
+              Нет связи. Последняя проверка · {date(lastChecked.current || b.now)}
+              {!localClient && (
+                <small>Если связь не вернётся, закрой окно крестиком и нажми «Оборудыш» в чате бота.</small>
+              )}
+            </div>
+            <button type="button" onClick={() => void refresh()}>
+              Обновить
+            </button>
+          </>
+        ) : (
+          'Нестабильная связь. Проверяем данные…'
+        )}
       </div>
     ) : null
+  const notices = (
+    <>
+      {connection}
+      {notice}
+    </>
+  )
   const shell: Shell = {
     b,
     route,
@@ -1123,21 +1139,18 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
       {!hideRole && (
         <PhoneFrame>
           {b.stage === 'member' ? (
-            <Member
-              s={shell}
-              notices={
-                <>
-                  {connection}
-                  {notice}
-                </>
-              }
-            />
-          ) : extra(route) ? (
-            <main className="work limited-work" data-screen={route}>
-              <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
-            </main>
+            <Member s={shell} notices={notices} />
           ) : (
-            <Entry />
+            <div className={connection || notice ? 'entry-shell has-notice' : 'entry-shell'}>
+              {notices}
+              {extra(route) ? (
+                <main className="work limited-work" data-screen={route}>
+                  <Suspense fallback={<Loading />}>{extra(route)}</Suspense>
+                </main>
+              ) : (
+                <Entry />
+              )}
+            </div>
           )}
         </PhoneFrame>
       )}
@@ -1166,19 +1179,6 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
         </Modal>
       )}
       {!hideRole && help && <HelpDialog close={() => showHelp(false)} />}
-      {(offline || unstable) && !expired && !connection && (
-        <div className="offline" role="status">
-          {offline ? (
-            <>
-              Нет связи. Последняя проверка · {date(lastChecked.current || b.now)}
-              <button onClick={() => void refresh()}>Обновить</button>
-            </>
-          ) : (
-            'Нестабильная связь. Проверяем данные…'
-          )}
-        </div>
-      )}
-      {b.stage !== 'member' && notice}
       {expired && (
         <Modal title="Сеанс истёк" close={() => {}}>
           {b.phoneRole && b.phoneRole !== 'self' ? (

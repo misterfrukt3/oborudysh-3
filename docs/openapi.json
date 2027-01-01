@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.17",
+    "version": "3.0.0-pilot.18",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
     "x-storage-schema": 26
   },
@@ -2611,6 +2611,10 @@
           "title": {
             "type": "string"
           },
+          "originalStudioClosed": {
+            "type": "boolean",
+            "description": "На исходное время студия закрыта. Предложить другой интервал или студию."
+          },
           "start": {
             "type": "string",
             "format": "date-time"
@@ -2754,6 +2758,15 @@
             },
             "description": "Идентификаторы моделей в строковых ключах, количества в значениях."
           },
+          "own": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(lens|battery)(:[1-9][0-9]*)?$"
+            },
+            "uniqueItems": true,
+            "description": "Свой объектив или аккумулятор для модели камеры в составе. Пример — lens:4. Старые отметки без номера допустимы только для единственной модели камеры."
+          },
           "responsible": {
             "type": "boolean"
           },
@@ -2840,6 +2853,15 @@
               "minimum": 1
             },
             "description": "Идентификаторы моделей в строковых ключах, количества в значениях."
+          },
+          "own": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(lens|battery)(:[1-9][0-9]*)?$"
+            },
+            "uniqueItems": true,
+            "description": "Свой объектив или аккумулятор для модели камеры в составе. Пример — lens:4. Старые отметки без номера допустимы только для единственной модели камеры."
           },
           "note": {
             "type": "string"
@@ -3057,6 +3079,10 @@
               "model": {
                 "type": "integer"
               },
+              "kit": {
+                "type": "integer",
+                "description": "Для view=kits проверить версию доступного пользователю набора."
+              },
               "view": {
                 "type": "string",
                 "enum": [
@@ -3203,6 +3229,56 @@
               "catalog": {
                 "$ref": "#/components/schemas/CatalogPage"
               },
+              "kitVersion": {
+                "type": "integer"
+              },
+              "days": {
+                "type": "object",
+                "description": "Для техники по московским датам. Без состава и выбранной модели показываем график.",
+                "additionalProperties": {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "issue",
+                    "receive",
+                    "byAgreement"
+                  ],
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "free",
+                        "some",
+                        "busy",
+                        "schedule",
+                        "closed"
+                      ]
+                    },
+                    "byAgreement": {
+                      "type": "boolean",
+                      "description": "Для передачи вне обычных часов нужна договорённость с куратором."
+                    },
+                    "issue": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "receive": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
               "rooms": {
                 "type": "object"
               },
@@ -3268,6 +3344,18 @@
           },
           "hints": {
             "type": "object"
+          },
+          "originalStudioClosed": {
+            "type": "boolean"
+          },
+          "own": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(lens|battery)(:[1-9][0-9]*)?$"
+            },
+            "uniqueItems": true,
+            "description": "Свой объектив или аккумулятор для модели камеры в составе. Пример — lens:4. Старые отметки без номера допустимы только для единственной модели камеры."
           },
           "title": {
             "type": "string"
@@ -4504,6 +4592,10 @@
           "title": {
             "type": "string"
           },
+          "originalStudioClosed": {
+            "type": "boolean",
+            "description": "На исходное время студия закрыта. Предложить другой интервал или студию."
+          },
           "start": {
             "type": "string",
             "format": "date-time"
@@ -4569,6 +4661,10 @@
           },
           "title": {
             "type": "string"
+          },
+          "originalStudioClosed": {
+            "type": "boolean",
+            "description": "На исходное время студия закрыта. Предложить другой интервал или студию."
           },
           "start": {
             "type": "string",

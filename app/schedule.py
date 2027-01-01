@@ -284,6 +284,54 @@ def windows(c, kind, day, rights, action="open"):
     return [(day + a, day + b) for a, b in (interval(v) for v in h.split(","))] if h else []
 
 
+def studio_open(c, room, start, end, rights):
+    return any(a <= start and end <= b for a, b in windows(c, room, midnight(start), rights))
+
+
+def closed_studio_bookings(c, rows):
+    """Current closures, independent of the reservation and its approval.
+
+    Only the booking IDs reach the views. Check the author's hours, even on a
+    staff screen, and batch the exceptional 626 access check for a whole list.
+    """
+    active = [
+        row
+        for row in rows
+        if row["kind"] in ROOMS
+        and not row["closed_at"]
+        and not row["issue_at"]
+        and row["status"] in ("pending", "approved", "correction")
+        and row["ends"] > c.now
+    ]
+    if not active:
+        return set()
+    closed = {
+        r[0]
+        for r in c.all(
+            """SELECT DISTINCT b.id FROM studio_blocks s JOIN bookings b
+                   ON b.kind=s.room AND b.starts<s.ends AND b.ends>s.starts
+               WHERE s.removed IS NULL AND s.ends>? AND s.starts<? AND b.closed_at IS NULL
+                   AND b.id IN (SELECT value FROM json_each(?))""",
+            min(r["starts"] for r in active),
+            max(r["ends"] for r in active),
+            packed([r["id"] for r in active]),
+        )
+    }
+    exceptions = {}
+    for r in active:
+        slot = (r["kind"], r["starts"], r["ends"])
+        if r["id"] in closed or studio_open(c, *slot, {"admin": False}):
+            continue
+        if r["kind"] == "626" and studio_open(c, *slot, {"admin": True}):
+            exceptions[r["id"]] = r["user_id"]
+        else:
+            closed.add(r["id"])
+    if exceptions:
+        staff = access.staff_profiles(c, set(exceptions.values()))
+        closed.update(n for n, uid in exceptions.items() if not staff.get(uid, (None, False))[1])
+    return closed
+
+
 def endpoint(c, t, rights, action):
     d = midnight(t)
     slots = windows(c, "equipment", d, rights, action)
@@ -304,6 +352,23 @@ def endpoint(c, t, rights, action):
         f"{label} в это время закрыт{'а' if action == 'issue' else ''}. Проверь график по Москве.",
         {"start" if action == "issue" else "end": "Передача в это время закрыта."},
     )
+
+
+def equipment_duration_allowed(c, duration, existing):
+    """Only a senior changing an existing reservation can extend the usual limit."""
+    return duration <= settings(c)["equipment"]["duration"] * DAY or bool(
+        existing and access.rights(c)["senior"]
+    )
+
+
+def equipment_hours(c, start, end, rights):
+    """Check both handovers, even when the first one requires an agreement."""
+    hints = []
+    for when, action in ((start, "issue"), (end, "receive")):
+        hint = endpoint(c, when, rights, action)
+        if hint:
+            hints.append(hint)
+    return hints
 
 
 def actual(c, action):
@@ -440,24 +505,19 @@ def check(
     if kind == "equipment":
         from . import stock
 
-        if end - start > rule["duration"] * DAY and not (
-            existing and (unchanged or access.rights(c)["senior"])
-        ):
+        if not unchanged and not equipment_duration_allowed(c, end - start, existing):
             field_errors(
                 {
                     "end": f"Обычный срок — до {rule['duration']} суток. Для продления обратись к старшему."
                 }
             )
-        for when, action in ((start, "issue"), (end, "receive")):
-            hint = endpoint(c, when, p, action)
-            if hint:
-                warnings.append(hint)
+        warnings.extend(equipment_hours(c, start, end, p))
         if items:
             stock.check(c, items, start, end, responsible=responsible, exclude=exclude, user=user)
     else:
         if d != midnight(end) or end - start < rule["minimum"] * 60:
             field_errors({"end": f"Выбери не меньше {rule['minimum']} минут в пределах одного дня."})
-        if not any(a <= start and end <= b for a, b in windows(c, kind, d, p)):
+        if not studio_open(c, kind, start, end, p):
             field_errors({"start": "Студия закрыта в эти часы. Выбери открытый интервал."})
         for a, b, gap, _ in ranges(c, kind, d, exclude=exclude):
             if a < end + gap and b + gap > start:

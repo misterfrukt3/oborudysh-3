@@ -156,6 +156,12 @@ try {
   const warnings = p.getByText(alert, { exact: true }).filter({ visible: true })
   if (loser.noStockUpdates) {
     await text(p, 'Количество не проверено.').waitFor()
+    const warning = p.locator('.offline')
+    await warning.waitFor()
+    const header = await p.locator('.apphead').boundingBox()
+    const bar = await warning.boundingBox()
+    assert(bar.y >= header.y + header.height - 1, 'Предупреждение закрыло профиль участника')
+    assert.doesNotMatch(await warning.innerText(), /чате бота/)
     assert.equal(await warnings.count(), 1)
     assert.equal(await text(p, 'Свободно 1 из 1').count(), 0)
     assert(await button(p, target).isDisabled())

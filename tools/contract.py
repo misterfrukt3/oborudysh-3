@@ -15,6 +15,12 @@ L = {"type": "array", "items": T}
 OBJ = {"type": "object"}
 ROWS = {"type": "array", "items": OBJ}
 IDS = {"type": "array", "items": INT}
+OWN_ACCESSORIES = {
+    "type": "array",
+    "items": {"type": "string", "pattern": "^(lens|battery)(:[1-9][0-9]*)?$"},
+    "uniqueItems": True,
+    "description": "Свой объектив или аккумулятор для модели камеры в составе. Пример — lens:4. Старые отметки без номера допустимы только для единственной модели камеры.",
+}
 NSTR = {"type": ["string", "null"]}
 NINT = {"type": ["integer", "null"]}
 INSTANT = {**T, "format": "date-time"}
@@ -488,6 +494,10 @@ schemas.update(
             kind=KIND,
             status=T,
             title=T,
+            originalStudioClosed={
+                **B,
+                "description": "На исходное время студия закрыта. Предложить другой интервал или студию.",
+            },
             start=INSTANT,
             end=INSTANT,
             org=T,
@@ -509,6 +519,7 @@ schemas.update(
             org=T,
             note=T,
             items=COUNTS,
+            own=OWN_ACCESSORIES,
             responsible=B,
             purpose=T,
             linked=NINT,
@@ -542,6 +553,7 @@ schemas.update(
             start=INSTANT,
             end=INSTANT,
             items=COUNTS,
+            own=OWN_ACCESSORIES,
             note=T,
             purpose=T,
             needs=L,
@@ -604,6 +616,10 @@ schemas.update(
                     },
                     items=COUNTS,
                     model=INT,
+                    kit={
+                        **INT,
+                        "description": "Для view=kits проверить версию доступного пользователю набора.",
+                    },
                     view={**enum("catalog", "cart", "kits"), "default": "catalog"},
                     onlyFree={
                         **B,
@@ -645,6 +661,21 @@ schemas.update(
                     },
                     models=array("CatalogItem"),
                     catalog=ref("CatalogPage"),
+                    kitVersion=INT,
+                    days={
+                        **OBJ,
+                        "description": "Для техники по московским датам. Без состава и выбранной модели показываем график.",
+                        "additionalProperties": object_(
+                            "state issue receive byAgreement",
+                            state=enum("free", "some", "busy", "schedule", "closed"),
+                            byAgreement={
+                                **B,
+                                "description": "Для передачи вне обычных часов нужна договорённость с куратором.",
+                            },
+                            issue={"type": "array", "items": L},
+                            receive={"type": "array", "items": L},
+                        ),
+                    },
                     rooms=OBJ,
                     week={
                         **OBJ,
@@ -668,6 +699,8 @@ schemas.update(
                 "description": "Снимки текущего сотрудника по назначению. Для обмена ключ exchange:<unit> содержит id исходного экземпляра из held[].unit.",
             },
             hints=OBJ,
+            originalStudioClosed=B,
+            own=OWN_ACCESSORIES,
             title=T,
             admin=B,
             senior=B,

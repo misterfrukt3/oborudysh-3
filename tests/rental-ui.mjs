@@ -33,6 +33,59 @@ async function hit(p, target) {
 function selection(p, role, label) {
   return p.getByRole(role, { name: label, exact: true }).first()
 }
+async function repeatApproval(p) {
+  const original = p.url()
+  const endpoint = 'rental/booking/1'
+  const path = new URL('/api/v3/' + endpoint, original).href
+  const closed = Promise.withResolvers()
+  const slowRead = async (route) => {
+    if (route.request().method() === 'GET') {
+      await closed.promise
+      await sleep(700)
+    }
+    await route.fallback()
+  }
+  await p.route(path, slowRead)
+  try {
+    await repeatCommand(
+      p,
+      p.locator('dialog .primary'),
+      endpoint,
+      async () => {
+        await p.locator('dialog').waitFor({ state: 'hidden' })
+        // Time the visible result independently of the application's data-step marker.
+        await p.evaluate(() => {
+          const timing = (window.approvalTiming = { closed: performance.now() })
+          const observer = new MutationObserver(() => {
+            const tags = document.querySelectorAll('.rent-page .tag')
+            if (![...tags].some((tag) => tag.textContent === 'Согласована')) return
+            observer.disconnect()
+            timing.approved = performance.now()
+            window.addEventListener('pointerdown', () => (timing.pressed = performance.now()), {
+              capture: true,
+              once: true,
+            })
+          })
+          observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+        })
+        closed.resolve()
+        // Avoid locator polling backoff eating the 420 ms repeat window on slow hosts.
+        await p.waitForFunction(() => window.approvalTiming.approved !== undefined)
+        await seen(p, 'Согласована')
+        assert.equal(p.url(), original)
+      },
+      { after: true },
+    )
+    const { closed: start, approved, pressed } = await p.evaluate(() => window.approvalTiming)
+    assert(approved - start > 650, 'Карточка должна обновиться после истечения защиты окна')
+    const elapsed = pressed - approved
+    assert(elapsed >= 0 && elapsed < 420, 'Повтор после согласования через ' + Math.round(elapsed) + ' мс')
+    assert.equal(p.url(), original)
+  } finally {
+    closed.resolve()
+    await p.unroute(path, slowRead)
+  }
+}
 async function checkStudioDrag(p) {
   const start = selection(p, 'slider', 'Начало брони')
   const preview = (time) => p.locator(`.studio-handle.start[aria-valuetext="${time}"]`).waitFor()
@@ -313,16 +366,7 @@ async function scenario(browser, engine, width, theme) {
     await seen(s, 'Москва · 56 ч')
     await check(s, '08-staff', true)
     await hit(s, 'Согласовать и взять')
-    await repeatCommand(
-      s,
-      s.locator('dialog .primary'),
-      'rental/booking/1',
-      async () => {
-        await s.locator('dialog').waitFor({ state: 'hidden' })
-        await seen(s, 'Согласована')
-      },
-      { after: true },
-    )
+    await repeatApproval(s)
     await seen(p, 'Согласована')
     await check(p, '09-approved', true)
     await hit(p, 'Изменить заявку')

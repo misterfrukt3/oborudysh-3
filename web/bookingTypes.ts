@@ -93,6 +93,7 @@ export type Brief = Period & {
   when: string
   amount: number
   urgent: boolean
+  originalStudioClosed: boolean
   action: boolean
   linked: number | null
   mine: boolean
@@ -205,6 +206,7 @@ export type Day = {
 }
 export type GearDay = {
   state: 'closed' | 'schedule' | 'free' | 'some' | 'busy'
+  byAgreement: boolean
   issue: string[][]
   receive: string[][]
 }
@@ -224,6 +226,7 @@ export type Plan = {
   timeline?: (Period & { available: number })[]
 }
 export type GearPlan = Omit<Plan, 'models'> & {
+  kitVersion?: number
   models: Array<Omit<Model, 'available'> & { available?: number }>
   catalog?: {
     ids: number[]

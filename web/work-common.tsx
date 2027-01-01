@@ -2,6 +2,7 @@ import { tabStorage } from './tabStorage'
 import { useEffect, useState } from 'react'
 import { Package } from 'lucide-react'
 import type { Kind } from './bookingTypes'
+import { cameraMarks } from './own'
 import { useApp } from './ui'
 
 export type Entry = { id: number; name: string }
@@ -30,6 +31,7 @@ export type Unit = {
   pinnedPhoto: string
 }
 type Gear = {
+  id: number
   name: string
   kind: string
   mount: string
@@ -125,6 +127,7 @@ export type Card = {
   senior: boolean
   actions: string[]
   hints: Record<string, string>
+  originalStudioClosed: boolean
   previousStudio?: { number: number; displayNo: number }
   items?: Record<string, number>
   held: Piece[]
@@ -266,6 +269,7 @@ function Viewer({ src, close }: { src: string; close: () => void }) {
 export function Compatibility({ models, own }: { models: Gear[]; own: string[] }) {
   const cameras = models.filter((m) => m.kind === 'camera')
   if (!cameras.length) return null
+  const marks = cameraMarks(own, cameras)
   return (
     <div className="subcard stack tight">
       <strong>Совместимость</strong>
@@ -282,7 +286,7 @@ export function Compatibility({ models, own }: { models: Gear[]; own: string[] }
               ? 'уже входит в комплект'
               : camera[key] && accessories.some((m) => m[key] === camera[key])
                 ? 'подходит'
-                : own.includes(type)
+                : marks.has(type + ':' + camera.id)
                   ? 'есть своё'
                   : !camera[key] || accessories.some((m) => !m[key])
                     ? 'нет данных о совместимости'

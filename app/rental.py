@@ -119,18 +119,28 @@ def studio_suggestions(c, kind, start, duration, p, existing, needs):
     earliest = (c.now + 59) // 60 * 60
     latest = c.now + rule["days"] * sc.DAY
     latest -= latest % 60
-    results = []
     requested_day = sc.midnight(max(start, c.now))
     today = sc.midnight(c.now)
-    # A conflict on the last eligible day can still have free earlier dates.
-    # Keep nearby suggestions bounded even when the studio permits a year ahead.
-    offsets = [0, *(n for distance in range(1, 15) for n in (distance, -distance))]
-    for offset in offsets:
+    # Visit days in order of their best possible start, before querying bookings.
+    # An evening yesterday can be much closer than a morning tomorrow.
+    days = []
+    for offset in range(-14, 15):
         d = requested_day + offset * sc.DAY
         if d < today or (not p["admin"] and d > latest):
             continue
-        candidates = []
-        for a, b in sc.free(sc.windows(c, kind, d, p), sc.ranges(c, kind, d, exclude=exclude)):
+        days.append((max(0, d - start, start - (d + sc.DAY - duration)), d))
+
+    def distance(t):
+        return abs(t - start), t
+
+    results = []
+    for lower_bound, d in sorted(days):
+        if len(results) == 3 and lower_bound > abs(results[-1] - start):
+            break
+        windows = sc.windows(c, kind, d, p)
+        if not any(b - a >= duration for a, b in windows):
+            continue
+        for a, b in sc.free(windows, sc.ranges(c, kind, d, exclude=exclude)):
             first = max(a, earliest)
             last = b - duration if p["admin"] else min(b - duration, latest)
             if first > last:
@@ -143,83 +153,112 @@ def studio_suggestions(c, kind, start, duration, p, existing, needs):
             ):
                 # The author's own reservation is excluded from conflicts. Do
                 # not suggest it as a new choice when the other slot is taken.
-                if first == last:
+                nearby = [x for x in (t - 60, t + 60) if first <= x <= last]
+                if not nearby:
                     continue
-                t = first if t == last else last
-            candidates.append(t)
-        for t in sorted(candidates, key=lambda t: (abs(t - start), t)):
-            results.append({"start": iso(t), "end": iso(t + duration)})
-            if len(results) == 3:
-                return results
-    return results
+                t = min(nearby, key=distance)
+            results.append(t)
+        # One nearest start per free window, across both sides of the requested date.
+        results = sorted(results, key=distance)[:3]
+    return [{"start": iso(t), "end": iso(t + duration)} for t in results]
 
 
-def equipment_calendar(c, b, options, start, end, *, paused=False):
+def equipment_calendar(c, b, options, start, end, *, paused=False, existing=None):
     day = sc.parse_day(b["month"])
     u = options["user"]
-    p = access.rights(c, u)
-    items = b.get("items", {})
+    model_id = key(b["model"]) if b.get("model") else None
+    items = b.get("items") or ({str(model_id): 1} if model_id else {})
     duration = (end - start) if start else 0
     if duration > 90 * sc.DAY:
         bad("Выбери более короткий срок.")
+    if duration and not paused:
+        try:
+            p = sc.permitted(c, "equipment", u, new=existing is None)
+        except Problem as ex:
+            if ex.status not in (403, 409):
+                raise
+            # The submission check explains the restriction independently of stock.
+            paused = True
+    if not duration or paused:
+        p = access.rights(c, u)
     if paused:
         # Keep pickup and return hours for drafts, without offering a time to book.
         duration = 0
+    movable = bool(duration) and sc.equipment_duration_allowed(c, duration, existing)
+    # A previously extended reservation can still be edited without changing its hours.
+    original = (
+        existing["starts"] if existing and existing["ends"] - existing["starts"] == duration else None
+    )
     hour = start - sc.midnight(start) if start else 0
     moments = {}
-    offered = None
     suggestions = []
     rule = sc.settings(c)["equipment"]
+    latest = None if p["admin"] else c.now + rule["days"] * sc.DAY
+    earliest = max(start or 0, (c.now + 59) // 60 * 60)
     timeline = {}
-    model_id = key(b["model"]) if b.get("model") else None
     ids = set(items)
     if model_id:
         ids.add(str(model_id))
     if ids and not paused:
-        visible = {
-            str(r["id"])
-            for r in stock.catalog(c, **options, selected={int(k) for k in ids}, summary=True)
-        }
-        for m in ids & visible:
-            timeline[m] = stock.calendar(c, int(m), day, day + 42 * sc.DAY + duration + 1800, **options)
+        through = day + 42 * sc.DAY + duration + stock_engine.PREP
+        rows = stock.catalog(c, **options, selected={int(k) for k in ids}, summary=True)
+        for row in rows:
+            # A temporary block can expire inside the displayed period. A missing
+            # permission is separate from availability and cannot expire this way.
+            if row["allowed"] or "closedUntil" in row:
+                timeline[str(row["id"])] = stock.calendar(c, row["id"], day, through, **options)
+
+    def agreement(t):
+        try:
+            return bool(sc.equipment_hours(c, t, t + duration, p))
+        except Problem as ex:
+            if ex.code != "SCHEDULE":
+                raise
+            return None
+
+    def enough(t):
+        return sum(
+            1 for m, q in items.items() if m in timeline and stock.fits(timeline[m], t, t + duration, q)
+        )
+
+    check_stock = bool(timeline.keys() & items.keys())
+    suggest = movable and items.keys() <= timeline.keys()
     for i in range(42):
         d = day + i * sc.DAY
         key_date = sc.moscow(d).date().isoformat()
         issue = sc.windows(c, "equipment", d, p, "issue")
         take = sc.windows(c, "equipment", d, p, "receive")
-
-        def proposed(t, issue=issue):
-            s = sc.midnight(t + duration)
-            return any(a <= t <= z for a, z in issue) and any(
-                a <= t + duration <= z for a, z in sc.windows(c, "equipment", s, p, "receive")
-            )
-
-        def enough(t):
-            return sum(
-                1
-                for m, q in items.items()
-                if timeline.get(m) and stock.fits(timeline[m], t, t + duration, q)
-            )
-
-        if duration and (not proposed(d + hour) or d + hour < c.now):
-            state = "closed"
-        elif not duration:
-            state = "schedule" if issue or take else "closed"
-        else:
-            amount = enough(d + hour)
-            state = "free" if amount == len(items) else "some" if amount else "busy"
+        when = d + hour
+        state = "schedule" if issue or take else "closed"
+        by_agreement = False
+        # A future draft can show availability before the submission window opens.
+        if movable or when == original:
+            hint = agreement(when) if when >= c.now or when == original else None
+            if hint is None:
+                state = "closed"
+            else:
+                by_agreement = hint
+                if check_stock:
+                    amount = enough(when)
+                    state = "free" if amount == len(items) else "some" if amount else "busy"
         moments[key_date] = {
             "state": state,
+            "byAgreement": by_agreement,
             "issue": [[iso(a), iso(z)] for a, z in issue],
             "receive": [[iso(a), iso(z)] for a, z in take],
         }
+        first = max(d, earliest)
         if (
-            duration
+            suggest
             and len(suggestions) < 3
-            and d + sc.DAY > start
-            and (p["admin"] or d < c.now + rule["days"] * sc.DAY)
+            and first < d + sc.DAY
+            and (latest is None or first <= latest)
         ):
-            candidates = {max(v, (c.now + 59) // 60 * 60, start) for v, _ in issue}
+            # Suggest ordinary opening hours only. An off-hours request is an
+            # explicit choice, never the default alternative to a closed slot.
+            candidates = {max(v, first) for v, _ in issue}
+            if original is not None and first <= original < d + sc.DAY:
+                candidates.add(original + 60)
             for start_seg in timeline.values():
                 candidates.update(
                     (s["start"] + 59) // 60 * 60 for s in start_seg if d <= s["start"] < d + sc.DAY
@@ -230,10 +269,10 @@ def equipment_calendar(c, b, options, start, end, *, paused=False):
                 (
                     t
                     for t in sorted(candidates)
-                    if t >= max(start, c.now)
-                    and t < d + sc.DAY
-                    and (p["admin"] or t <= c.now + rule["days"] * sc.DAY)
-                    and proposed(t)
+                    if first <= t < d + sc.DAY
+                    and t != original
+                    and (latest is None or t <= latest)
+                    and agreement(t) is False
                     and enough(t) == len(items)
                 ),
                 None,
@@ -265,7 +304,7 @@ def preview(c, b):
             before=(sc.parse_day(b["before"]) + sc.DAY if b.get("before") else None),
         )
     kind = b.get("kind")
-    filters = ("view", "q", "category", "page", "onlyFree") if kind == "equipment" else ("week",)
+    filters = ("view", "q", "category", "page", "onlyFree", "kit") if kind == "equipment" else ("week",)
     if "week" in b and type(b["week"]) is not bool:
         bad()
     only(
@@ -331,6 +370,11 @@ def preview(c, b):
             bad("Для фильтра свободной техники укажи выдачу и возврат.")
         if view not in ("catalog", "cart", "kits") or type(page) is not int or not 0 <= page <= 1000000:
             bad()
+        if "kit" in b:
+            if view != "kits" or model_id is not None:
+                bad()
+            # The cart needs the visible kit version and its actual stock in one snapshot.
+            data["kitVersion"] = cart.get_kit(c, b["kit"])["version"]
         if (view != "catalog" or model_id is not None) and any(
             k in b for k in ("q", "category", "page", "onlyFree")
         ):
@@ -351,7 +395,9 @@ def preview(c, b):
             )
         )
         if b.get("month"):
-            data.update(equipment_calendar(c, b, options, start, end, paused=kind in pauses))
+            data.update(
+                equipment_calendar(c, b, options, start, end, paused=kind in pauses, existing=old)
+            )
     else:
         d = sc.parse_day(b["day"]) if b.get("day") else sc.midnight(start or c.now)
         data["rooms"] = {k: sc.studio_day(c, k, d, exclude=exclude, user=user) for k in sc.ROOMS}

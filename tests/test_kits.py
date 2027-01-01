@@ -59,11 +59,28 @@ async def test_private_invisible_to_anyone_else_even_senior(env, role):
     owner, other = await env.actor("member"), await env.actor(role)
     kid = (await owner.cmd(KITS, PRIVATE))["number"]
     assert await by_id(other, kid) is None
+    await other.cmd("/planning", {"kind": "equipment", "view": "kits", "kit": kid}, 404)
     for changes in ({"remove": True}, {"name": "Чужой"}, {"items": {"2": 1}}, {"published": True}):
         await other.cmd(KITS, {"id": kid, "version": 1, **changes}, 404)
     await other.cmd(DRAFT, {"version": 0, "data": {"kit": kid, "items": {"1": 1}}}, 404, method="PUT")
     await reserve(other, order(kit=kid, org=(await other.get())["me"]["profile"]["org"][0]), 404)
     assert (await by_id(owner, kid))["version"] == 1
+
+
+async def test_planning_checks_the_current_kit_without_applying_it(env):
+    owner = await env.actor("member")
+    kid = (await owner.cmd(KITS, PRIVATE))["number"]
+    body = {"kind": "equipment", "view": "kits", "kit": kid, "items": {"1": 1}}
+    plan = await owner.cmd("/planning", body)
+    assert plan["kitVersion"] == 1 and any(m["id"] == 1 for m in plan["models"])
+    await owner.cmd(KITS, {"id": kid, "version": 1, "items": {"1": 2}})
+    assert (await owner.cmd("/planning", body))["kitVersion"] == 2
+    await owner.cmd("/planning", {**body, "view": "catalog"}, 422)
+    await owner.cmd("/planning", {**body, "model": 1}, 422)
+    await owner.cmd(KITS, {"id": kid, "version": 2, "remove": True})
+    await owner.cmd("/planning", body, 404)
+    assert (await owner.get(DRAFT))["data"] is None
+    assert await env.scalar("SELECT count(*) FROM bookings") == 0
 
 
 async def test_shared_requires_explicit_publication_and_rechecks_access_on_replay(env):

@@ -108,12 +108,13 @@ function visitHeading(r: Brief) {
 }
 
 function VisitStatus({ row: r }: { row: Brief }) {
-  const issue = r.urgent || r.status === 'problem'
+  const issue = r.originalStudioClosed || r.urgent || r.status === 'problem'
   const change = !r.closed && (r.action || r.status === 'correction' || r.reconfirm.length > 0)
   const agreed = r.status === 'approved' || r.status === 'closed'
   const Icon = issue ? CircleAlert : change ? Pencil : agreed ? Check : Clock3
   let label = r.label
-  if (r.urgent && r.status === 'issued')
+  if (r.originalStudioClosed && r.status !== 'correction') label = 'Студия закрыта'
+  else if (r.urgent && r.status === 'issued')
     label = r.kind === 'equipment' ? 'Возврат просрочен' : 'Сдача просрочена'
   else if (r.urgent && r.status === 'approved')
     label = r.kind === 'equipment' ? 'Время выдачи прошло' : 'Время брони прошло'
@@ -146,7 +147,9 @@ export function CompactBooking({
   // Keep actual appointments together, including any slot still awaiting assignment.
   const deadline = overview && r.status === 'correction' && !!r.due && at === r.due
   const visits = r.opener || r.receiver || (!overview && r.status === 'approved') ? shownVisits(r) : []
-  const warning = !r.closed && ((!deadline && r.action) || r.reconfirm.length > 0 || r.status === 'problem')
+  const warning =
+    !r.closed &&
+    (r.originalStudioClosed || (!deadline && r.action) || r.reconfirm.length > 0 || r.status === 'problem')
   const range = period(r) + ' · мск'
   const showRange = !deadline && (day(r.start) !== day(r.end) || (at !== r.start && at !== r.end))
   const title = kinds[r.kind] + ' №' + r.displayNo

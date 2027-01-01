@@ -63,55 +63,59 @@ h3 {
   position: relative;
   z-index: 2;
 }
-.app-shell > .toast {
-  position: static;
-  transform: none;
+.entry-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.entry-shell.has-notice {
+  padding-top: var(--safe-top);
+}
+.entry-shell > :last-child {
+  min-height: 0;
+}
+.entry-shell.has-notice > :last-child {
+  --safe-top: 0px;
+}
+.toast,
+.offline {
   flex: none;
   width: 100%;
-  max-width: none;
-  max-height: 23%;
   overflow: auto;
   overflow-wrap: anywhere;
   padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.toast {
+  max-height: 23%;
   color: var(--ink);
   background: var(--soft);
   border-bottom: 1px solid var(--edge);
-  border-radius: 0;
-  box-shadow: none;
-  font-size: 13px;
-  pointer-events: auto;
+  text-align: center;
 }
-.app-shell .offline-inline {
-  position: static;
-  transform: none;
+.offline {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 14px;
-  width: 100%;
-  max-width: none;
+  color: var(--amber);
+  background: var(--sand);
   max-height: 28%;
-  flex: none;
-  overflow-y: auto;
-  border-radius: 0;
-  box-shadow: none;
-  font-size: 13px;
-  text-align: left;
 }
-.offline-inline > div {
+.offline > div {
   margin-block: auto;
   min-width: 0;
 }
-.offline-inline small {
+.offline small {
   display: block;
   margin-top: 3px;
   font-size: 12px;
   font-weight: 540;
 }
-.offline-inline button {
+.offline button {
   min-height: 44px;
   flex: none;
-  margin: 0;
+  text-decoration: underline;
 }
 .apphead .brand {
   font-size: 21px;

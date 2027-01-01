@@ -14,6 +14,77 @@ const period = (day) => ({
   end: '2027-01-' + day + 'T17:00:00+03:00',
 })
 
+async function duringCartRefresh() {
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 640 },
+    isMobile: true,
+    hasTouch: true,
+    serviceWorkers: 'block',
+    timezoneId: 'Europe/Moscow',
+    reducedMotion: 'reduce',
+  })
+  const errors = []
+  page.on('pageerror', (err) => errors.push(err.message))
+  page.setDefaultTimeout(20000)
+  await page.route('**/*', (r) => {
+    const req = r.request()
+    if (new URL(req.url()).origin !== site.origin) return r.abort()
+    if (req.url() === api + 'rental/bookings' && req.method() === 'POST') errors.push('early submit')
+    return r.continue()
+  })
+  const data = {
+    title: 'Смена в студии',
+    org: 'Media BMSTU',
+    items: { 1: 2 },
+    ...period(22),
+  }
+  const draft = await member('rental/draft')
+  await member('rental/draft', { version: draft.version, data }, 'PUT')
+  await page.goto(site.origin + '/?as=member#gear-cart')
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await button('Изменить').first().click()
+  await page.getByText('На этот срок всё доступно', { exact: true }).waitFor()
+  const proceed = button('Перейти к оформлению')
+  const gate = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const plan = api + 'planning'
+  await page.route(
+    plan,
+    async (r) => {
+      started.resolve(r.request().postDataJSON())
+      await gate.promise
+      await r.fallback()
+    },
+    { times: 1 },
+  )
+  try {
+    await proceed.hover()
+    await page.mouse.down()
+    const [recheck] = await Promise.all([
+      Promise.race([started.promise, page.waitForTimeout(10000).then(() => null)]),
+      colleague('rental/bookings', {
+        ...data,
+        title: 'Съёмка на другую камеру',
+        kind: 'equipment',
+        items: { 3: 1 },
+        draftVersion: (await colleague('rental/draft')).version,
+      }),
+    ])
+    assert.deepEqual(recheck?.items, data.items)
+    assert.equal(Date.parse(recheck.start), Date.parse(data.start))
+    assert(await proceed.isEnabled(), 'Проверка того же состава отключила переход к оформлению')
+    await page.mouse.up()
+    gate.resolve()
+    await page.getByRole('heading', { name: 'Детали и отправка', exact: true }).waitFor()
+    assert.equal(await page.locator('#field-title').inputValue(), data.title)
+    assert.deepEqual((await member('rental/draft')).data.items, data.items)
+    assert.deepEqual(errors, [])
+  } finally {
+    gate.resolve()
+    await page.close()
+  }
+}
+
 async function duringRefresh(conflict) {
   const page = await browser.newPage({
     viewport: conflict ? { width: 320, height: 680 } : { width: 1366, height: 840 },
@@ -89,6 +160,7 @@ async function duringRefresh(conflict) {
 }
 
 try {
+  await duringCartRefresh()
   await duringRefresh(true)
   await duringRefresh(false)
   console.log(

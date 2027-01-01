@@ -8,6 +8,7 @@ from . import schedule as sc
 from .booking_core import (
     assigned,
     booking,
+    camera_accessories,
     can_return,
     completed_kits,
     display_items,
@@ -73,13 +74,22 @@ def _mine_model(q, name, full, brand, tags, visible):
     )
 
 
-def guidance(c, row, suggestion=None, *, visits):
+def guidance(c, row, suggestion=None, *, visits, studio_closed=False):
     state = row["status"]
     data = json.loads(row["data"])
     if row["closed_at"]:
         return data.get("reason") or (
             "Возврат подтверждён." if state == "closed" else "Резерв освобождён."
         )
+    if studio_closed:
+        message = "На выбранное время студия закрыта."
+        if row["starts"] <= c.now:
+            return message + " Уточни дальнейшие действия в чате брони."
+        if state == "correction":
+            return message + f" Исправь заявку до {sc.fmt(row['due'])}. Затем резерв освободится."
+        if c.uid == row["user_id"]:
+            return message + " Выбери другое время или напиши в чат брони."
+        return message + " Обсуди с автором другое время или студию."
     if suggestion:
         if c.uid == row["user_id"]:
             return "Выбери другое время или договорись в чате оставить исходное. Резерв сохранён."
@@ -176,6 +186,7 @@ def briefs(c, records, *, contacts=None, completed=None):
         if active_ids
         else set()
     )
+    closed_studios = sc.closed_studio_bookings(c, rows)
     links = {row["linked"] for row in rows if row["linked"]}
     linked = (
         {
@@ -198,6 +209,7 @@ def briefs(c, records, *, contacts=None, completed=None):
             linked.get(row["linked"], (None, None)),
             performed.get(row["id"], {}),
             completed,
+            studio_closed=row["id"] in closed_studios,
         )
         for row in rows
     ]
@@ -207,7 +219,7 @@ def brief(c, r, *, contacts=None):
     return briefs(c, [r], contacts=contacts)[0]
 
 
-def _brief(c, r, contacts, names, hint, link, performed, completed):
+def _brief(c, r, contacts, names, hint, link, performed, completed, *, studio_closed):
     data = json.loads(r["data"])
     visits = {}
     for slot in ("opener", "receiver"):
@@ -242,7 +254,8 @@ def _brief(c, r, contacts, names, hint, link, performed, completed):
         "label": status(r),
         "closed": iso(r["closed_at"]),
         "created": iso(r["created"]),
-        "next": guidance(c, r, hint, visits=visits),
+        "originalStudioClosed": studio_closed,
+        "next": guidance(c, r, hint, visits=visits, studio_closed=studio_closed),
         "when": iso(upcoming),
         "amount": sum(display_items(c, r, completed=completed).values()),
         "urgent": upcoming < c.now
@@ -401,7 +414,7 @@ def details(c, n):
         "responsible": bool(row["responsible"]),
         "needs": data.get("needs", []),
         "assistance": data.get("assistance", ""),
-        "own": data.get("own", []),
+        "own": camera_accessories(c, current, data.get("own", [])),
         "reason": data.get("reason", ""),
         "approved": iso(row["approved_at"]),
         "issued": iso(row["issue_at"]),
@@ -455,7 +468,8 @@ def details(c, n):
             "curator": row["curator"],
             "canDecide": decision and editable,
             "canPropose": editable and (gear or c.uid in admins or perm["senior"]),
-            "canKeepTime": actions.can_keep_time(c, row, offer, perm),
+            "canKeepTime": not main["originalStudioClosed"]
+            and actions.can_keep_time(c, row, offer, perm),
             "canDecline": decision
             and editable
             and (not gear or not admins or c.uid in admins or perm["senior"]),

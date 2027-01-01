@@ -592,6 +592,20 @@ summary > span:not(.glyph) {
   opacity: 1;
   margin: 0 6px;
 }
+.stepbar .simple,
+.stepbar .compact {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 359px) {
+  .stepbar .simple {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .stepbar .build-label {
+    margin: 0 2px;
+  }
+}
 @media (min-width: 840px) {
   .stepbar .build-label {
     display: none;
@@ -1269,36 +1283,6 @@ dialog::backdrop {
 .dialog-actions {
   display: grid;
   gap: 4px;
-}
-.toast,
-.offline {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 30;
-  padding: 13px 18px;
-  font-size: 14px;
-  font-weight: 650;
-  text-align: center;
-  border-radius: 18px;
-  box-shadow: 0 8px 28px #13022626;
-  max-width: min(480px, 95vw);
-  width: max-content;
-}
-.toast {
-  bottom: calc(82px + var(--safe-bottom));
-  background: var(--ink);
-  color: var(--paper);
-  pointer-events: none;
-}
-.offline {
-  top: calc(6px + var(--safe-top));
-  color: var(--amber);
-  background: var(--sand);
-}
-.offline button {
-  text-decoration: underline;
-  margin-left: 10px;
 }
 .landing {
   height: 100%;

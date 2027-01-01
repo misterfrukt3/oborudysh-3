@@ -232,8 +232,11 @@ export function MonthGrid({
     free: 'Всё доступно',
     busy: 'Ничего не доступно',
     some: 'Доступна часть',
-    schedule: paused ? 'По графику, приём заявок приостановлен' : 'Открыто',
+    schedule: paused ? 'По графику, приём заявок приостановлен' : 'Открыто по графику',
   }
+  const visible = Array.from({ length: weekly ? 7 : 42 }, (_, i) => addDay(first, i))
+  const stock = visible.some((d) => ['free', 'busy', 'some'].includes(days?.[d]?.state || ''))
+  const agreement = visible.some((d) => days?.[d]?.byAgreement)
   const step = (delta: number) => {
     if (weekly) {
       move(addDay(first, delta * 7))
@@ -304,22 +307,29 @@ export function MonthGrid({
         {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => (
           <small key={d}>{d}</small>
         ))}
-        {Array.from({ length: weekly ? 7 : 42 }, (_, i) => {
-          const d = addDay(first, i)
+        {visible.map((d) => {
           const endpoint = d === from || d === to,
             inside = from && to && d >= from && d <= to
           const closed = operation && days?.[d]?.[operation]?.length === 0
           const code = closed ? 'closed' : days?.[d]?.state
+          const confirm = !closed && !!days?.[d]?.byAgreement
+          const description =
+            confirm && code === 'schedule'
+              ? 'Передача по согласованию'
+              : code
+                ? names[code] + (confirm ? ', передача по согласованию' : '')
+                : ''
           return (
             <button
               type="button"
               key={d}
               disabled={d < now || d > '2099-12-31' || closed || (weekly && !days?.[d])}
-              aria-label={caption(d) + (code ? ', ' + names[code] : '')}
-              title={code ? names[code] : undefined}
+              aria-label={caption(d) + (description ? ', ' + description : '')}
+              title={description || undefined}
               aria-pressed={endpoint}
               data-day={d}
               data-mark={code}
+              data-agreement={confirm || undefined}
               className={[
                 !weekly && d.slice(5, 7) !== month.slice(5, 7) ? 'other' : '',
                 endpoint ? 'edge' : '',
@@ -337,10 +347,15 @@ export function MonthGrid({
       </div>
       {!room && !paused && (
         <div className="legend-dots">
-          <small data-mark="free">Всё свободно</small>
-          <small data-mark="some">Часть</small>
-          <small data-mark="busy">Занято</small>
+          {stock && (
+            <>
+              <small data-mark="free">Всё свободно</small>
+              <small data-mark="some">Часть</small>
+              <small data-mark="busy">Занято</small>
+            </>
+          )}
           <small data-mark="closed">Закрыто</small>
+          {agreement && <small data-agreement>По согласованию</small>}
         </div>
       )}
     </div>

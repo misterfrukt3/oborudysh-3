@@ -4,7 +4,7 @@ import json
 
 from . import stock_engine
 from .access import allow, rights
-from .booking_core import booking, key
+from .booking_core import booking, camera_accessories, key
 from .common import (
     bad,
     conflict,
@@ -51,9 +51,8 @@ def check_gear(c, b, *, is_draft=False):
         previous = draft(c)["data"] or {}
         if previous.get("kit") != source:
             get_kit(c, source)
-    own = b.get("own", [])
-    if not isinstance(own, list) or any(x not in ("lens", "battery") for x in own) or len(own) > 2:
-        bad()
+    if "own" in b:
+        b["own"] = camera_accessories(c, b.get("items", {}), b["own"], strict=True)
 
 
 def draft(c):
@@ -62,9 +61,12 @@ def draft(c):
     if not row:
         return {"version": 0, "data": None, "updated": None}
     expired = row["data"] and row["updated"] + 10 * DAY <= c.now
+    data = None if expired else json.loads(row["data"] or "null")
+    if data and data.get("own"):
+        data["own"] = camera_accessories(c, data.get("items", {}), data["own"])
     return {
         "version": row["version"] + int(bool(expired)),
-        "data": None if expired else json.loads(row["data"] or "null"),
+        "data": data,
         "updated": iso(row["updated"]),
         "expires": iso(row["updated"] + 10 * DAY) if row["data"] and not expired else None,
     }
