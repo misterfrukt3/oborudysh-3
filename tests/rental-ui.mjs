@@ -283,9 +283,30 @@ async function scenario(browser, engine, width, theme) {
     if (phone) assert(offset > 0)
     await hit(p, p.locator('.model-open').first())
     await title(p, 'Карточка модели')
-    await hit(p, 'Назад')
-    await title(p, 'Техника')
+    // While the catalog reloads, a lone "Все" would let a second tap clear the
+    // selected filter before the other categories have even been restored.
+    const plan = url + '/api/v3/planning'
+    const ready = Promise.withResolvers()
+    const waitForCatalog = async (route) => {
+      if (route.request().postDataJSON().view === 'catalog') await ready.promise
+      await route.fallback()
+    }
+    await p.route(plan, waitForCatalog)
+    try {
+      const [request] = await Promise.all([
+        p.waitForRequest((r) => r.url() === plan && r.postDataJSON().view === 'catalog'),
+        hit(p, 'Назад'),
+      ])
+      assert.equal(request.postDataJSON().category, category)
+      await title(p, 'Техника')
+      await p.locator('.category-rail[aria-busy=true]').waitFor()
+      assert.equal(await strip.getByRole('button').count(), 0)
+    } finally {
+      ready.resolve()
+      await p.unroute(plan, waitForCatalog)
+    }
     await last.waitFor()
+    assert.equal((await last.innerText()).trim(), category)
     assert.equal(await last.getAttribute('aria-pressed'), 'true')
     if (phone) await p.waitForFunction(() => document.querySelector('.category-rail')?.scrollLeft > 0)
     await hit(p, strip.getByRole('button').first())

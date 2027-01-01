@@ -266,6 +266,9 @@
   scrollbar-width: none;
   mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
 }
+.gear-shop .category-rail[aria-busy='true'] {
+  min-height: 52px;
+}
 .gear-shop .category-rail::-webkit-scrollbar {
   display: none;
 }

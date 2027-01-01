@@ -803,10 +803,13 @@ function GearForm({
                       className="chips category-rail"
                       role="group"
                       aria-label="Категории техники"
+                      aria-busy={(!index && query.pending) || undefined}
                     >
-                      <button aria-pressed={!cat} onClick={() => filter('')}>
-                        Все
-                      </button>
+                      {index && (
+                        <button aria-pressed={!cat} onClick={() => filter('')}>
+                          Все
+                        </button>
+                      )}
                       {index?.categories.map((k) => (
                         <button key={k} aria-pressed={cat === k} onClick={() => filter(k)}>
                           {k}
