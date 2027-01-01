@@ -262,6 +262,18 @@ def _available(c, u, row):
     )
 
 
+def current_binding(c: Context, user) -> bool:
+    """A retained membership alone cannot establish a new operator appointment."""
+    try:
+        rows, _ = read_sheet(c)
+    except SheetUnavailable:
+        return False
+    options = candidates(rows, user)
+    return (
+        len(options) == 1 and options[0]["key"] == user["sheet_key"] and _available(c, user, options[0])
+    )
+
+
 def lookup(c: Context):
     """Public onboarding projection. A weak match never reveals any sheet fields."""
     u = c.me

@@ -230,3 +230,49 @@ def test_demo_and_invitation_stand_keep_their_schedule(tmp_path, demo):
         assert db.run(schedule.settings) == schedule.initial()
         assert not db.run(lambda c: c.one("SELECT 1 FROM rental_config"))
         assert db.run(lambda c: c.one("SELECT 1 FROM models"))
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["unavailable", "moved", "other_id", "duplicate_id", "not_active", "discrepancy", "detached"],
+)
+def test_first_appointment_rechecks_bound_identity_without_changing_member_access(store, change):
+    """The original membership survives a dispute. A new staff appointment must wait."""
+    import json
+    from dataclasses import replace
+
+    store.run(start)
+    applicant = login(store, operator=True)
+    before = applicant()
+    uid = before["me"]["id"]
+    tid = 752001
+    assert before["me"]["source"] == "sheet" and not before["rights"]["admin"]
+    original = store.run(lambda c: c.one("SELECT data FROM mock_sheet")[0])
+    data = json.loads(original)
+    first, second = data["rows"]
+    if change == "unavailable":
+        data["available"] = False
+    elif change == "moved":
+        first[0], first[1] = "different-key", tid
+    elif change == "other_id":
+        first[1] = tid + 100
+    elif change == "duplicate_id":
+        second[1] = tid
+    elif change == "not_active":
+        first[8] = "Неактивный"
+    elif change == "discrepancy":
+        store.run(lambda c: directory.discrepancy(c, c.user(uid), "Уточнить связь"))
+    elif change == "detached":
+        store.links = replace(LINKS, directory=False)
+    store.run(lambda c: c.sql("UPDATE mock_sheet SET data=?", packed(data)).rowcount)
+    with pytest.raises(ValueError):
+        store.run(connected.first_senior, tid)
+    after = applicant()
+    assert after["rights"]["member"] and not after["rights"]["admin"]
+    assert before["me"]["profile"] == after["me"]["profile"]
+    assert not store.run(lambda c: c.one("SELECT 1 FROM outbox WHERE event_key='first-senior'"))
+    store.links = LINKS
+    store.run(lambda c: c.sql("UPDATE mock_sheet SET data=?", original).rowcount)
+    store.run(lambda c: directory.sync(c, scheduled=True))
+    store.run(connected.first_senior, tid)
+    assert applicant()["rights"]["senior"]

@@ -167,14 +167,21 @@ def first_senior(c, tid):
                   WHERE u.telegram_id=? AND u.verified IS NOT NULL AND u.archived IS NULL""",
         tid,
     )
-    if (
-        not user
-        or not access.rights(c, c.user(user[0]))["member"]
-        or access.restrictions(c, user[0])
-        or access.needs_rules(c, user[0])
-    ):
+    if not user:
         raise ValueError
     uid = user[0]
+    profile = c.user(uid)
+    if (
+        not access.rights(c, profile)["member"]
+        or access.restrictions(c, uid)
+        or access.needs_rules(c, uid)
+        or c.one("SELECT 1 FROM discrepancies WHERE user_id=?", uid)
+        or (
+            profile["source"] == "sheet"
+            and (not bot_exchange.enabled(c, "membersync") or not directory.current_binding(c, profile))
+        )
+    ):
+        raise ValueError
     c.sql(
         "UPDATE grants SET staff='senior',reason=?,since=? WHERE user_id=?",
         "Первичное назначение оператором",
@@ -447,7 +454,13 @@ def main():
                         "Профиль подтверждён по справочнику. Для назначения выполни first-senior отдельно."
                     )
                     return
-                store.run(first_senior, tid)
+                try:
+                    store.run(first_senior, tid)
+                except ValueError:
+                    raise SystemExit(
+                        "Назначение остановлено. Проверь подтверждение профиля, правила, ограничения "
+                        "и расхождения со справочником. Первое назначение доступно только один раз."
+                    ) from None
                 print("Первый старший назначен. Дальнейшие назначения доступны только в приложении.")
             finally:
                 store.close()

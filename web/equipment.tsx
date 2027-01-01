@@ -141,6 +141,7 @@ function GearForm({
   }
   const [error, warn] = useState('')
   const [errs, errors] = useState<Record<string, string>>({})
+  const [rejectedPlan, setRejectedPlan] = useState('')
   const [locked, lock] = useState(false)
   const guard = useRef(false)
   const state = useCart(server, original)
@@ -186,6 +187,12 @@ function GearForm({
   })
   const models = modelRows(query.data)
   const data = query.data && { ...query.data, models }
+  // A competing booking can be cancelled while the checkout stays open.
+  // Keep the rejection until a successful preview supersedes it, including
+  // when the first refresh fails and usePlanning retains its last snapshot.
+  useLayoutEffect(() => {
+    if (rejectedPlan && !query.pending && !query.error && query.data) setRejectedPlan('')
+  }, [rejectedPlan, query.pending, query.error, query.data])
   const pause = data?.pauses?.equipment
   const index = data?.catalog
   const searching =
@@ -367,12 +374,12 @@ function GearForm({
           </Button>
         </Notice>
       )}
-      {error && <Notice tone="error">{error}</Notice>}
+      {error && page !== 'gear-details' && <Notice tone="error">{error}</Notice>}
     </>
   )
   // A background check of exactly the same basket must not swallow a tap.
   // The write validates availability again inside the booking transaction.
-  const checkingSelection = query.pending && !query.rechecking
+  const checkingSelection = !!rejectedPlan || (query.pending && !query.rechecking)
   const commit = async () => {
     if (guard.current || busy || locked || state.state === 'conflict' || pause) return
     if (stale) {
@@ -414,10 +421,14 @@ function GearForm({
         body,
         {
           onError: (e) => {
-            warn(e.message)
-            errors(e.fields)
+            const availability =
+              ['STOCK_SHORTAGE', 'STOCK_DENIED', 'SCHEDULE', 'TOO_EARLY', 'RESTRICTED'].includes(e.code) ||
+              (e.code === 'FIELDS' && !!(e.fields.start || e.fields.end))
+            setRejectedPlan(availability ? e.message : '')
+            warn(availability ? '' : e.message)
+            errors(availability ? {} : e.fields)
             query.retry()
-            focusField(Object.keys(e.fields)[0] || 'form')
+            focusField(availability ? 'availability' : Object.keys(e.fields)[0] || 'form')
           },
         },
       )
@@ -440,11 +451,12 @@ function GearForm({
         <Loading error={query.error} retry={query.retry} />
       </div>
     )
-  const stockHint = query.changedRange
-    ? query.error
-      ? 'Количество не проверено.'
-      : 'Проверяем количество…'
-    : undefined
+  const stockHint =
+    query.changedRange || rejectedPlan
+      ? query.error
+        ? 'Количество не проверено.'
+        : 'Проверяем количество…'
+      : undefined
   const inCart = (
     <CartList d={d} models={models} change={add} open={open} shortage={shortage} stockHint={stockHint} />
   )
@@ -1083,7 +1095,11 @@ function GearForm({
                   </ul>
                 </>
               )}
-              {!pause && <PlanNotices plan={data} />}
+              {!pause && !!(rejectedPlan || data.error || data.warnings?.length) && (
+                <div id="field-availability" tabIndex={-1} className="stack">
+                  <PlanNotices plan={data} error={rejectedPlan} />
+                </div>
+              )}
               {status}
               {!pause && <p>Резерв появится после отправки. Решение администратора придёт отдельно.</p>}
               {error && (

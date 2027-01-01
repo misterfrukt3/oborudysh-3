@@ -5,8 +5,8 @@ umask 077
 source tools/env.sh
 mode="${1:-all}"
 case "$mode" in
-  all|server|browser|layout|foundation|independent|telegram-ui|guide|pilot|rental|operations|communication|training|resilience) ;;
-  *) echo "Режимы — all, server, browser, layout, foundation, independent, telegram-ui, guide, pilot, rental, operations, communication, training, resilience"; exit 2 ;;
+  all|server|browser|layout|foundation|independent|telegram-ui|guide|pilot|rental|operations|communication|training|resilience|concurrent) ;;
+  *) echo "Режимы — all, server, browser, layout, foundation, independent, telegram-ui, guide, pilot, rental, operations, communication, training, resilience, concurrent"; exit 2 ;;
 esac
 [[ -x .venv/bin/python && -x node_modules/.bin/playwright ]] || ./setup.sh
 # Vite clears its output directory on build. Never replace a live client's files during QA.
@@ -109,12 +109,14 @@ case "$mode" in
     if [[ "$mode" == all ]]; then ob3_run_server_tests; fi
     ob3_run_foundation_tests
     ob3_run_pilot_tests
+    .venv/bin/python tests/test_concurrent_browser.py
     node tests/compact-ui.mjs
     node tests/staff-archive-ui.mjs
     ob3_check_guides
     .venv/bin/python -m tools.browser_suite layout-ui ;;
   layout) .venv/bin/python -m tools.browser_suite layout-ui ;;
   server) ob3_run_server_tests ;;
+  concurrent) .venv/bin/python tests/test_concurrent_browser.py ;;
   foundation) ob3_run_foundation_tests ;;
   independent) .venv/bin/python -m tools.browser_suite independent-ui ;;
   telegram-ui) ob3_run_bridge_tests ;;
