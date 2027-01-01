@@ -201,21 +201,48 @@ const checkTabs = async (browser) => {
     await context.close()
   }
 }
-// Telegram for macOS can suspend CSS transitions in the middle of a colour change.
-// Check the selected state even when the OS has not requested reduced motion.
+// Telegram for macOS can suspend an animation while the WebView still accepts
+// input. Freeze the moving layer and check both the committed choice and paint.
 const checkHelp = async (p) => {
   await btn(p, 'Помощь').tap()
   await title(p, 'Помощь')
+  const settle = () =>
+    p
+      .locator('dialog .ob-glider, dialog .ob-fill, dialog .ob-ink, dialog .ob-pivot, dialog .ob-clipped')
+      .first()
+      .waitFor({ state: 'detached', timeout: 1800 })
   const visual = (name) =>
     btn(p, name).evaluate((b) => {
       const style = getComputedStyle(b)
-      return [b.getAttribute('aria-pressed'), style.backgroundColor, style.transitionDuration]
+      const staticBackground = style.transitionDuration === '0s' || style.transitionProperty === 'transform'
+      return [b.getAttribute('aria-pressed'), style.backgroundColor, staticBackground]
     })
+  await btn(p, 'Светлая').evaluate((b) => {
+    const watch = new MutationObserver(() => {
+      const layer = b.querySelector('.ob-glider')
+      const move = layer?.getAnimations().find((a) => a.id === 'ob-glide')
+      if (!move) return
+      watch.disconnect()
+      move.pause()
+      move.currentTime = 140
+      window.frozenTheme = [
+        b.getAttribute('aria-pressed'),
+        getComputedStyle(layer).backgroundColor,
+        move.playState,
+      ]
+    })
+    watch.observe(b, { childList: true })
+  })
   await btn(p, 'Светлая').tap()
   assert.equal(await p.locator('html').getAttribute('data-theme'), 'light')
-  assert.deepEqual(await visual('Светлая'), ['true', 'rgb(255, 255, 255)', '0s'])
+  assert.deepEqual(await p.evaluate(() => window.frozenTheme), ['true', 'rgb(255, 255, 255)', 'paused'])
+  await settle()
+  assert.deepEqual(await visual('Светлая'), ['true', 'rgb(255, 255, 255)', true])
   const active = await visual('Все')
   await btn(p, 'Вход').tap()
+  assert.equal(await btn(p, 'Вход').getAttribute('aria-pressed'), 'true')
+  assert.equal(await btn(p, 'Все').getAttribute('aria-pressed'), 'false')
+  await settle()
   assert.deepEqual(await visual('Вход'), active)
   assert.notEqual((await visual('Все'))[1], active[1])
   const question = p.locator('.question summary').filter({ hasText: 'Что делать, если данные чужие?' })
