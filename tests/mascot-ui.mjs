@@ -172,7 +172,19 @@ async function test(engine) {
     await page.locator('.m227-tile[data-pose=rest]').waitFor()
     const gear = page.locator('.launch-gear')
     const height = await gear.evaluate((el) => el.offsetHeight)
+    const checkTileEdge = async () => {
+      const edge = await gear.evaluate((el) => {
+        const style = getComputedStyle(el)
+        return [
+          style.backgroundOrigin,
+          style.backgroundRepeat,
+          style.backgroundImage.startsWith('linear-gradient('),
+        ]
+      })
+      assert.deepEqual(edge, ['border-box', 'no-repeat', true])
+    }
     await moving('.m227-tile .m227-rest')
+    await checkTileEdge()
     await page.locator('.m227-out').waitFor({ state: 'detached' })
     assert.equal(await tile.locator(':scope > span').count(), 1)
     await shot('home')
@@ -184,6 +196,7 @@ async function test(engine) {
     )
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' })
     await still('.m227-tile .m227-rest', 5)
+    await checkTileEdge()
     assert.equal(await tile.getAttribute('data-pose'), 'rest')
     await click('Мои брони')
     await still('.bk-empty .m227-rest', 5)

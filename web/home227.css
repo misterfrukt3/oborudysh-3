@@ -96,6 +96,9 @@
     var(--banner-wave) 75%,
     var(--banner-end) 100%
   );
+  /* The transparent border must not pick up a second copy of the light edge. */
+  background-origin: border-box;
+  background-repeat: no-repeat;
   border-color: transparent;
   color: #000;
   justify-content: center;
