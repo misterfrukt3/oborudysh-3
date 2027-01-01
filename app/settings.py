@@ -1,5 +1,6 @@
 import json
 
+from . import help_content, help_hints
 from .access import allow, documents
 from .affiliations import reserved_unit
 from .common import (
@@ -34,7 +35,7 @@ def string_list(v, optional=False):
 
 
 def validate_settings(c, cfg):
-    if set(cfg) != set(fixture("settings")):
+    if set(cfg) - {"bookingHints"} != set(fixture("settings")) - {"bookingHints"}:
         bad()
     errors = {}
     for key in (
@@ -124,15 +125,13 @@ def validate_settings(c, cfg):
         start, end = timestamp(v["from"]), timestamp(v["until"])
         if start and end and end <= start:
             errors["modes"] = "Открытие должно быть позже начала."
-    if not isinstance(cfg["help"], list) or len(cfg["help"]) > 80:
-        bad()
-    for item in cfg["help"]:
-        only(item, "category", "question", "answer")
-        if any(
-            not clean(item.get(k)) or units(item[k]) > 1500 for k in ("category", "question", "answer")
-        ):
-            errors["help"] = "Заполни категорию, вопрос и ответ."
     field_errors(errors)
+    help_content.validate_help(cfg["help"], uploads=True)
+    help_hints.validate_hints(cfg.get("bookingHints", {}))
+
+
+def help_photo(c, n):
+    return help_content.photo(c, n)
 
 
 def read(c):
@@ -140,6 +139,7 @@ def read(c):
     return {
         "version": c.settings_version,
         "data": c.cfg,
+        "hintTemplates": help_hints.templates(),
         "documents": documents(c, True),
         "columns": json.loads(c.one("SELECT data FROM mock_sheet")[0]).get("header", []),
         "history": [
@@ -160,10 +160,13 @@ def update(c, b):
     only(b, "version", "data")
     require_version(b, c.settings_version)
     data = b.get("data")
-    only(data, *c.cfg.keys())
+    only(data, *c.cfg.keys(), "bookingHints")
     cfg = {**c.cfg, **data}
     validate_settings(c, cfg)
-    changed = [k for k in cfg if cfg[k] != c.cfg[k]]
+    uploaded = []
+    if "help" in data:
+        cfg["help"], uploaded = help_content.publish(c, data["help"])
+    changed = [k for k in cfg if cfg[k] != c.cfg.get(k)]
     c.sql("UPDATE settings SET version=version+1,data=?", packed(cfg))
     if c.links and cfg["sync"]["columns"] != c.cfg["sync"]["columns"]:
         # A previous import cannot safely be read under a different mapping even
@@ -179,7 +182,7 @@ def update(c, b):
         "Настройки изменены",
         {"fields": changed, **({"modes": cfg["modes"]} if "modes" in changed else {})},
     )
-    return {"version": c.settings_version + 1}
+    return {"version": c.settings_version + 1, **({"helpPhotoIds": uploaded} if uploaded else {})}
 
 
 def publish(c, doc, b):

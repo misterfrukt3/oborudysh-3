@@ -104,7 +104,10 @@ async def test_change_of_level_or_confirmation_source_keeps_profile_draft(env, a
         await senior.manage(member, {"action": action, "token": card["sync"]["manualToken"]})
         expected = profile
     else:
-        await senior.manage(member, {"action": action, "level": "Стажёр"})
+        plan = await senior.manage(member, {"action": "level_preview", "level": "Стажёр"})
+        await senior.manage(
+            member, {"action": action, "level": "Стажёр", "token": plan["preview"]["token"]}
+        )
         expected = {**profile, "level": "Стажёр"}
     reopened = await env.actor(actor)
     new_base = (await reopened.get())["me"]["profileVersion"]

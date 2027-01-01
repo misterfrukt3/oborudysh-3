@@ -29,6 +29,22 @@ export const reviewer = document.documentElement.dataset.mode === 'reviewer'
 export const localClient = reviewer || document.documentElement.dataset.mode === 'local'
 export let demo = localClient
 export let actor = reviewer ? 'senior' : demo ? new URLSearchParams(location.search).get('as') || '' : ''
+// Telegram can append launch parameters to the fragment after a Mini App destination.
+export const currentRoute = () =>
+  location.hash
+    .replace(/^#\/?/, '')
+    .split(/[?&]/, 1)[0]
+    .replace(/^tgWebApp.*$/, '')
+
+export function questionDraft(linked: number) {
+  // Personal previews share a database and numeric ID with the author. A preview
+  // must never pick up the author's text or consent to private Telegram replies.
+  return 'ask.' + linked + (actor.startsWith('me-') ? '.' + actor : '')
+}
+function questionAt(route: string) {
+  const ask = /^ask(?:\/(\d{1,16}))?$/.exec(route)
+  return ask ? questionDraft(Number(ask[1] || 0)) : ''
+}
 export const prefix = '/api/v3'
 // Generate a fresh deep link from an allow-listed object only. Do not copy launch
 // arguments, an actor, cookies, initData, client filters or the private tunnel origin.
@@ -291,8 +307,10 @@ function remember(slot: string, item?: Attempt) {
   }
 }
 const retryPrefix = () => 'ob3.retry.' + auth.account + '.'
-const draftName = (kind: string) =>
-  kind === 'equipment' ? 'gear-draft-' + auth.account : 'studio-draft-' + auth.account + '-0-0'
+function draftName(kind: string) {
+  if (kind.startsWith('ask.')) return 'ob3.talk.' + auth.account + '.' + kind
+  return kind === 'equipment' ? 'gear-draft-' + auth.account : 'studio-draft-' + auth.account + '-0-0'
+}
 async function draftStamp(kind: string) {
   try {
     return await fingerprint(tabStorage.getItem(draftName(kind)) || '')
@@ -309,25 +327,27 @@ export async function confirmedAfterReload(route: string) {
     return ''
   }
   // A reload can only read a result. It never submits a command automatically.
+  const question = questionAt(route)
   for (const slot of slots.reverse()) {
     const attempt = lookup(slot)
-    if (!attempt || auth !== account || !['equipment', '626', '628'].includes(attempt.kind)) continue
-    const relevant =
-      attempt.kind === 'equipment'
+    if (!attempt || auth !== account) continue
+    const relevant = question
+      ? question === attempt.kind
+      : attempt.kind === 'equipment'
         ? route === 'gear-details'
-        : route === 'studio/' + attempt.kind + '/details'
+        : ['626', '628'].includes(attempt.kind) && route === 'studio/' + attempt.kind + '/details'
     if (!relevant) continue
     try {
       const result = await read<Receipt>('/operations/' + attempt.key)
       if (auth !== account || !result.ok || !result.number || !Number.isSafeInteger(result.number)) continue
       remember(slot)
-      if (attempt.draft && attempt.draft === (await draftStamp(attempt.kind))) {
+      if (attempt.draft && attempt.draft === (await draftStamp(attempt.kind)) && auth === account) {
         try {
           tabStorage.removeItem(draftName(attempt.kind))
         } catch {
           /* draft unchanged */
         }
-        return 'booking/' + result.number
+        return (question ? 'talk/' : 'booking/') + result.number
       }
     } catch (e) {
       if (asError(e).status === 401) throw e
@@ -345,6 +365,10 @@ export async function command(
   track?: (key: string) => void,
 ): Promise<Receipt> {
   const account = auth
+  const question =
+    path === '/talk/ask' || (path === '/talk/bot' && (body as { action?: string }).action === 'ask')
+      ? questionAt(currentRoute())
+      : ''
   const raw = JSON.stringify([auth.account, method, path, body])
   // pagehide sends must reach fetch synchronously. A normal write waits for a stable
   // fingerprint first, so that a lost response and a reload preserve its operation key.
@@ -358,7 +382,7 @@ export async function command(
   const key = pending.get(signature) || previous?.key || uid()
   pending.set(signature, key)
   track?.(key)
-  const kind = path === '/rental/bookings' ? String((body as { kind?: string }).kind) : 'action'
+  const kind = path === '/rental/bookings' ? String((body as { kind?: string }).kind) : question || 'action'
   if (slot) {
     const draft = kind === 'action' ? undefined : await draftStamp(kind)
     if (auth !== account) throw new ApiError(401, 'SESSION', 'Сеанс изменился.')

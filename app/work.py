@@ -334,6 +334,7 @@ def detail(c, row):
         "received": iso(d.get("receivedAt")),
         "needs": d.get("needs", []),
         "own": core.camera_accessories(c, json.loads(row["items"]), d["own"]) if d.get("own") else [],
+        "ownReview": core.review_accessories(c, json.loads(row["items"]), d),
         "responsible": person(c, core.assigned(row, "receiver")),
         "openerName": person(c, d.get("actualOpener") or row["opener"]),
         "reviewPending": bool(

@@ -4,7 +4,7 @@ import json
 
 from . import stock_engine
 from .access import allow, rights
-from .booking_core import booking, camera_accessories, key
+from .booking_core import booking, camera_accessories, key, review_accessories
 from .common import (
     bad,
     conflict,
@@ -62,10 +62,15 @@ def draft(c):
         return {"version": 0, "data": None, "updated": None}
     expired = row["data"] and row["updated"] + 10 * DAY <= c.now
     data = None if expired else json.loads(row["data"] or "null")
+    review = review_accessories(c, data.get("items", {}), data) if data else []
+    if data:
+        # A read-only reminder. The PUT payload still accepts scoped choices only.
+        data.pop("ownReview", None)
     if data and data.get("own"):
         data["own"] = camera_accessories(c, data.get("items", {}), data["own"])
     return {
         "version": row["version"] + int(bool(expired)),
+        **({"ownReview": review} if review else {}),
         "data": data,
         "updated": iso(row["updated"]),
         "expires": iso(row["updated"] + 10 * DAY) if row["data"] and not expired else None,
@@ -83,6 +88,12 @@ def save(c, b):
     if data is not None:
         only(data, *COMMON, *GEAR)
         check_gear(c, data, is_draft=True)
+        if old.get("ownReview"):
+            review = review_accessories(
+                c, old["data"]["items"], {**old["data"], "ownReview": old["ownReview"]}, updated=data
+            )
+            if review:
+                data = {**data, "ownReview": review}
         for k, n in (("title", 100), ("org", 120), ("note", 400)):
             limited(data.get(k, ""), n, k)
         for k in ("start", "end"):

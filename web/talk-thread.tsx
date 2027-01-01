@@ -16,7 +16,7 @@ import { command } from './api'
 import { OfflinePhotos, usePhotos, type DraftPhoto } from './talk-photos'
 import { Back, Button, date, Loading, Modal, Notice, ObjectLink, Submit, Tag, useApp, useLoad } from './ui'
 import { caption, day, time } from './bookingTypes'
-import { bookLabel, delivery, Photo, TextBox, topicLabel, usePen } from './talk-shared'
+import { bookLabel, delivery, Photo, simulatedChat, TextBox, topicLabel, usePen } from './talk-shared'
 import type { Booking, Conversation, Message, Person } from './talk-shared'
 
 function Contact({ who, label }: { who?: Person | null; label: string }) {
@@ -479,7 +479,7 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
   const [error, fail] = useState('')
   const [reopen, setOpen] = useState(false)
   const [simulate, channel] = useState(d.mine && !d.booking && d.source === 'bot')
-  const bot = !b.connected && simulate
+  const bot = simulatedChat(b.connected) && simulate
   const editor = useRef<HTMLFormElement>(null)
   const internal = privateMode && !d.mine
   const { text, photos } = internal ? privateText : publicText
@@ -698,7 +698,7 @@ function LiveDialog({ d, base, nav }: { d: Conversation; base: string; nav: (pag
               {d.booking && d.photosEnabled && photos.length > 0 && (
                 <small>Выбрано фотографий · {photos.length}. Изменить можно вверху чата.</small>
               )}
-              {!b.connected && d.mine && !d.booking && (
+              {simulatedChat(b.connected) && d.mine && !d.booking && (
                 <label className="check">
                   <input type="checkbox" checked={bot} onChange={(e) => channel(e.target.checked)} />
                   Ответить через тестовый бот

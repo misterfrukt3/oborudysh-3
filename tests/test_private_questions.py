@@ -63,11 +63,14 @@ class Conversation:
         )
         assert all(not data or len(data.encode()) <= 64 for data in self.buttons.values())
         if mark:
+            answer = self.buttons.get("Ответить") or ""
+            expected = self.g.origin + "/"
+            if answer.startswith("qh:reply:") and "Задать вопрос" not in self.buttons:
+                number = answer.split(":")[-1]
+                assert number.isdecimal() and f"Обращение №{number}" in self.output
+                expected += "#talk/" + number
             assert all(
-                b.web_app.url == self.g.origin + "/"
-                for row in mark.inline_keyboard
-                for b in row
-                if b.web_app
+                b.web_app.url == expected for row in mark.inline_keyboard for b in row if b.web_app
             )
         return self.output
 

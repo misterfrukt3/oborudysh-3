@@ -1,5 +1,5 @@
 import { modelPhoto } from './modelPhoto'
-import { cameraMarks } from './own'
+import { accessoryReview, cameraMarks } from './own'
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
@@ -251,12 +251,14 @@ export function CartList({
 export function Compatibility({
   models,
   d,
+  ownReview,
   change,
   patch,
   collapsible = false,
 }: {
   models: Model[]
   d: Cart
+  ownReview?: string[]
   change: (k: string, n: number) => void
   patch: (v: Partial<Cart>) => void
   collapsible?: boolean
@@ -264,8 +266,24 @@ export function Compatibility({
   const cameras = models.filter((m) => m.kind === 'camera' && d.items[m.id])
   if (!cameras.length) return null
   const marks = cameraMarks(d.own, cameras)
+  const resolved = (cam: Model, type: 'lens' | 'battery') => {
+    const key = type === 'lens' ? 'mount' : 'battery'
+    return (
+      (type === 'lens' ? cam.lensIncluded : cam.batteryIncluded) ||
+      marks.has(type + ':' + cam.id) ||
+      (cam[key] && models.some((m) => m.kind === type && d.items[m.id] && m[key] === cam[key]))
+    )
+  }
+  const missing = (['lens', 'battery'] as const).filter((type) =>
+    cameras.some((cam) => !resolved(cam, type)),
+  )
+  const reminder = accessoryReview(
+    missing.filter((kind) => ownReview?.includes(kind)),
+    d.own,
+  )
   const contents = (
     <>
+      {reminder && <Notice>{reminder} Нажми «Есть своё» у нужной камеры.</Notice>}
       {cameras.map((cam) => (
         <div className="stack tight" key={cam.id}>
           <b>{cam.name}</b>
@@ -331,16 +349,7 @@ export function Compatibility({
     </>
   )
   if (collapsible) {
-    const complete = cameras.every((cam) =>
-      (['lens', 'battery'] as const).every((type) => {
-        const key = type === 'lens' ? 'mount' : 'battery'
-        return (
-          (type === 'lens' ? cam.lensIncluded : cam.batteryIncluded) ||
-          marks.has(type + ':' + cam.id) ||
-          (cam[key] && models.some((m) => m.kind === type && d.items[m.id] && m[key] === cam[key]))
-        )
-      }),
-    )
+    const complete = !missing.length
     return (
       <details className="gear-fold gear-fit" open={!complete}>
         <summary>

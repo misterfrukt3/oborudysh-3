@@ -1,5 +1,7 @@
 """Public resource, cart, reservation and schedule endpoints."""
 
+import json
+
 from . import access, stock, stock_engine, tasks
 from . import rental_actions as actions
 from . import rental_cart as cart
@@ -163,8 +165,12 @@ def studio_suggestions(c, kind, start, duration, p, existing, needs):
     return [{"start": iso(t), "end": iso(t + duration)} for t in results]
 
 
-def equipment_calendar(c, b, options, start, end, *, paused=False, existing=None):
-    day = sc.parse_day(b["month"])
+def equipment_calendar(c, b, options, start, end, *, paused=False, existing=None, nearby=False):
+    day = (
+        max(sc.midnight(start) - 14 * sc.DAY, sc.midnight(c.now))
+        if nearby
+        else sc.parse_day(b["month"])
+    )
     u = options["user"]
     model_id = key(b["model"]) if b.get("model") else None
     items = b.get("items") or ({str(model_id): 1} if model_id else {})
@@ -194,19 +200,22 @@ def equipment_calendar(c, b, options, start, end, *, paused=False, existing=None
     suggestions = []
     rule = sc.settings(c)["equipment"]
     latest = None if p["admin"] else c.now + rule["days"] * sc.DAY
-    earliest = max(start or 0, (c.now + 59) // 60 * 60)
+    earliest = (c.now + 59) // 60 * 60
+    if not nearby:
+        earliest = max(start or 0, earliest)
     timeline = {}
     ids = set(items)
     if model_id:
         ids.add(str(model_id))
     if ids and not paused:
+        since = max(day, c.now) if nearby else day
         through = day + 42 * sc.DAY + duration + stock_engine.PREP
         rows = stock.catalog(c, **options, selected={int(k) for k in ids}, summary=True)
         for row in rows:
             # A temporary block can expire inside the displayed period. A missing
             # permission is separate from availability and cannot expire this way.
             if row["allowed"] or "closedUntil" in row:
-                timeline[str(row["id"])] = stock.calendar(c, row["id"], day, through, **options)
+                timeline[str(row["id"])] = stock.calendar(c, row["id"], since, through, **options)
 
     def agreement(t):
         try:
@@ -225,32 +234,41 @@ def equipment_calendar(c, b, options, start, end, *, paused=False, existing=None
     suggest = movable and items.keys() <= timeline.keys()
     for i in range(42):
         d = day + i * sc.DAY
-        key_date = sc.moscow(d).date().isoformat()
+        # In a conflict preview only nearby suggestions are returned. Avoid
+        # computing the calendar grid and stop once no later day could be closer.
+        if nearby and (
+            not suggest
+            or (latest is not None and d > latest)
+            or (len(suggestions) == 3 and d - start > abs(suggestions[-1] - start))
+        ):
+            break
         issue = sc.windows(c, "equipment", d, p, "issue")
-        take = sc.windows(c, "equipment", d, p, "receive")
-        when = d + hour
-        state = "schedule" if issue or take else "closed"
-        by_agreement = False
-        # A future draft can show availability before the submission window opens.
-        if movable or when == original:
-            hint = agreement(when) if when >= c.now or when == original else None
-            if hint is None:
-                state = "closed"
-            else:
-                by_agreement = hint
-                if check_stock:
-                    amount = enough(when)
-                    state = "free" if amount == len(items) else "some" if amount else "busy"
-        moments[key_date] = {
-            "state": state,
-            "byAgreement": by_agreement,
-            "issue": [[iso(a), iso(z)] for a, z in issue],
-            "receive": [[iso(a), iso(z)] for a, z in take],
-        }
+        if not nearby:
+            key_date = sc.moscow(d).date().isoformat()
+            take = sc.windows(c, "equipment", d, p, "receive")
+            when = d + hour
+            state = "schedule" if issue or take else "closed"
+            by_agreement = False
+            # A future draft can show availability before the submission window opens.
+            if movable or when == original:
+                hint = agreement(when) if when >= c.now or when == original else None
+                if hint is None:
+                    state = "closed"
+                else:
+                    by_agreement = hint
+                    if check_stock:
+                        amount = enough(when)
+                        state = "free" if amount == len(items) else "some" if amount else "busy"
+            moments[key_date] = {
+                "state": state,
+                "byAgreement": by_agreement,
+                "issue": [[iso(a), iso(z)] for a, z in issue],
+                "receive": [[iso(a), iso(z)] for a, z in take],
+            }
         first = max(d, earliest)
         if (
             suggest
-            and len(suggestions) < 3
+            and (nearby or len(suggestions) < 3)
             and first < d + sc.DAY
             and (latest is None or first <= latest)
         ):
@@ -259,29 +277,54 @@ def equipment_calendar(c, b, options, start, end, *, paused=False, existing=None
             candidates = {max(v, first) for v, _ in issue}
             if original is not None and first <= original < d + sc.DAY:
                 candidates.add(original + 60)
+                if nearby:
+                    candidates.add(original - 60)
+            if nearby:
+                # The last eligible day can have no later alternatives. To find the
+                # closest earlier start, consider the right edges of free windows too.
+                candidates.update(z for _, z in issue)
+                if latest is not None:
+                    candidates.add(latest - latest % 60)
             for start_seg in timeline.values():
                 candidates.update(
                     (s["start"] + 59) // 60 * 60 for s in start_seg if d <= s["start"] < d + sc.DAY
                 )
+                if nearby:
+                    # The loan limit ends at return. Physical stock must remain
+                    # sufficient for another 30 minutes, also before the next loan.
+                    candidates.update(
+                        (s["start"] - lead) // 60 * 60
+                        for s in start_seg
+                        for lead in (duration, duration + stock_engine.PREP)
+                        if d <= s["start"] - lead < d + sc.DAY
+                    )
             for x in {sc.midnight(d + duration), sc.midnight(d + duration) + sc.DAY}:
-                candidates.update(a - duration for a, _ in sc.windows(c, "equipment", x, p, "receive"))
-            offered = next(
-                (
-                    t
-                    for t in sorted(candidates)
-                    if first <= t < d + sc.DAY
-                    and t != original
-                    and (latest is None or t <= latest)
-                    and agreement(t) is False
-                    and enough(t) == len(items)
-                ),
-                None,
+                for a, z in sc.windows(c, "equipment", x, p, "receive"):
+                    candidates.add(a - duration)
+                    if nearby:
+                        candidates.add(z - duration)
+            eligible = sorted(
+                t
+                for t in candidates
+                if first <= t < d + sc.DAY and t != original and (latest is None or t <= latest)
             )
-            if offered and offered != start:
-                suggestions.append({"start": iso(offered), "end": iso(offered + duration)})
+            directions = (
+                ([t for t in eligible if t > start], [t for t in reversed(eligible) if t < start])
+                if nearby
+                else (eligible,)
+            )
+            for times in directions:
+                offered = next(
+                    (t for t in times if agreement(t) is False and enough(t) == len(items)),
+                    None,
+                )
+                if offered and offered != start:
+                    suggestions.append(offered)
+            if nearby:
+                suggestions = sorted(suggestions, key=lambda t: (abs(t - start), t))[:3]
     return {
         "days": moments,
-        "suggestions": suggestions,
+        "suggestions": [{"start": iso(t), "end": iso(t + duration)} for t in suggestions],
         "timeline": [
             {"start": iso(e["start"]), "end": iso(e["end"]), "available": e["available"]}
             for e in timeline.get(str(model_id), [])
@@ -398,6 +441,20 @@ def preview(c, b):
             data.update(
                 equipment_calendar(c, b, options, start, end, paused=kind in pauses, existing=old)
             )
+        elif (
+            old
+            and view == "cart"
+            and start
+            and data.get("code") in ("STOCK_SHORTAGE", "STOCK_DENIED", "SCHEDULE", "FIELDS")
+            and items == json.loads(old["items"])
+            and actions.editable(c, old)
+            and actions.offer(c, old)
+        ):
+            # Reuse the calendar's stock snapshot and both handover schedules.
+            # The offer card only needs times, not 42 days of calendar data.
+            data["suggestions"] = equipment_calendar(
+                c, b, options, start, end, existing=old, nearby=True
+            )["suggestions"]
     else:
         d = sc.parse_day(b["day"]) if b.get("day") else sc.midnight(start or c.now)
         data["rooms"] = {k: sc.studio_day(c, k, d, exclude=exclude, user=user) for k in sc.ROOMS}

@@ -117,6 +117,17 @@ def queue(c, t, body, *, author=False, message=None, key=None, to=None):
                 )
             ]
         recipients = [uid for uid in recipients if uid not in (t["owner"], t["subject"])]
+    # Existing app questions on a connected installation share the private dialogue.
+    # Do this only for new answer events. Do not resend the pre-upgrade history.
+    if author and c.links and t["booking_id"] is None and t["origin"] == "app":
+        c.sql(
+            """INSERT OR IGNORE INTO telegram_question_links(thread,telegram_id)
+               SELECT ?,g.telegram_id FROM users u JOIN test_guests g ON u.telegram_id=g.telegram_id
+               JOIN test_owner b ON b.bot_id=? WHERE u.id=?""",
+            t["id"],
+            c.links.bot_id,
+            t["owner"],
+        )
     caption = booking_label(row) if row else f"Обращение №{t['id']}"
     for uid in recipients or [None]:
         c.sql(

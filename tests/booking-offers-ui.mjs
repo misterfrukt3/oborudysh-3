@@ -87,6 +87,16 @@ async function keepAndDelegate() {
   const sent = await change(admin, next, 'transfer', { slot: 'receiver', target })
   const colleague = await open('tech', sent)
   await colleague.getByText(/предлагает передачу · Приём/).waitFor()
+  const history = colleague.locator('.rent-details').filter({ hasText: 'Хронология' })
+  await hit(history.locator('summary'))
+  const transfer = history.locator('.timeline-item').filter({ hasText: 'Предложена передача' })
+  const pending = (await admin(route(sent))).staff
+  await transfer.getByText('Задача · Приём техники', { exact: true }).waitFor()
+  await transfer
+    .getByText('Кому · ' + pending.team.find((x) => x.id === target).name, { exact: true })
+    .waitFor()
+  assert.equal(pending.receiver, (await admin('bootstrap')).me.id)
+  await fit(colleague)
   await hit(button(colleague, 'Принять'))
   const invitation = colleague.getByRole('dialog')
   await invitation.getByText('Приём', { exact: true }).first().waitFor()
@@ -165,7 +175,124 @@ async function occupiedStudio() {
   assert.deepEqual(after.needs, ['Белый фон'])
   assert.deepEqual(after.reconfirm.sort(), ['opener', 'receiver'])
   assert.equal((await member(route(gear))).version, gear.version)
+  assert.equal(await p.locator('.timeline-item').count(), 0)
   await p.close()
+  const assistance = 'Поставить свет ' + 'Ф'.repeat(380)
+  const extra = await change(member, after, 'edit', {
+    needs: ['Белый фон', 'Помощь Media Tech'],
+    assistance,
+  })
+  await change(member, extra, 'edit', { needs: [] })
+  assert.equal((await member(route(r))).assistance, '')
+  const staff = await open('senior', r)
+  const history = staff.locator('.rent-details').filter({ hasText: 'Хронология' })
+  await hit(history.locator('summary'))
+  await history.getByText('Что понадобится · Белый фон, Хромакей → Белый фон', { exact: true }).waitFor()
+  const cleared = history.locator('.timeline-item').filter({ hasText: 'Белый фон, Помощь Media Tech → —' })
+  await cleared.getByText('Было · ' + assistance, { exact: true }).waitFor()
+  await cleared.getByText('Стало · —', { exact: true }).waitFor()
+  await hit(button(cleared, 'Показать полностью'))
+  await fit(staff)
+  await staff.close()
+}
+
+async function shortCorrection() {
+  const today = (kind, start, end) => ({
+    kind,
+    start: '2027-01-18T' + start + ':00+03:00',
+    end: '2027-01-18T' + end + ':00+03:00',
+  })
+  const correction = 'Вернуть на доработку'
+  // The server clock is 09:00 Moscow. The WebView itself uses another time zone.
+  for (const [kind, start, end] of [
+    ['626', '17:00', '18:00'],
+    ['628', '15:00', '16:00'],
+  ]) {
+    const r = await order(member, today(kind, start, end))
+    const p = await open('senior', r)
+    await p.getByText(/До начала брони осталось 8 часов или меньше/).waitFor()
+    assert.equal(await button(p, correction).count(), 0)
+    await button(p, 'Предложить перенос').waitFor()
+    await button(p, 'Чат заявки').waitFor()
+    await fit(p)
+    await p.close()
+  }
+  const r = await order(member, today('628', '17:01', '19:00'))
+  const p = await open('senior', r)
+  await hit(button(p, correction))
+  const popup = p.getByRole('dialog')
+  await popup.getByRole('textbox').fill('Нужны ли стойки?')
+  await hit(button(popup, correction))
+  await popup.waitFor({ state: 'hidden' })
+  await p.close()
+  const author = await open('member', r)
+  await author.getByText(/Исправь заявку до .*17:00 мск/).waitFor()
+  await button(author, 'Исправить заявку').waitFor()
+  await fit(author)
+  await author.close()
+  console.log(engine, '· 626 и 628, граница восьми часов по Москве · OK')
+}
+
+async function occupiedEquipment() {
+  const stamp = (time) => '2027-01-21T' + time + ':00+03:00'
+  const when = (start, end) => ({ kind: 'equipment', start: stamp(start), end: stamp(end) })
+  const gear = async (user, start, end, items, extra = {}) =>
+    order(user, when(start, end), {
+      items,
+      draftVersion: (await user('rental/draft')).version,
+      ...extra,
+    })
+  const studio = await order(member, { ...when('11:00', '13:00'), kind: '626' })
+  const items = { 1: 2, 2: 3 }
+  const initial = await gear(member, '14:45', '16:45', items, { linked: studio.number })
+  const r = await propose(admin, await change(admin, initial, 'approve_take'), when('11:15', '13:15'))
+  await gear(other, '11:15', '13:15', { 1: 1 })
+  await gear(tech, '13:15', '14:00', { 2: 1 })
+  const p = await open('member', r)
+  const preview = p.waitForRequest(
+    (req) => req.url().endsWith('/planning') && req.postDataJSON()?.exclude === r.number,
+  )
+  await hit(button(p, 'Принять время'))
+  const query = (await preview).postDataJSON()
+  assert.deepEqual(query.items, items)
+  assert.equal(query.view, 'cart')
+  await p.getByText('Свободное время для всего состава').waitFor()
+  await p.getByText(/Исходная бронь сохранена/).waitFor()
+  const original = await member(route(r))
+  assert.equal(original.version, r.version)
+  assert.equal(original.status, 'approved')
+  const choice = p.getByRole('button', { name: /Техника .*14:30 – 16:30/ })
+  await hit(choice)
+  const dialog = p.getByRole('dialog')
+  const confirm = button(dialog, 'Отправить на согласование')
+  await dialog.getByText(/Проверь время связанной студии отдельно/).waitFor()
+  await fit(p)
+  await hit(button(dialog, 'Назад'))
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal((await member(route(r))).version, r.version)
+  await hit(choice)
+  await confirm.waitFor()
+  // A second booking now overlaps only our proposed hours including preparation.
+  await gear(other, '13:45', '14:15', { 1: 1 })
+  await dialog.getByText(/Это окно уже недоступно/).waitFor()
+  assert(await confirm.isDisabled())
+  await hit(button(dialog, 'Назад'))
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal((await member(route(r))).version, r.version)
+  await hit(p.getByRole('button', { name: /Техника .*14:46 – 16:46/ }))
+  await hit(confirm)
+  await dialog.waitFor({ state: 'hidden' })
+  await p.getByText('На повторном согласовании', { exact: true }).first().waitFor()
+  const after = await member(route(r))
+  assert.deepEqual(after.items, items)
+  assert.equal(after.status, 'pending')
+  assert.equal(after.offer, null)
+  assert.equal(Date.parse(after.start), Date.parse(stamp('14:46')))
+  assert.deepEqual(after.reconfirm.sort(), ['opener', 'receiver'])
+  assert.equal((await member(route(studio))).version, studio.version)
+  await fit(p)
+  await p.close()
+  console.log(engine, '· две модели, два конфликта, подтверждение и сохранение связанной студии · OK')
 }
 
 // A room may be blocked while a responsible employee is confirming the old time.
@@ -250,6 +377,8 @@ try {
   await keepAndDelegate()
   await occupiedStudio()
   await closedStudio()
+  await shortCorrection()
+  await occupiedEquipment()
   assert.deepEqual(errors, [])
   console.log(engine, '· исходное время, передача приёма, два конфликта студии и новая проверка · OK')
 } finally {

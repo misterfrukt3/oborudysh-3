@@ -133,7 +133,9 @@ async function staleRegistration() {
   async function choose() {
     await button(page, 'Подтвердить профиль').press('Enter')
     assert.equal(await dialog.getByRole('radio').count(), 1)
-    assert(await dialog.getByRole('radio', { name: 'ССФ', exact: true }).isChecked())
+    const level = dialog.getByRole('radio', { name: 'ССФ', exact: true })
+    assert.equal(await level.isChecked(), false)
+    await level.check()
     await dialog.locator('#field-reason').fill('Личность проверена')
   }
   const submit = button(dialog, 'Подтвердить уровень')

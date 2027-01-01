@@ -6,11 +6,15 @@ from uuid import uuid4
 from . import access, bot_queue
 from .common import conflict, hidden, iso, packed, units
 from .reports_config import date_id, fault
-from .reports_digest import entry
+from .reports_digest import doc, entry
 from .reports_scores import daily
 from .schedule import midnight
 
 PART_SIZE = 8
+# Reserve room for the common navigation and decision buttons. A long reminder
+# must split before its rows are acknowledged, never while building a keyboard.
+ROUTES_PER_PART = 24
+LINK_FIELDS = ("route", "schedule", "detail", "chat", "arrival", "delay", "submit", "rules", "dispute")
 NAMES = {
     "personal": "Личная сводка",
     "channel": "Общая сводка",
@@ -47,14 +51,16 @@ def reserved(c, key):
 
 def splits(items):
     chunk = []
-    chars = 0
+    chars = links = 0
     for item in items:
+        extra = sum(bool(item.get(k)) for k in LINK_FIELDS)
         n = units(item["group"]) + units(item["text"]) + 60
-        if chunk and (len(chunk) >= PART_SIZE or n + chars > 3600):
+        if chunk and (len(chunk) >= PART_SIZE or n + chars > 3600 or links + extra > ROUTES_PER_PART):
             yield chunk
             chunk = []
-            chars = 0
+            chars = links = 0
         chars += n
+        links += extra
         chunk.append(item)
     if chunk:
         yield chunk
@@ -90,6 +96,35 @@ def confirm(c, p, body):
         p["id"],
     )
     c.changed()
+
+
+def confirm_direct(c, row, reminder):
+    """The direct approval carried the start reminder. Share its durable receipt."""
+    if seen(c, reminder["key"]):
+        return
+    run = f"direct-start:{row['id']}"
+    day = row["claimed"] or c.now
+    body = doc("Напоминание", day, "", "")
+    body["items"] = [reminder]
+    c.sql(
+        """INSERT INTO report_runs(key,mode,uid,day,due,expires,created)
+        VALUES(?,'owner',?,?,?,?,?)""",
+        run,
+        row["owner"],
+        date_id(day),
+        day,
+        day + 3600,
+        day,
+    )
+    n = c.sql(
+        """INSERT INTO report_parts(run,part,keys_json,audience,attempts)
+        VALUES(?,1,?,'member',?)""",
+        run,
+        packed(part_keys(body["items"])),
+        row["attempts"],
+    ).lastrowid
+    confirm(c, {"id": n}, body)
+    finalize(c, run)
 
 
 def finalize(c, run):
@@ -295,7 +330,7 @@ def diagnostics(c):
     targets = []
     for target, label in [("work", "Рабочий канал"), ("history", "Канал истории")]:
         if c.links:
-            dest = getattr(c.links, target)
+            dest = c.work_channel if target == "work" else c.links.history
             if not dest:
                 targets.append({"name": label + " · отключён", "last": None, "waiting": 0})
                 continue

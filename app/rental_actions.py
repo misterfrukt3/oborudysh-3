@@ -38,6 +38,7 @@ STAFF = {
     "cancel_staff",
 }
 SLOTS = ("opener", "receiver")
+CORRECTION_TIME = 8 * 3600
 
 
 def extras(c, b, room):
@@ -141,6 +142,7 @@ def create(c, b):
             "end": iso(end),
             "items": b.get("items", {}),
             "needs": ext.get("needs", []),
+            **({"assistance": ext["assistance"]} if ext.get("assistance") else {}),
         },
     )
 
@@ -260,7 +262,12 @@ def scope_changes(c, row, slot, uid):
     data = json.loads(row["data"])
     changes["data"] = {
         "reconfirm": [s for s in data.get("reconfirm", []) if s not in slots],
-        "desk": [s for s in data.get("desk", []) if s not in slots],
+        # 19.06. Подтверждение времени не передаёт визит другому сотруднику.
+        "desk": [
+            s
+            for s in data.get("desk", [])
+            if s not in slots or (uid is not None and assigned(row, s) == uid)
+        ],
     }
     return changes
 
@@ -348,7 +355,12 @@ def reassign(c, row, b):
                 f"booking/{row['id']}",
                 staff="admin",
             )
-            return commit(c, row, "Предложена передача", detail={"target": uid, "slot": slot})
+            return commit(
+                c,
+                row,
+                "Предложена передача",
+                detail={"target": uid, "targetName": name(c, uid), "slot": slot},
+            )
         if action == "confirm":
             if type(b.get("accept")) is not bool:
                 bad()
@@ -415,6 +427,33 @@ def editable(c, row):
         and not row["issue_at"]
         and not row["closed_at"]
         and (row["kind"] == "equipment" or c.now < row["starts"])
+    )
+
+
+def limited_correction(row):
+    return (
+        row["status"] == "correction"
+        and row["kind"] != "equipment"
+        and row["due"] is not None
+        and row["due"] >= row["starts"]
+    )
+
+
+def legacy_correction_hint(c, row, *, studio_closed):
+    """Keep the original expiry on older bookings and state the actual editing window."""
+    if not limited_correction(row):
+        return None
+    prefix = "На выбранное время студия закрыта. " if studio_closed else ""
+    deadline = sc.fmt(row["starts"])
+    expiry = sc.fmt(row["due"])
+    if c.now < row["starts"]:
+        return (
+            f"{prefix}Исправления можно отправить до {deadline}. С начала брони правки закрыты. "
+            f"Если не отправить их вовремя, резерв освободится {expiry}."
+        )
+    return (
+        f"{prefix}Время исправлений закончилось {deadline}. "
+        f"Резерв освободится {expiry}. Обсуди дальнейшие действия в чате заявки."
     )
 
 
@@ -501,7 +540,6 @@ def edit(c, row, b, *, accepted=None):
         update["reconfirm"] = [
             s for s in SLOTS if assigned(row, s) and assigned(row, s) not in (accepted, c.uid)
         ]
-        update["desk"] = []
     changes["data"] = update
     new_review = reset and row["status"] in ("approved", "correction")
     msg = "Изменения сохранены. " + (
@@ -640,8 +678,13 @@ def act(c, n, b):
             deny()
         if row["status"] == "correction" or offer(c, row):
             conflict("Сначала дождись ответа на предыдущий запрос.")
+        due = c.now + CORRECTION_TIME
+        if not gear and due >= row["starts"]:
+            conflict(
+                "До начала брони осталось 8 часов или меньше. Вернуть заявку на доработку уже нельзя. "
+                "Свяжись с автором в чате или согласуй перенос."
+            )
         reason = limited(b.get("reason", ""), 400, "reason", required=True, multiline=True)
-        due = c.now + 8 * 3600
         result = commit(
             c,
             row,

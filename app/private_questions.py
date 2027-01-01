@@ -6,7 +6,7 @@ import json
 import re
 import secrets
 
-from . import talk, talk_core, talk_media
+from . import question_images, question_replies, talk, talk_core, talk_media
 from .common import Problem, fixture, limited, packed, units
 from .store import create_user
 
@@ -118,9 +118,12 @@ def photo_intent(c, update, bot_id):
         m.chat.id,
         c.wall,
     )
+    direct = question_replies.target(c, m, bot_id)
     if not row:
-        return None
+        return question_replies.stamp(direct) if direct and not direct["anonymous"] else None
     data = json.loads(row["data"])
+    if getattr(m, "reply_to_message", None) and (not direct or data.get("reply") != direct["id"]):
+        return None
     if (
         data["step"] != "write"
         or data.get("anonymous") is not False
@@ -175,9 +178,14 @@ def receive(c, update, bot_id, photo=None, *, examples=True):
     if not q and command.startswith("/") and command not in ("/ask", "/cancel"):
         return
     expire(c)
+    if q and q.data.startswith("qh:picture:"):
+        question_images.request(c, q, update.update_id)
+        return
     saved = c.one("SELECT * FROM telegram_question_draft WHERE telegram_id=?", tid)
     data = json.loads(saved["data"]) if saved else {}
     action = q.data if q else {"/ask": "qh:ask", "/cancel": "cancel"}.get(command, "")
+    direct = question_replies.target(c, m, bot_id) if not q and not action else None
+    expected_photo = saved["nonce"] if saved else None
     if action.startswith("qh:") and not (
         action == "qh:ask" or re.fullmatch(r"qh:reply:[1-9]\d{0,7}", action)
     ):
@@ -225,7 +233,29 @@ def receive(c, update, bot_id, photo=None, *, examples=True):
     if action == "cancel":
         clear("Черновик удалён. Вопрос не отправлен." if saved else "Сейчас нет черновика.")
         return
-    if not action and not saved:
+    if not action and getattr(m, "reply_to_message", None):
+        if not direct:
+            queue(
+                "Не удалось определить обращение. Ничего не отправлено. Открой нужное сообщение и нажми «Ответить».",
+                [OPEN, ASK],
+            )
+            return
+        if saved and data.get("reply") != direct["id"]:
+            queue(
+                "Открыт другой черновик. Сообщение не добавлено. Заверши его или отправь /cancel.",
+                [],
+                saved["nonce"],
+            )
+            return
+        if not saved:
+            data.update(
+                step="write",
+                reply=direct["id"],
+                version=direct["version"],
+                anonymous=bool(direct["anonymous"]),
+            )
+            expected_photo = question_replies.stamp(direct)
+    if not action and not saved and not direct:
         # A stray message only gets navigation choices. Do not retain it or create a user.
         queue(
             "Открыть приложение или задать вопрос команде? Сообщение не отправлено команде.",
@@ -401,7 +431,7 @@ def receive(c, update, bot_id, photo=None, *, examples=True):
         if len(data.get("photos", [])) >= 5:
             preview("Уже прикреплено пять снимков. Новый снимок не добавлен.")
             return
-        if not photo or photo[0] != saved["nonce"] or not photo[1]:
+        if not photo or photo[0] != expected_photo or not photo[1]:
             preview("Не удалось получить фото. Проверь размер и пришли снимок ещё раз.")
             return
         body = getattr(m, "caption", None)
@@ -437,7 +467,7 @@ def own_question(c, n):
     return c.one(
         """SELECT t.* FROM talk_threads t
            JOIN telegram_question_links link ON link.thread=t.id
-           WHERE t.id=? AND t.owner=? AND t.origin='bot' AND t.booking_id IS NULL
+           WHERE t.id=? AND t.owner=? AND t.booking_id IS NULL
              AND link.telegram_id=?""",
         n,
         c.uid,
@@ -537,8 +567,11 @@ def next_prompt(c):
         if not row:
             return None
         tid = row["telegram_id"]
+        pictures = []
         if row["prompt"]:
             content = recheck_roster(c, row, json.loads(row["prompt"]))
+            if content and "picture" in content:
+                content = question_images.prompt(c, tid, content)
             if content is None:
                 result(c, row["id"], "discard")
                 continue
@@ -546,13 +579,13 @@ def next_prompt(c):
             # Fetch the authorized external answer at the time of each attempt.
             # Internal notes and a different account's threads can never be selected.
             event = c.one(
-                """SELECT d.body,d.thread FROM talk_delivery d
+                """SELECT d.body,d.thread,d.message FROM talk_delivery d
                 JOIN talk_threads t ON t.id=d.thread AND t.owner=d.recipient
                 JOIN telegram_question_links link ON link.thread=t.id
                 JOIN users u ON u.id=t.owner AND u.telegram_id=link.telegram_id
                 LEFT JOIN talk_messages m ON m.id=d.message AND m.thread=t.id
                 WHERE d.id=? AND d.audience='author' AND link.telegram_id=?
-                  AND t.origin='bot' AND t.booking_id IS NULL
+                  AND t.booking_id IS NULL
                   AND ((m.private=0 AND m.sender!=t.owner) OR
                        (d.message IS NULL AND d.event_key LIKE 'close:%'))""",
                 row["delivery"],
@@ -561,10 +594,10 @@ def next_prompt(c):
             if not event:
                 result(c, row["id"], "discard")
                 continue
-            content = {
-                "message": event["body"],
-                "buttons": [("Ответить", f"qh:reply:{event['thread']}"), OPEN],
-            }
+            content = {"message": event["body"], "thread": event["thread"]}
+            pictures = question_images.buttons(c, event["message"])
+        if "thread" in content:
+            content["buttons"] = [("Ответить", f"qh:reply:{content['thread']}"), OPEN, *pictures]
         return {"id": row["id"], "telegram_id": tid, **content}
     return None
 

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 30
 PILOT_VERSION = json.loads((OUTPUT.parents[1] / "package.json").read_text())["version"]
 T = {"type": "string"}
 INT = {"type": "integer"}
@@ -20,6 +20,13 @@ OWN_ACCESSORIES = {
     "items": {"type": "string", "pattern": "^(lens|battery)(:[1-9][0-9]*)?$"},
     "uniqueItems": True,
     "description": "Свой объектив или аккумулятор для модели камеры в составе. Пример — lens:4. Старые отметки без номера допустимы только для единственной модели камеры.",
+}
+OWN_REVIEW = {
+    "type": "array",
+    "items": {"enum": ["lens", "battery"]},
+    "uniqueItems": True,
+    "readOnly": True,
+    "description": "Старая отметка без модели при нескольких камерах. Уточняется в разделе совместимости и не засчитывается автоматически.",
 }
 NSTR = {"type": ["string", "null"]}
 NINT = {"type": ["integer", "null"]}
@@ -86,7 +93,17 @@ schemas = {
         fields={"type": "object", "additionalProperties": T},
     ),
     "Receipt": object_(
-        "ok", ok={"const": True}, number={"type": ["integer", "string"]}, version=INT, status=T, job=INT
+        "ok",
+        ok={"const": True},
+        number={"type": ["integer", "string"]},
+        version=INT,
+        status=T,
+        job=INT,
+        preview=ref("LevelPreview"),
+        deleted=B,
+        helpPhotoIds=IDS,
+        current=T,
+        active=INT,
     ),
     "Init": object_(
         "initData",
@@ -138,6 +155,7 @@ schemas = {
     "ApplicationMatches": object_(
         "items reviewToken",
         items=array("MatchRow"),
+        checkedAt=NSTR,
         error=T,
         reviewToken={
             **T,
@@ -150,6 +168,7 @@ schemas = {
         version=INT,
         profileVersion=INT,
         impact=ref("Impact"),
+        canDelete=B,
         sync={"anyOf": [ref("ReviewMatches"), {"type": "null"}]},
         verified=B,
         username=T,
@@ -258,7 +277,9 @@ schemas = {
             "lift",
             "archive",
             "restore",
+            "level_preview",
             "level",
+            "delete",
             "manual",
             "bind",
             "sync",
@@ -269,6 +290,8 @@ schemas = {
         reason=T,
         restriction=INT,
         check=INT,
+        confirm=B,
+        kind=enum("mistake", "test"),
         cancel=IDS,
         plan=ref("Handoff"),
         scopes=L,
@@ -277,7 +300,7 @@ schemas = {
         level=T,
         token={
             **T,
-            "description": "При manual обязателен sync.manualToken. При bind нужен token строки.",
+            "description": "При manual обязателен sync.manualToken. При bind нужен token строки. Для level используй preview.token после level_preview.",
         },
     ),
     "People": object_("items", items=array("PeopleRow")),
@@ -290,7 +313,14 @@ schemas = {
     ),
     "Notification": object_("id message route at", id=INT, message=T, route=T, at=T),
     "Contact": object_("name username", name=T, username=T),
-    "FAQ": object_("category question answer", category=T, question=T, answer=T),
+    "HelpAttachment": object_(
+        "kind title", kind=enum("photo", "video", "link"), title=T, url=T, image=T, photo=INT
+    ),
+    "HelpPicture": object_("image", image=T),
+    "HintTemplate": object_("key title text", key=T, title=T, text=T),
+    "FAQ": object_(
+        "category question answer", category=T, question=T, answer=T, materials=array("HelpAttachment")
+    ),
     "SheetSettings": object_(
         "interval threshold summaryMinutes notify recipients columns",
         interval=INT,
@@ -317,6 +347,7 @@ schemas = {
         modes={"type": "object"},
         requireNote=B,
         help=array("FAQ"),
+        bookingHints={"type": "object", "additionalProperties": T},
         sync=ref("SheetSettings"),
     ),
     "Settings": object_(
@@ -324,6 +355,7 @@ schemas = {
         version=INT,
         data=ref("SettingsPatch"),
         columns=L,
+        hintTemplates=array("HintTemplate"),
         documents=array("Document"),
         history={"type": "array", "items": {"type": "object"}},
     ),
@@ -342,6 +374,10 @@ schemas = {
         issues={"type": "array", "items": {"type": "object"}},
         runs=array("SyncRun"),
     ),
+    "ChangedBooking": object_(
+        "number displayNo issued gained lost", number=INT, displayNo=INT, issued=B, gained=L, lost=L
+    ),
+    "SyncChange": object_(id=INT, name=T, diff=OBJ, affected=array("ChangedBooking")),
     "SyncRun": object_(
         "id at checked matched changes issues added removed",
         id=INT,
@@ -350,7 +386,7 @@ schemas = {
         error={"type": ["string", "null"]},
         checked=INT,
         matched=INT,
-        changes={"type": "array", "items": {"type": "object"}},
+        changes=array("SyncChange"),
         issues={"type": "array", "items": {"type": "object"}},
         unlinked={"type": "array", "items": {"type": "object"}},
         added=L,
@@ -374,7 +410,15 @@ schemas = {
     "LaunchResult": object_("initData", initData=T),
     "Health": object_("ready test", ready=B, test={"const": True}),
     "SettingsUpdate": object_("version data", version=INT, data=ref("SettingsPatch")),
-    "Impact": object_("version own jobs team", version=T, own=ROWS, jobs=ROWS, team=ROWS, check=NINT),
+    "Impact": object_(
+        "version own jobs team check checkState",
+        version=T,
+        own=ROWS,
+        jobs=ROWS,
+        team=ROWS,
+        check=NINT,
+        checkState={**NSTR, "enum": ["automatic", "manual", None]},
+    ),
     "Handoff": object_(version=T, urgent=B, targets={**OBJ, "additionalProperties": NINT}),
     "Snapshot": object_("at size version bookings", at=INSTANT, size=INT, version=INT, bookings=INT),
     "Backups": object_(
@@ -386,8 +430,68 @@ schemas = {
         weekly={"anyOf": [ref("Snapshot"), {"type": "null"}]},
     ),
     "BackupResult": object_("ok snapshot", ok={"const": True}, snapshot=ref("Snapshot")),
-    "SyncResult": object_(
-        "ok run changed issues", ok={"const": True}, run=INT, changed=INT, issues=INT, error=NSTR
+    "SyncResult": {
+        "anyOf": [
+            object_(
+                "ok changed issues",
+                ok={"const": True},
+                run=INT,
+                changed=INT,
+                issues=INT,
+                error=NSTR,
+                finishedAt=NSTR,
+            ),
+            object_("ok job status", ok={"const": True}, job=INT, status=enum("waiting")),
+        ]
+    },
+    "DirectoryJob": object_(
+        "job status changed issues error finishedAt",
+        job=INT,
+        status=enum("waiting", "running", "finished"),
+        changed=INT,
+        issues=INT,
+        error=NSTR,
+        finishedAt=NSTR,
+    ),
+    "CheckVersion": object_("version", version=INT),
+    "WorkRoute": object_(
+        "version simulated current options active checks pending reviews token",
+        version=INT,
+        simulated=B,
+        current=NSTR,
+        options=array("ChannelOption"),
+        active=INT,
+        checks=INT,
+        pending=INT,
+        reviews=INT,
+        token=T,
+    ),
+    "ChannelOption": object_("key name", key=T, name=T),
+    "ChangeChannel": object_(
+        "version token target confirm", version=INT, token=T, target=T, confirm={"const": True}
+    ),
+    "LevelPreview": object_(
+        "token before after gained lost bookings held",
+        token=T,
+        before=T,
+        after=T,
+        gained=array("LevelModel"),
+        lost=array("LevelModel"),
+        bookings=array("LevelBooking"),
+        held=array("HeldModel"),
+    ),
+    "LevelModel": object_("id name", id=INT, name=T, count=INT),
+    "LevelBooking": object_(
+        "number start end status gained lost",
+        number=INT,
+        start=INSTANT,
+        end=INSTANT,
+        status=T,
+        gained=array("LevelModel"),
+        lost=array("LevelModel"),
+    ),
+    "HeldModel": object_(
+        "number name unit end returned", number=INT, name=T, unit=NINT, end=INSTANT, returned=B
     ),
 }
 
@@ -481,7 +585,12 @@ schemas.update(
             id=INT, version=INT, name=T, description=T, items=COUNTS, shared=B, published=B, remove=B
         ),
         "Cart": object_(
-            "version data", version=INT, data={"type": ["object", "null"]}, updated=NSTR, expires=NSTR
+            "version data",
+            version=INT,
+            data={"type": ["object", "null"]},
+            updated=NSTR,
+            expires=NSTR,
+            ownReview=OWN_REVIEW,
         ),
         "CartUpdate": object_("version data", version=INT, data={"type": ["object", "null"]}),
         "BookingBrief": object_(
@@ -701,6 +810,7 @@ schemas.update(
             hints=OBJ,
             originalStudioClosed=B,
             own=OWN_ACCESSORIES,
+            ownReview=OWN_REVIEW,
             title=T,
             admin=B,
             senior=B,
@@ -770,6 +880,13 @@ schemas.update(
             "version purpose",
             version=INT,
             purpose=enum("submit", "receive", "exchange", "studio", "issue", "extra", "part"),
+            conditionUnits={
+                **IDS,
+                "minItems": 1,
+                "maxItems": 1000,
+                "uniqueItems": True,
+                "description": "При загрузке фото для issue или extra сверх общего лимита укажи уникальные ID доступных экземпляров с новым замечанием. При подтверждении для каждого нужна своя фотография.",
+            },
             old={
                 **INT,
                 "description": "Только для exchange. Обязательный id исходной вещи из held[].unit.",
@@ -874,6 +991,7 @@ schemas.update(
             subject=NINT,
             related=NINT,
             confirm=B,
+            replyInBot=B,
             photos=ref("TalkPhotos"),
         ),
         "DialogAction": object_(
@@ -986,6 +1104,9 @@ schemas["Booking"] = {
         "modelInfo": {**OBJ, "additionalProperties": object_("photo category", photo=T, category=T)},
         "staff": OBJ,
         "canEdit": B,
+        "accessConflicts": {**OBJ, "additionalProperties": T},
+        "own": OWN_ACCESSORIES,
+        "ownReview": OWN_REVIEW,
         "canCancel": B,
         "canReturn": B,
         "links": array("LinkedBooking"),
@@ -1235,9 +1356,10 @@ post(
     "Изменить права, ограничения или профиль",
     SENIOR,
     "Manage",
-    "Учитывай version карточки. Для manual передай token=sync.manualToken, для bind — token выбранной строки. Передача поручений и выборочная отмена требуют актуальной impact.version в plan.",
+    "Учитывай version карточки. Для manual передай token=sync.manualToken, для bind — token выбранной строки. Для смены уровня передай token из level_preview. Удаление пустой карточки требует kind, reason и confirm. Передача поручений и выборочная отмена требуют актуальной impact.version в plan.",
 )
 get("settings", "Настройки, документы и история", SENIOR, "Settings")
+get("help/photos/{id}", "Посмотреть опубликованный снимок из справки", SESSION, "HelpPicture")
 put("settings", "Обновить настройки", SENIOR, "SettingsUpdate")
 post(
     "settings/rules/{id}",
@@ -1247,7 +1369,16 @@ post(
     "Укажи идентификатор документа из rules и его версию.",
 )
 get("sync", "Посмотреть сверки и расхождения", SENIOR, "SyncReport")
-post("sync", "Сверить профили с учебной таблицей", SENIOR, result="SyncResult")
+post("sync", "Запросить сверку профилей с таблицей", SENIOR, result="SyncResult")
+post(
+    "sync/applications/{number}",
+    "Обновить сравнение по открытой анкете",
+    SENIOR,
+    "CheckVersion",
+    "Сверка не выдаёт права и не выносит решение по анкете.",
+    result="SyncResult",
+)
+get("sync/jobs/{job}", "Проверить своё задание сверки", SENIOR, "DirectoryJob")
 get("test-table", "Прочитать учебную таблицу", SENIOR, "Table")
 put("test-table", "Изменить учебную таблицу", SENIOR, "Table", "Нужен token из последнего чтения.")
 get("backups", "Узнать доступность и результаты резервирования", SENIOR, "Backups")
@@ -1557,6 +1688,14 @@ get(
     SENIOR,
     "File",
     "Для пропуска фильтра используй дефис. Границы first и last включительно в формате ГГГГ-ММ-ДД.",
+)
+get("reports/work-route", "Проверить каналы и последствия переключения", SENIOR, "WorkRoute")
+put(
+    "reports/work-route",
+    "Сменить рабочий канал",
+    SENIOR,
+    "ChangeChannel",
+    "Укажи target из options, token и version. Бот перепроверит закрытый канал и возможность публикации. Архив останется на месте.",
 )
 get("reports/deliveries", "Проблемы и история доставки", SENIOR)
 post("reports/deliveries/{part}", "Подтвердить результат доставки части", SENIOR, "DeliveryCheck")

@@ -115,9 +115,12 @@ def seed(db, now, demo):
 
 
 def create_user(db, actor, now):
+    from .people_delete import next_user_id
+
     uid = db.execute(
-        "INSERT INTO users(telegram_id,username,first_name,photo,created,last_seen) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO users(id,telegram_id,username,first_name,photo,created,last_seen) VALUES(?,?,?,?,?,?,?)",
         (
+            next_user_id(db),
             actor["id"],
             actor.get("username") or "",
             actor["first_name"],
@@ -198,6 +201,16 @@ class Context:
         self.preview_user = None
         self.links = None
         self.operations = False
+
+    @property
+    def work_channel(self):
+        from .channel_routes import resolve
+
+        if not self.links:
+            return None
+        if not hasattr(self, "_work_channel"):
+            self._work_channel = resolve(self.db, self.links)
+        return self._work_channel
 
     def sql(self, sql, *params):
         return self.db.execute(sql, params)

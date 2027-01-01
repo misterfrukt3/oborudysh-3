@@ -155,12 +155,13 @@ def _finish(c, items):
             err = item.error
             delay = min(3600, 300 * 2 ** min(4, r["attempts"]))
             updated = c.sql(
-                """UPDATE report_exports SET state=?,attempts=attempts+1,retry=?,sent=?,error=?
+                """UPDATE report_exports SET state=?,attempts=attempts+1,retry=?,sent=?,error=?,error_at=?
                    WHERE key=? AND state=? AND attempts=? AND at=? AND sheet=? AND ref=? AND kind=?""",
                 "error" if err else "sent",
                 c.now + delay if err else 0,
                 None if err else c.now,
                 err,
+                c.now if err else None,
                 item.key,
                 r["state"],
                 r["attempts"],

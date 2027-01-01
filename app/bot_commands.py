@@ -126,6 +126,10 @@ def status(c):
             summary.append(
                 "Последний успех · " + fmt(int(datetime.fromisoformat(row["last"]).timestamp()))
             )
+        if row["errors"]:
+            summary.append(
+                "Последняя ошибка · " + (row["errors"][0]["message"] or "Проверь выгрузку в админке.")
+            )
     return "\n".join(summary)
 
 

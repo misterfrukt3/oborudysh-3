@@ -1,0 +1,112 @@
+.help-question,
+.help-materials,
+.help-photo,
+.help-external,
+.help-categories > button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.help-categories > button {
+  max-width: 100%;
+}
+.question.help-question p {
+  white-space: pre-wrap;
+}
+.help-materials {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 14px;
+}
+.help-photo {
+  margin: 0;
+}
+.help-photo img {
+  display: block;
+  width: 100%;
+  max-height: min(460px, 60vh);
+  object-fit: contain;
+  border-radius: 14px;
+  background: var(--field);
+}
+.help-photo figcaption {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.help-external {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 48px;
+  padding: 11px 12px;
+  border-radius: 15px;
+  color: var(--accent);
+  background: var(--field);
+  text-decoration: none;
+}
+.help-external span {
+  flex: 1;
+  min-width: 0;
+}
+.help-external small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.help-external svg,
+.help-question summary svg {
+  flex-shrink: 0;
+}
+.help-external:is(:hover, :focus-visible) b {
+  text-decoration: underline;
+}
+.help-stage {
+  container-type: inline-size;
+}
+.help-stage-current,
+.help-stage-edited {
+  display: none;
+}
+/* The native picker keeps focus and handles taps. Its closed label cannot wrap. */
+@container (max-width: 480px) {
+  .help-stage-edited {
+    display: inline;
+    margin-left: 8px;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .help-stage-choice {
+    position: relative;
+  }
+  .help-stage-choice select {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    opacity: 0;
+  }
+  .help-stage-current {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 11px 13px;
+    min-height: 47px;
+    border: 1.2px solid var(--border);
+    border-radius: 15px;
+    background: var(--field);
+    color: var(--ink);
+    font-size: 16px;
+    font-weight: 520;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+  .help-stage-current svg {
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .help-stage-choice:focus-within .help-stage-current {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}

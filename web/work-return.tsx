@@ -13,7 +13,7 @@ import {
   type Props,
   type Piece,
 } from './work-common'
-import { Photos, usePictures } from './work-media'
+import { Photos, PictureChoice, usePictures } from './work-media'
 
 const reasons: Record<string, string> = {
   damage: 'Механическое повреждение',
@@ -70,11 +70,8 @@ export function Receive({ card, save }: Props) {
     !!results[p.unit] && !['missing', 'mismatch'].includes(results[p.unit]!.kind)
   const left = card.held.filter((p) => !received(p))
   const damage = issues.filter((p) => results[p.unit]?.kind === 'damage')
-  const pics = usePictures(
-    damage.length && !self ? { ...card, limit: Math.max(card.limit, 2) } : card,
-    'receive',
-  )
-  const extra = new Set(damage.map((p) => results[p.unit]?.photo))
+  const pics = usePictures(card, 'receive', { minimum: damage.length + (self ? 0 : 1) })
+  const assigned = new Set(damage.flatMap((p) => results[p.unit]?.photo || []))
   const valid =
     issues.every((p) => {
       const v = results[p.unit]!
@@ -85,8 +82,8 @@ export function Receive({ card, save }: Props) {
         (v.kind !== 'damage' || pics.ids.includes(v.photo || 0))
       )
     }) &&
-    extra.size === damage.length &&
-    pics.ids.length >= damage.length + (self ? 0 : 1) &&
+    assigned.size === damage.length &&
+    pics.ready &&
     !!(recovered.length + issues.length)
   return (
     <div className="panel stack wk-sheet wk-receive">
@@ -213,17 +210,13 @@ export function Receive({ card, save }: Props) {
                       </label>
                     )}
                     {v.kind === 'damage' && (
-                      <label className="field">
-                        Крупный план повреждения
-                        <select value={v.photo || ''} onChange={(e) => patch({ photo: +e.target.value })}>
-                          <option value="">Загрузи снимок ниже</option>
-                          {pics.ids.map((id, j) => (
-                            <option key={id} value={id}>
-                              Кадр {j + 1}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                      <PictureChoice
+                        label="Крупный план повреждения"
+                        value={v.photo}
+                        ids={pics.ids}
+                        assigned={assigned}
+                        choose={(photo) => patch({ photo })}
+                      />
                     )}
                   </>
                 )}
@@ -233,10 +226,9 @@ export function Receive({ card, save }: Props) {
         })}
       </div>
       <Notice>
-        {self
-          ? 'Автор уже прислал общий снимок. Дополнительные материалы можно приложить ниже.'
-          : 'Сделай общий снимок того, что принёс получатель.'}{' '}
-        {damage.length > 0 && 'Добавь крупный план каждого повреждения и выбери его в строке вещи.'}
+        {self ? 'Общий снимок уже прислал автор.' : 'Сделай общий снимок того, что принёс получатель.'}{' '}
+        {damage.length > 0 &&
+          'Для каждой повреждённой вещи добавь отдельный крупный план и выбери его в её строке.'}
       </Notice>
       {pics.field}
       <Note
@@ -267,7 +259,7 @@ export function Receive({ card, save }: Props) {
           {recovered.length + issues.length} из {card.held.length}
         </Tag>
         <Button
-          disabled={busy || !valid || pics.uploading}
+          disabled={busy || !valid}
           onClick={() =>
             void save(
               'receive',
@@ -295,7 +287,7 @@ export function Receive({ card, save }: Props) {
 export function SubmitReturn({ card, save }: Props) {
   const { busy } = useApp()
   const studio = card.kind !== 'equipment'
-  const pics = usePictures(card, 'submit')
+  const pics = usePictures(card, 'submit', { minimum: 1 })
   const [note, setNote] = useDraft(card, 'submit-note', '')
   return (
     <div className="panel stack">
@@ -315,7 +307,7 @@ export function SubmitReturn({ card, save }: Props) {
       {pics.field}
       <Note limit={400} value={note} onChange={setNote} />
       <Button
-        disabled={busy || pics.uploading || !pics.ids.length}
+        disabled={busy || !pics.ready}
         onClick={() =>
           void save('submit', { photos: pics.ids, note }, 'Материалы получены. Ожидается приём')
         }
@@ -398,11 +390,11 @@ export function Permit({ card, save }: Props) {
   )
 }
 
-export function ETA({ card, save }: Props) {
+export function ETA({ card, save, expanded = false }: Props & { expanded?: boolean }) {
   const { busy } = useApp()
   const [value, setValue] = useState(moment(new Date(Date.parse(card.now) + 1800000).toISOString()))
   return (
-    <details className="panel wk-more">
+    <details className="panel wk-more" open={expanded || undefined}>
       <summary>Сообщить время прибытия</summary>
       <div className="stack">
         <label className="field">
@@ -501,7 +493,7 @@ export function Studio({ card, save }: Props) {
           !opener ||
           !outcome ||
           (outcome !== 'accept' && !note.trim()) ||
-          (problem && (!effect || (effect === 'feature' && !feature) || pics.uploading))
+          (problem && (!effect || (effect === 'feature' && !feature) || !pics.ready))
         }
         onClick={() =>
           void save(
@@ -532,7 +524,7 @@ export function Studio({ card, save }: Props) {
 }
 
 export function Accessory({ card, save, caseId }: { caseId: number } & Props) {
-  const pics = usePictures(card, 'part')
+  const pics = usePictures(card, 'part', { minimum: 1 })
   const { busy } = useApp()
   const [note, setNote] = useDraft(card, 'part-note', '')
   return (
@@ -542,7 +534,7 @@ export function Accessory({ card, save, caseId }: { caseId: number } & Props) {
         {pics.field}
         <Note value={note} onChange={setNote} />
         <Button
-          disabled={busy || !pics.ids.length || pics.uploading}
+          disabled={busy || !pics.ready}
           onClick={() =>
             void save(
               'part',

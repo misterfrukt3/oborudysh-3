@@ -79,8 +79,14 @@ def read(c: Context, path):
             return people.detail(c, number(uid))
         case ["settings"]:
             return settings.read(c)
+        case ["help", "photos", n]:
+            return settings.help_photo(c, number(n))
         case ["sync"]:
             return directory.report(c)
+        case ["sync", "jobs", job]:
+            from .bot_exchange import directory_job
+
+            return directory_job(c, number(job))
         case ["operations", key]:
             r = receipt(c, key)
             if r:
@@ -128,6 +134,21 @@ def command(c, method, path, b):
             return settings.update(c, b)
         case ("POST", ["settings", "rules", doc]):
             return settings.publish(c, doc, b)
+        case ("POST", ["sync", "applications", n]):
+            from .common import require_version
+
+            only(b, "version")
+            application = registration.get_application(c, number(n))
+            if application["user_id"] == c.uid or c.preview_user:
+                hidden()
+            require_version(b, application["version"])
+            if application["status"] != "pending":
+                conflict("Анкета уже рассмотрена. Обнови данные.")
+            if c.links:
+                from .bot_exchange import request
+
+                return request(c, "membersync", scope=application["user_id"], review=application)
+            return directory.check_application(c, application["number"])
         case ("POST", ["sync"]):
             only(b)
             if c.links:

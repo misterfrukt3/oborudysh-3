@@ -364,6 +364,48 @@ def handover(c, row, b):
     )
 
 
+def case_photos(c, case, *, include_submission=True):
+    """В журнале остаётся вся передача. В случае нужны общие кадры и снимки этой вещи."""
+    booking = case["booking_id"]
+    event = c.one(
+        "SELECT event,detail FROM work_events WHERE booking_id=? AND version=?",
+        booking,
+        case["version"],
+    )
+    detail = json.loads(event["detail"]) if event else {}
+    closeups = {
+        issue["photo"]: issue["unit"]
+        for issue in detail.get("issues", [])
+        if issue.get("kind") == "damage" and type(issue.get("photo")) is int
+    }
+    excluded = {pic for pic, uid in closeups.items() if uid != case["unit_id"]}
+    if event and event["event"] == "exchange":
+        # При обмене замечание о новой вещи не относится к повреждению старой.
+        for h in c.all(
+            "SELECT data FROM holdings WHERE id IN (SELECT value FROM json_each(?))",
+            packed(detail.get("added", [])),
+        ):
+            excluded.update(data(h).get("photos", []))
+    photos = [
+        r
+        for r in c.all(
+            "SELECT id,booking_id FROM work_photos WHERE booking_id=? AND attached=? ORDER BY id",
+            booking,
+            case["version"],
+        )
+        if r["id"] not in excluded
+    ]
+    photos.sort(key=lambda r: r["id"] not in closeups)
+    if include_submission and detail.get("submittedPhotos"):
+        photos += c.all(
+            """SELECT id,booking_id FROM work_photos WHERE booking_id=? AND attached IS NOT NULL
+             AND purpose='submit' AND id IN (SELECT value FROM json_each(?)) ORDER BY id""",
+            booking,
+            packed(detail["submittedPhotos"]),
+        )
+    return photos
+
+
 def queue(c, number=None):
     access.allow(c, "admin")
     if number is None:
@@ -392,11 +434,7 @@ def queue(c, number=None):
     }
     if p["presented"]:
         details["otherNumber"] = c.one("SELECT number FROM units WHERE id=?", p["presented"])[0]
-    photos = c.all(
-        """SELECT id,booking_id FROM work_photos WHERE booking_id=? AND attached=?""",
-        row["id"],
-        p["version"],
-    )
+    photos = case_photos(c, p)
     photos += c.all(
         """SELECT w.id,w.booking_id FROM work_photos w JOIN work_events e ON e.booking_id=w.booking_id AND w.attached=e.version
         WHERE e.booking_id=? AND e.event='part' AND json_extract(e.detail,'$.case')=?""",
@@ -404,21 +442,9 @@ def queue(c, number=None):
         p["id"],
     )
     if p["related"]:
-        photos += c.all(
-            """SELECT w.id,w.booking_id FROM work_photos w JOIN work_cases a ON a.booking_id=w.booking_id AND a.version=w.attached WHERE a.id=?""",
-            p["related"],
-        )
-    evt = c.one(
-        "SELECT detail FROM work_events WHERE booking_id=? AND version=?", row["id"], p["version"]
-    )
-    if evt:
-        for pic in json.loads(evt[0]).get("submittedPhotos", []):
-            if c.one(
-                "SELECT 1 FROM work_photos WHERE id=? AND booking_id=? AND attached IS NOT NULL",
-                pic,
-                row["id"],
-            ):
-                photos.append((pic, row["id"]))
+        related = c.one("SELECT * FROM work_cases WHERE id=?", p["related"])
+        if related:
+            photos += case_photos(c, related, include_submission=False)
     details["photos"] = [{"id": i[0], "booking": i[1]} for i in photos]
     for item in c.all(
         """SELECT d.*, u.profile, u.first_name FROM work_decisions d

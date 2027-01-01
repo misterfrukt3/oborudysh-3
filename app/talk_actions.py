@@ -133,15 +133,45 @@ def message(c, t, b, req, *, initial=False):
     return {"number": t["id"], "version": t["version"] + int(not private and not initial)}
 
 
+def private_replies(c):
+    """Only the account that opened this chat can link its own support thread."""
+    return bool(
+        not c.demo
+        and not c.preview_user
+        and c.me
+        and c.one(
+            """SELECT 1 FROM test_guests g JOIN test_owner b
+               WHERE g.telegram_id=? AND (? IS NULL OR b.bot_id=?)""",
+            c.me["telegram_id"],
+            c.links.bot_id if c.links else None,
+            c.links.bot_id if c.links else None,
+        )
+    )
+
+
 def ask(c, req):
     access.allow(c, "session")
-    only(req, "topic", "text", "photos", "anonymous", "subject", "related", "source", "confirm")
+    only(
+        req,
+        "topic",
+        "text",
+        "photos",
+        "anonymous",
+        "subject",
+        "related",
+        "source",
+        "confirm",
+        "replyInBot",
+    )
     if req.get("confirm") is not True:
         bad("Подтверди отправку обращения.")
     topic = category(c, req.get("topic"))
     anonymous = req.get("anonymous", False)
     related = req.get("related")
     source = req.get("source", "app")
+    link = req.get("replyInBot", False)
+    if type(link) is not bool or (link and (source != "app" or not private_replies(c))):
+        bad("Открой личный чат с ботом и попробуй снова.")
     if type(anonymous) is not bool or source not in ("app", "bot"):
         bad()
     if anonymous and related is not None:
@@ -170,6 +200,8 @@ def ask(c, req):
         c.now,
         c.now,
     )
+    if source == "app" and (link or (c.links and private_replies(c))):
+        c.sql("INSERT INTO telegram_question_links VALUES(?,?)", n, c.me["telegram_id"])
     return message(c, thread(c, n), None, req, initial=True)
 
 

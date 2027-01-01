@@ -4,6 +4,7 @@ import type { Config, Contact, Mode, Person, Rule, Settings as Schema } from './
 import { Log } from './people'
 import { Choices, Field } from './forms'
 import SettingsMenu from './settingsMenu'
+import HelpEditor, { helpProblem, publishedHelp } from './helpEditor'
 import { settingsSections, type SettingsSection } from './settingsRoutes'
 import {
   Button,
@@ -248,6 +249,8 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
     [version, saveVersion] = useState(s.version)
   const [error, setError] = useState(''),
     [dirty, mark] = useState(false)
+  const [preparing, pending] = useState(false)
+  const issue = section === 'help' && dirty ? helpProblem(cfg, s.hintTemplates, version) : ''
   const people = useLoad<{ items: Person[] }>(section === 'sync' ? '/people' : null, b.revision)
   const update = (patch: Partial<Config>) => {
     set({ ...cfg, ...patch })
@@ -269,6 +272,7 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
   const contact = (x: Contact, j: number) =>
     update({ contacts: cfg.contacts.map((v, k) => (k === j ? x : v)) })
   const save = () => {
+    if (!dirty || s.version !== version || preparing || issue || busy) return
     void send(
       '/settings',
       { version, data: cfg },
@@ -279,6 +283,7 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
       },
     ).then((r) => {
       if (r) {
+        if (r.helpPhotoIds) set({ ...cfg, help: publishedHelp(cfg.help, r.helpPhotoIds) })
         mark(false)
         saveVersion(r.version!)
         refetch()
@@ -299,7 +304,12 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
   )
   const reviewers = people.data?.items.filter((p) => p.staff === 'senior') || []
   return (
-    <div className="settings-edit" data-unsaved={dirty || undefined} inert={busy}>
+    <div
+      className="settings-edit"
+      data-unsaved={dirty || undefined}
+      data-pending={preparing || undefined}
+      inert={busy}
+    >
       <section className="panel stack">
         <h2>{title}</h2>
         {version !== s.version && (
@@ -508,39 +518,9 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
           </>
         )}
         {section === 'help' && (
-          <>
-            {cfg.help.map((item, j) => (
-              <div className="subcard stack tight" key={j}>
-                {(['category', 'question', 'answer'] as const).map((k, l) => {
-                  const setVal = (v: string) =>
-                    update({ help: cfg.help.map((h, m) => (j === m ? { ...h, [k]: v } : h)) })
-                  return (
-                    <label className="field" key={k}>
-                      {['Категория', 'Вопрос', 'Ответ'][l]}
-                      {l === 2 ? (
-                        <textarea
-                          maxLength={1500}
-                          value={item[k]}
-                          onChange={(e) => setVal(e.target.value)}
-                        />
-                      ) : (
-                        <input maxLength={1500} value={item[k]} onChange={(e) => setVal(e.target.value)} />
-                      )}
-                    </label>
-                  )
-                })}
-                <Button kind="plain" onClick={() => update({ help: cfg.help.filter((_, k) => k !== j) })}>
-                  Убрать вопрос
-                </Button>
-              </div>
-            ))}
-            <Button
-              kind="secondary"
-              onClick={() => update({ help: [...cfg.help, { question: '', category: '', answer: '' }] })}
-            >
-              Добавить вопрос
-            </Button>
-          </>
+          <div className="help-editor stack" inert={preparing}>
+            <HelpEditor cfg={cfg} templates={s.hintTemplates} update={update} pending={pending} />
+          </div>
         )}
         {section === 'history' && <Log items={s.history} />}
         {section !== 'rules' && section !== 'history' && (
@@ -551,8 +531,16 @@ function Edit({ schema: s, refetch }: { schema: Schema; refetch: () => void }) {
               save()
             }}
           >
-            {error && <Notice tone="error">{error}</Notice>}
-            <Submit disabled={!dirty || s.version !== version}>Сохранить настройки</Submit>
+            {preparing ? (
+              <small role="status">Готовим фото…</small>
+            ) : issue ? (
+              <small className="error">{issue}</small>
+            ) : (
+              error && <Notice tone="error">{error}</Notice>
+            )}
+            <Submit disabled={!dirty || s.version !== version || preparing || !!issue}>
+              Сохранить настройки
+            </Submit>
           </form>
         )}
       </section>

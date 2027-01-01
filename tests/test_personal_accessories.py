@@ -110,14 +110,48 @@ async def test_legacy_offer_uses_original_camera_and_keeps_history(w):
     assert after["replacementAccepted"]["before"] == {"1": 1}
 
 
+@pytest.mark.parametrize("retained", [{"1": 1, "4": 1}, {"1": 1}, {"5": 1}])
+async def test_review_legacy_draft_never_transfers_to_another_camera(env, retained):
+    author = await env.actor("member")
+    await env.app[STORE].call(
+        lambda c: c.sql(
+            "INSERT INTO rental_drafts(user_id,data,version,updated) VALUES(?,?,?,?)",
+            author.uid,
+            packed({"items": TWO, "own": ["lens", "battery"]}),
+            3,
+            c.now,
+        )
+    )
+    saved = await author.get(DRAFT)
+    assert saved["data"]["own"] == [] and saved["ownReview"] == ["battery", "lens"]
+    assert "ownReview" not in saved["data"]
+    next_data = {**saved["data"], "items": retained, "note": "Свой объектив"}
+    await author.cmd(DRAFT, {"version": 3, "data": next_data}, method="PUT")
+    after = await author.get(DRAFT)
+    assert after["data"]["own"] == []
+    assert after.get("ownReview", []) == (["battery", "lens"] if "1" in retained else [])
+    if "1" in retained:
+        await author.cmd(DRAFT, {"version": 4, "data": {**next_data, "own": ["lens:1"]}}, method="PUT")
+        final = await author.get(DRAFT)
+        assert final["ownReview"] == ["battery"]
+        assert final["data"]["own"] == ["lens:1"]
+
+
 async def test_old_ambiguous_booking_does_not_block_an_unrelated_comment(w):
-    _, key = await approved(w, TWO, ["lens", "battery"])
+    task, key = await approved(w, TWO, ["lens", "battery"])
     path = f"/rental/booking/{key}"
     view = await w.user.get(path)
     assert view["own"] == []
+    assert view["ownReview"] == (await w.admin.get(task))["ownReview"] == ["battery", "lens"]
     await change(w.user, view, "edit", items=view["items"], own=view["own"], note="Снимаем вдвоём")
     saved = await w.user.get(path)
     assert saved["note"] == "Снимаем вдвоём" and saved["own"] == [] and saved["items"] == TWO
+    assert saved["ownReview"] == ["battery", "lens"]
+    await change(w.user, saved, "edit", items={"1": 1}, own=["battery:1"])
+    revised = await w.user.get(path)
+    assert revised["ownReview"] == ["lens"] and revised["own"] == ["battery:1"]
+    await change(w.user, revised, "edit", own=["battery:1", "lens:1"])
+    assert (await w.user.get(path))["ownReview"] == []
 
 
 async def test_issue_removes_only_a_dropped_camera_and_return_preserves_history(w):

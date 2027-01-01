@@ -39,6 +39,7 @@ from .directory import (
     review_matches,
     row_token,
     save_profile,
+    source_checked_at,
 )
 from .store import Context
 
@@ -338,7 +339,9 @@ def submit(c, kind, scenario, data, *, existing=None, explanation=""):
     due = c.now + WAIT
     baseline = c.me["profile"] if kind == "change" else None
     if existing is None:
-        number = c.one("SELECT COALESCE(MAX(number),33)+1 FROM applications")[0]
+        from .people_delete import next_number
+
+        number = next_number(c.db)
         v = 1
         aid = c.sql(
             """INSERT INTO applications(number,user_id,kind,scenario,status,version,submitted,due,
@@ -406,6 +409,7 @@ def get_application(c, number):
 def comparison(c, u, data):
     """The reviewer decides against the exact and weak matches seen with this submission."""
     matches = review_matches(c, u, data)
+    matches["checkedAt"] = source_checked_at(c)
     source = matches.pop("manualToken")
     shown = sorted((item["token"], item["relation"]) for item in matches["items"])
     matches["reviewToken"] = digest(packed([source, data, shown, matches.get("error")]))
@@ -609,7 +613,7 @@ def decide(c, a, b):
             if u["verified"] or not u["username"]:
                 conflict("Для подтверждения нужно актуальное имя пользователя Telegram.")
             level = participant_level(data["org"], b.get("level"))
-            if level not in c.cfg["levels"] or b.get("level", level) != level:
+            if level not in c.cfg["levels"] or b.get("level") != level:
                 errors["level"] = "Выбери уровень доступа"
     else:
         only(b, "version", "action", "reason", "fields")

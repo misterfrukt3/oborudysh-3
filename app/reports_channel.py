@@ -2,9 +2,10 @@
 
 import json
 
-from . import bot_queue, reports_alerts
+from . import bot_queue, channel_routes, reports_alerts
 from .booking_core import assigned, display_items, name
 from .common import conflict, iso, packed
+from .rental_actions import legacy_correction_hint
 from .reports_config import fault
 from .reports_digest import after_approval, describe, held, ref
 from .schedule import DAY, fmt, moscow
@@ -72,6 +73,8 @@ def card(c, row, *, for_history=False):
     at = row["due"] or (row["starts"] if row["status"] in ("approved", "pending") else row["ends"])
     if row["closed_at"]:
         next_step = "Завершено"
+    elif hint := legacy_correction_hint(c, row, studio_closed=False):
+        next_step = hint
     else:
         next_step += " · " + fmt(at)
     lines = [row["title"] + " · " + row["org"], "Автор · " + contact(c, row["user_id"])]
@@ -226,29 +229,37 @@ def history(c):
 
 def cards(c):
     history(c)
-    if not c.links or c.links.work:
+    version, after = channel_routes.cutover(c)
+    if not c.links or c.work_channel:
         reports_alerts.refresh(c)
     if c.links:
         # Each destination has a separate Telegram message id for this booking.
-        for chat in (c.links.work, c.links.history):
+        for chat in (c.work_channel, c.links.history):
             if not chat:
                 continue
+            route = f":r{version}" if chat == c.work_channel and version else ""
             for row in c.all(
                 """SELECT b.*,coalesce(a.revision,0) alert_rev FROM bookings b
                    LEFT JOIN bot_cards r ON r.booking=b.id AND r.chat=?1
                    LEFT JOIN report_alerts a ON a.booking=b.id AND ?1=?2
-                   WHERE (r.version IS NULL OR r.version!=b.version OR a.revision!=a.posted) AND NOT EXISTS
+                   WHERE (?3='' OR b.closed_at IS NULL OR EXISTS
+                       (SELECT 1 FROM booking_events e WHERE e.booking_id=b.id AND e.id>?4))
+                   AND (r.version IS NULL OR r.version!=b.version OR a.revision!=a.posted OR
+                       (?3!='' AND NOT EXISTS (SELECT 1 FROM channel_sim WHERE event_key='work:'||b.id)))
+                   AND NOT EXISTS
                      (SELECT 1 FROM bot_delivery d WHERE d.code='card:'||?1||':'||b.id||':'||b.version
-                      ||coalesce(':a'||a.revision,''))
+                      ||coalesce(':a'||a.revision,'')||?3)
                    AND NOT EXISTS (SELECT 1 FROM bot_delivery d WHERE d.kind='card'
                        AND d.chat=?1 AND d.status IN ('sending','check')
                        AND json_extract(d.body,'$.number')=b.id)
                    ORDER BY b.updated LIMIT 150""",
                 chat,
-                c.links.work,
+                c.work_channel,
+                route,
+                after,
             ):
                 n = row["id"]
-                if chat == c.links.work:
+                if chat == c.work_channel:
                     c.sql(
                         """INSERT INTO channel_sim(event_key,target,created,body) VALUES(?,'work',?,?)
                            ON CONFLICT(event_key) DO UPDATE SET sent=NULL,body=excluded.body,retry=0""",
@@ -259,10 +270,15 @@ def cards(c):
                 suffix = f":a{row['alert_rev']}" if row["alert_rev"] else ""
                 bot_queue.enqueue(
                     c,
-                    f"card:{chat}:{n}:{row['version']}{suffix}",
+                    f"card:{chat}:{n}:{row['version']}{suffix}{route}",
                     "card",
                     chat,
-                    {"number": n, "version": row["version"], "alert": row["alert_rev"]},
+                    {
+                        "number": n,
+                        "version": row["version"],
+                        "alert": row["alert_rev"],
+                        **({"route": version} if route else {}),
+                    },
                     gate="channel",
                 )
         return
@@ -270,9 +286,13 @@ def cards(c):
         """SELECT b.*,r.generation,s.event_key,a.revision alert_rev FROM bookings b LEFT JOIN report_cards r ON r.booking=b.id
      LEFT JOIN report_alerts a ON a.booking=b.id
      LEFT JOIN channel_sim s ON s.event_key='work:'||b.id
-     WHERE (r.version IS NULL OR r.version!=b.version OR s.event_key IS NULL
+     WHERE (?=0 OR b.closed_at IS NULL OR EXISTS
+           (SELECT 1 FROM booking_events e WHERE e.booking_id=b.id AND e.id>?))
+       AND (r.version IS NULL OR r.version!=b.version OR s.event_key IS NULL
          OR json_extract(r.body,'$.displayNo') IS NULL OR a.revision!=a.posted)
         AND coalesce(s.retry,0)<=? ORDER BY b.updated LIMIT 150""",
+        version,
+        after,
         c.now,
     ):
         n = row["id"]

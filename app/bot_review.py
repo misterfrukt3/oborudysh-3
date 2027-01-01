@@ -24,7 +24,7 @@ def confirm_card(c, row, message, card=None):
     data = json.loads(row["body"])
     n = data["number"]
     chat = row["chat"]
-    if not c.links or chat not in (c.links.work, c.links.history):
+    if not c.links or chat not in (c.work_channel, c.links.history):
         return False
     if data.get("edit") and data["edit"] != message:
         return False
@@ -46,7 +46,7 @@ def confirm_card(c, row, message, card=None):
         data["version"],
     ):
         return False
-    if chat == c.links.work and not card:
+    if chat == c.work_channel and not card:
         original = c.one(
             """SELECT body FROM channel_sim WHERE event_key=?
                          AND json_extract(body,'$.version')=?""",
@@ -67,7 +67,7 @@ def confirm_card(c, row, message, card=None):
         data["version"],
         gen,
     )
-    if chat == c.links.work:
+    if chat == c.work_channel:
         if data.get("alert"):
             from .reports_alerts import posted
 
@@ -99,7 +99,7 @@ def describe(c, row):
     if row["chat"] < 0:
         dest = "Чат"
         if c.links:
-            if row["chat"] == c.links.work:
+            if row["chat"] == c.work_channel:
                 dest = "Рабочий канал"
             elif row["chat"] == c.links.history:
                 dest = "Канал истории"

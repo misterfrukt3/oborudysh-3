@@ -2,11 +2,10 @@
 
 import json
 
-from . import handoff
+from . import handoff, people_delete, people_impact
 from .access import allow, restrictions, rights, starts, summary
 from .booking_core import assigned
 from .common import (
-    LEVELS,
     bad,
     conflict,
     deny,
@@ -17,7 +16,6 @@ from .common import (
     note,
     only,
     packed,
-    participant_level,
     require_version,
     strings,
     timestamp,
@@ -178,6 +176,7 @@ def detail(c, uid):
     data.update(
         {
             "impact": handoff.preview(c, uid),
+            "canDelete": people_delete.eligible(c, u),
             "restrictions": restrictions(c, uid),
             "history": c.history(uid),
             "grantAt": iso(u["since"]),
@@ -300,6 +299,9 @@ def manage(c, uid, b):
     require_version(b, u["version"])
     reason = note(b.get("reason"))
     action = b.get("action")
+    if action == "level_preview":
+        only(b, "action", "version", "level", "reason")
+        return {"preview": people_impact.preview(c, u, b.get("level"))}
     if action == "channel_check":
         only(b, "action", "version", "check")
         return handoff.confirm(c, uid, b.get("check"))
@@ -312,6 +314,8 @@ def manage(c, uid, b):
         return sync(c, uid)
     if not reason or units(b["reason"]) > 1000:
         field_errors({"reason": "Укажи основание действия (до 1000 символов)"})
+    if action == "delete":
+        return people_delete.remove(c, u, b, reason)
     if not u["verified"] and action not in ("restrict", "lift"):
         deny()
     if u["archived"] and action != "restore":
@@ -332,24 +336,23 @@ def manage(c, uid, b):
         )
         grants(c, u, b.get("staff"), b.get("head"), reason)
     elif action == "level":
-        only(b, "action", "version", "level", "reason")
-        if u["source"] != "manual":
-            deny()
+        only(b, "action", "version", "level", "reason", "token")
         level = b.get("level")
-        if level not in LEVELS or level not in c.cfg["levels"]:
-            field_errors({"level": "Выбери действующий уровень"})
+        preview = people_impact.preview(c, u, level)
+        if b.get("token") != preview["token"]:
+            conflict("Проверь последствия изменения уровня ещё раз. Данные могли измениться.")
         p = json.loads(u["profile"])
-        if participant_level(p["org"], level) != level:
-            field_errors({"level": "Для сторонних организаций доступен только уровень ССФ."})
-        if p["level"] == level:
-            conflict("Уровень не изменился.")
         c.sql(
             "UPDATE users SET profile=?,profile_version=profile_version+1 WHERE id=?",
             packed({**p, "level": level}),
             uid,
         )
         carry_profile_draft(c, u)
-        c.audit(uid, "Изменён уровень", {"before": p["level"], "after": level, "reason": reason})
+        c.audit(
+            uid,
+            "Изменён уровень",
+            {"before": p["level"], "after": level, "reason": reason, "source": "manual"},
+        )
         message = "Уровень доступа изменён. Открой профиль."
     elif action == "restrict":
         restrict(c, u, b, reason)

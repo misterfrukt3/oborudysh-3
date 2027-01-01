@@ -298,6 +298,36 @@ def lookup(c: Context):
     return row, "reliable"
 
 
+def source_checked_at(c):
+    """Last successful source read, including previews that did not apply any profile."""
+    last = c.one("SELECT last_success FROM sync_state")[0]
+    if c.links:
+        latest = c.one(
+            """SELECT finished FROM bot_exchange WHERE kind='membersync' AND finished IS NOT NULL
+               AND json_type(result,'$.error')='null' ORDER BY id DESC LIMIT 1"""
+        )
+    else:
+        latest = c.one(
+            "SELECT at FROM audit WHERE event='Сверка анкеты с таблицей' ORDER BY id DESC LIMIT 1"
+        )
+    return iso(max(last or 0, latest[0] if latest else 0) or None)
+
+
+def check_application(c, number, failure=None):
+    """Compare only. A review must never apply a new level or decide a disputed form."""
+    allow(c, "senior")
+    if not failure:
+        try:
+            read_sheet(c)
+        except SheetUnavailable as exc:
+            failure = str(exc)
+    if not failure:
+        c.audit(None, "Сверка анкеты с таблицей", {"number": number})
+    elif c.links:
+        record_failure(c, failure)
+    return {"finishedAt": iso(c.now), "changed": 0, "issues": 0, "error": failure}
+
+
 def review_matches(c, u, data):
     allow(c, "senior")
     try:
@@ -515,7 +545,68 @@ def unlinked_changes(c, previous, current):
     return changes
 
 
-def sync(c: Context, scope=None, *, scheduled=False):
+def affected_bookings(c, before):
+    """Snapshot access changes at the time of application, without editing a reservation."""
+    from . import people_impact
+    from . import stock_engine as stock
+
+    rows = c.all(
+        """SELECT id,ref_no,starts,ends,items,responsible,issue_at FROM bookings
+           WHERE user_id=? AND kind='equipment' AND closed_at IS NULL ORDER BY starts,id""",
+        before["id"],
+    )
+    if not rows:
+        return []
+    after = c.user(before["id"])
+    policies = {
+        flag: [stock.policy(c, user, flag) for user in (before, after)]
+        for flag in {bool(row["responsible"]) for row in rows}
+    }
+    contents = {}
+    for row in rows:
+        if row["issue_at"] is None:
+            contents[row["id"]] = {int(k) for k in json.loads(row["items"])}
+        else:
+            # Partial returns and exchanges can leave the original composition out of date.
+            contents[row["id"]] = {
+                entry[0]
+                for entry in c.all(
+                    """SELECT u.model_id FROM holdings h JOIN units u ON u.id=h.unit_id
+                       WHERE h.booking_id=? AND h.received IS NULL""",
+                    row["id"],
+                )
+            }
+    selected = set().union(*contents.values())
+    models = {m["id"]: m for m in stock.models(c, selected=selected, summary=True)}
+    affected = []
+    for row in rows:
+        # Use the same model/category restrictions and booking-specific policy as 09.04.
+        delta = people_impact._changes(
+            (models[k] for k in sorted(contents[row["id"]]) if k in models),
+            stock.blocks(c, row["starts"], row["ends"]),
+            policies[bool(row["responsible"])],
+            c.now,
+        )
+        if any(delta.values()):
+            affected.append(
+                {
+                    "number": row["id"],
+                    "displayNo": row["ref_no"],
+                    "issued": row["issue_at"] is not None,
+                    **{key: [item["name"] for item in group] for key, group in delta.items()},
+                }
+            )
+    return affected
+
+
+def record_failure(c, error):
+    if c.one("SELECT error FROM sync_state")[0] != error:
+        event = c.audit(None, "Ошибка сверки", {"reason": error})
+        c.seniors(f"sync-error:{event}", error, "sync", sync=True)
+    c.sql("UPDATE sync_state SET error=?", error)
+
+
+def sync(c: Context, scope=None, *, scheduled=False, started=None):
     if not scheduled:
         allow(c, "senior")
     info = c.cfg["sync"]
@@ -532,10 +623,7 @@ def sync(c: Context, scope=None, *, scheduled=False):
         rows, raw = read_sheet(c)
     except SheetUnavailable as e:
         error = str(e) + " Действующие профили сохранены."
-        if c.one("SELECT error FROM sync_state")[0] != error:
-            event = c.audit(None, "Ошибка сверки", {"reason": error})
-            c.seniors(f"sync-error:{event}", error, "sync", sync=True)
-        c.sql("UPDATE sync_state SET error=?", error)
+        record_failure(c, error)
     else:
         prior = c.one("SELECT snapshot FROM sync_state")[0]
         if scope is None and prior:
@@ -640,6 +728,7 @@ def sync(c: Context, scope=None, *, scheduled=False):
                 old_head = bool(c.one("SELECT head FROM grants WHERE user_id=?", u["id"])[0])
                 if old_head != bool(new.get("head")):
                     actual["head"] = ["Глава" if old_head else None, "Глава" if not old_head else None]
+            before = c.user(u["id"]) if "level" in actual or "head" in actual else None
             if actual:
                 save_profile(c, u, proposed, row=row)
             else:
@@ -648,7 +737,13 @@ def sync(c: Context, scope=None, *, scheduled=False):
                 actual["username"] = delta["username"]  # Never overwrite the identity from Telegram.
             if actual:
                 changes.append(
-                    {"id": u["id"], "name": names(proposed), "diff": actual, "org": proposed["org"]}
+                    {
+                        "id": u["id"],
+                        "name": names(proposed),
+                        "diff": actual,
+                        "org": proposed["org"],
+                        "affected": affected_bookings(c, before) if before else [],
+                    }
                 )
                 event = c.audit(u["id"], "Сверка с общей таблицей", {"diff": actual})
                 c.notify(
@@ -656,6 +751,14 @@ def sync(c: Context, scope=None, *, scheduled=False):
                 )
         if scope is None:
             c.sql("UPDATE sync_state SET last_success=?,snapshot=?,error=NULL", c.now, packed(raw))
+            if not scheduled:
+                # A successful full read started at or after the scheduled time
+                # covers that slot. Never consume a slot crossed while waiting for HTTP.
+                due = c.one("SELECT next_check FROM sync_state")[0]
+                if due <= (c.now if started is None else started):
+                    interval = 60 * info["interval"]
+                    next_check = due + ((c.now - due) // interval + 1) * interval
+                    c.sql("UPDATE sync_state SET next_check=?", next_check)
     result = {
         "at": iso(c.now),
         "error": error,
@@ -685,6 +788,7 @@ def summary_tick(c):
         return
     last = s["summary_from"]
     changed = issues = up = down = org = added = removed = unlinked = 0
+    affected = set()
     for run in c.all("SELECT * FROM sync_runs WHERE id>? ORDER BY id", last):
         last = run["id"]
         result = json.loads(run["result"])
@@ -699,8 +803,13 @@ def summary_tick(c):
                 up += int(LEVELS.index(a) < LEVELS.index(b))
                 down += int(LEVELS.index(a) > LEVELS.index(b))
             org += int("org" in item["diff"])
+            affected.update(r["number"] for r in item.get("affected", []))
     if cfg["notify"] and changed + issues + added + removed + unlinked:
-        msg = f"Сверка · изменений {changed}, повышений {up}, понижений {down}, смен организаций {org}, расхождений {issues}, новых строк {added}, исчезнувших {removed}, правок без привязки {unlinked}."
+        msg = (
+            f"Сверка · изменений {changed}, повышений {up}, понижений {down}, "
+            f"смен организаций {org}, расхождений {issues}, затронутых активных заявок {len(affected)}, "
+            f"новых строк {added}, исчезнувших {removed}, правок без привязки {unlinked}."
+        )
         c.seniors(f"summary:{last}", msg, "sync", sync=True)
     c.sql(
         "UPDATE sync_state SET next_summary=?,summary_from=?", c.now + 60 * cfg["summaryMinutes"], last

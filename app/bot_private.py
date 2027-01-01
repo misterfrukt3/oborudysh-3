@@ -2,7 +2,7 @@
 
 import json
 
-from . import bot_queue, private_questions
+from . import bot_queue, private_questions, question_replies
 
 
 def _hold(item, cursor, claim):
@@ -74,7 +74,13 @@ def take_notice(c, bot_id):
         item["telegram_id"],
         item["event_key"],
     )
-    return _hold(item, changed, jid)
+    if chosen := _hold(item, changed, jid):
+        from .bot_links import direct
+
+        if payload := direct(c, item):
+            chosen["actions"] = payload
+        return chosen
+    return None
 
 
 def record_notice(c, item, state, delay=0, receipt=None):
@@ -109,6 +115,8 @@ def record(c, item, state, delay=0, receipt=None):
     if job["kind"] == "welcome":
         welcome_sent(c, n, "blocked" if state == "discard" else state, delay)
     else:
+        if state == "sent":
+            question_replies.receipt(c, item, receipt)
         private_questions.result(c, n, state, delay)
     if state == "retry":
         # Backoff and order are handled by the original source queue.

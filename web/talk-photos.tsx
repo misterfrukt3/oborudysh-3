@@ -14,7 +14,7 @@ type Target = { booking?: number; thread?: number; private?: boolean; broadcast?
 const supported = ['jpeg', 'png', 'webp', 'heic', 'heif', 'avif'].map((type) => 'image/' + type)
 
 // Load one local file at a time. Only the resized pixels are sent, never the filename or EXIF.
-async function prepare(file: File) {
+export async function prepare(file: File) {
   if (!file.size || file.size > 32 * 1024 * 1024) throw Error('Выбери непустой снимок до 32 МБ.')
   if (!supported.includes(file.type.toLowerCase())) throw Error('Выбери изображение JPEG, PNG или WebP.')
   const source = new Image()

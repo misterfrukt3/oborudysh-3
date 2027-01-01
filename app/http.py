@@ -12,7 +12,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import auth, jobs, safety, service, talk_channel
+from . import auth, channel_routes, jobs, safety, service, talk_channel
 from .access import expire
 from .common import ROOT, Problem, bad, hidden, packed
 from .phone import HEADER as ROLE_HEADER
@@ -136,6 +136,8 @@ async def api(req):
         path == "talk/photos" or re.fullmatch(r"work/[1-9][0-9]{0,15}/photos", path)
     ):
         req = req.clone(client_max_size=2 * 1024 * 1024)
+    if method == "PUT" and path == "settings":
+        req = req.clone(client_max_size=4 * 1024 * 1024)
     body = await parse_body(req) if method in ("POST", "PUT") else {}
     phone = req.app.get(PHONE)
     handles = req.headers.getall(ROLE_HEADER, [])
@@ -242,7 +244,10 @@ async def dispatch_api(store, params, *, reviewer, personal=False, gateway=None)
     await store.call(expire)
     if rental:
         await store.call(jobs.rental.tick)
-    data = await store.call(service.execute, *params)
+    try:
+        data = await store.call(service.execute, *params)
+    except channel_routes.Probe as probe:
+        data = await channel_routes.verify_and_commit(store, gateway, probe, params)
     if isinstance(data, talk_channel.Remote):
         if not gateway or method != "GET":
             hidden()

@@ -334,11 +334,12 @@ def sync(c, manual=False):
                 if failure:
                     err = "Потерян ответ таблицы" if failure == "lost" else "Таблица недоступна"
         c.sql(
-            "UPDATE report_exports SET state=?,attempts=attempts+1,retry=?,sent=?,error=? WHERE key=?",
+            "UPDATE report_exports SET state=?,attempts=attempts+1,retry=?,sent=?,error=?,error_at=? WHERE key=?",
             "error" if err else "sent",
             c.now + 300 if err else 0,
             None if err else c.now,
             err,
+            c.now if err else None,
             key,
         )
         if err:
@@ -365,7 +366,7 @@ def status(c):
         errors = c.all(
             """SELECT x.ref,x.error,b.kind,b.ref_no FROM report_exports x LEFT JOIN bookings b
                ON x.kind='final' AND b.id=CAST(x.ref AS INTEGER)
-               WHERE x.kind=? AND x.state='error' ORDER BY x.retry DESC""",
+               WHERE x.kind=? AND x.state='error' ORDER BY x.error_at DESC,x.retry DESC,x.rowid DESC""",
             kind,
         )
         result.append(

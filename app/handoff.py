@@ -3,8 +3,8 @@
 import json
 from collections import defaultdict
 
-from . import access, rental_actions, talk_actions, talk_core, tasks
-from .booking_core import assigned, booking_label, commit, name
+from . import access, channel_cleanup, rental_actions, talk_actions, talk_core, tasks
+from .booking_core import assigned, booking_label, commit
 from .common import bad, conflict, digest, iso, packed
 from .rental_views import LABELS
 from .schedule import DAY, midnight
@@ -154,6 +154,7 @@ def assignments(c, uid):
 def preview(c, uid):
     jobs = assignments(c, uid)
     own = personal(c, uid)
+    check, state = channel_cleanup.review(c, uid)
     return {
         "version": digest(packed([uid, own, jobs])),
         "own": own,
@@ -164,9 +165,8 @@ def preview(c, uid):
         ]
         if jobs
         else [],
-        "check": c.one(
-            "SELECT max(id) FROM staff_channel_checks WHERE user_id=? AND done IS NULL", uid
-        )[0],
+        "check": check,
+        "checkState": state,
     }
 
 
@@ -279,25 +279,18 @@ def apply(c, u, b, *, full=False, partial=False, allow_cancel=False):
             c.now,
             uid,
         )
-        c.sql(
-            "INSERT OR IGNORE INTO staff_channel_checks(user_id,created,actor,generation) VALUES(?,?,?,?)",
-            uid,
-            c.now,
-            c.uid,
-            u["version"] + 1,
-        )
-        check = c.one("SELECT id FROM staff_channel_checks WHERE user_id=? AND done IS NULL", uid)[0]
-        c.seniors(
-            f"channel-check:{check}",
-            f"Проверь доступ к служебным каналам · {name(c, uid)}.",
-            f"people/{uid}",
-        )
+        channel_cleanup.schedule(c, u, b.get("action"))
     c.audit(uid, "Рабочие задачи перераспределены", {"count": len(jobs), "urgent": urgent})
 
 
 def confirm(c, uid, check):
     if type(check) is not int:
         bad()
+    current, state = channel_cleanup.review(c, uid)
+    if current != check:
+        conflict("Проверка уже выполнена или изменилась.")
+    if state != "manual":
+        conflict("Бот ещё проверяет служебные каналы. Дождись результата.")
     if not c.sql(
         "UPDATE staff_channel_checks SET done=?,reviewer=? WHERE id=? AND user_id=? AND done IS NULL",
         c.now,
@@ -306,8 +299,18 @@ def confirm(c, uid, check):
         uid,
     ).rowcount:
         conflict("Проверка уже выполнена или изменилась.")
+    _discard_notice(c, check)
     c.audit(uid, "Проверен доступ к служебным каналам")
     return {"done": True}
+
+
+def _discard_notice(c, check):
+    c.sql(
+        """UPDATE outbox SET discarded=? WHERE event_key=?
+           AND discarded IS NULL AND delivered IS NULL""",
+        c.now,
+        f"channel-check:{check}",
+    )
 
 
 def reactivated(c, uid):
@@ -317,12 +320,9 @@ def reactivated(c, uid):
         return
     row = c.one("SELECT id FROM staff_channel_checks WHERE user_id=? AND done IS NULL", uid)
     if row:
+        channel_cleanup.ensure_idle(c, row["id"])
         c.sql("UPDATE staff_channel_checks SET done=?,superseded=1 WHERE id=?", c.now, row["id"])
-        c.sql(
-            "UPDATE outbox SET discarded=? WHERE event_key=? AND discarded IS NULL",
-            c.now,
-            f"channel-check:{row['id']}",
-        )
+        _discard_notice(c, row["id"])
         c.audit(uid, "Задача проверки каналов закрыта при восстановлении полномочий")
 
 

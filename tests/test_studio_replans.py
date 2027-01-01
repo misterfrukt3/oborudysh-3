@@ -128,6 +128,27 @@ def test_closure_before_offer_is_explicit_and_removal_restores_original(trial, r
 
 
 @pytest.mark.parametrize("room", schedule.ROOMS)
+def test_block_stops_new_arrival_promises_and_start_reminder_until_reopening(trial, room):
+    db = trial
+    old = slot(room, tue(10), tue(11))
+    r = act(db, "senior", reserve(db, "member", old), "approve_take")
+    path = f"arrival/{r['number']}"
+    before = db.request("member", path)
+    assert before["available"]
+    closed = block(db, old)
+    assert not db.request("member", path)["available"]
+    request = {"number": r["number"], "version": before["version"], "arrival": iso(tue(10, 15))}
+    db.request("member", "arrival", request, status=409)
+    db.tick(tue(9, 15))
+    assert not any(entry.get("arrival") for msg in db.inbox("member") for entry in msg["body"]["items"])
+    db.request("second", "/rental/blocks", {"remove": closed["number"]})
+    assert db.request("member", path)["available"]
+    db.tick(tue(9, 16))
+    assert any(entry.get("arrival") for msg in db.inbox("member") for entry in msg["body"]["items"])
+    db.request("member", "arrival", request)
+
+
+@pytest.mark.parametrize("room", schedule.ROOMS)
 def test_author_can_still_send_return_photos_after_start_when_room_is_closed(trial, room):
     db = trial
     old = slot(room, tue(10), tue(11))

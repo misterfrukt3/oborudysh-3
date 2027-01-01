@@ -83,11 +83,11 @@ def text(value, limit=500, required=False):
     return val
 
 
-def ids(x, *, allow_empty=False):
+def ids(x, *, allow_empty=False, maximum=1000):
     if (
         not isinstance(x, list)
         or (not x and not allow_empty)
-        or len(x) > 1000
+        or len(x) > maximum
         or len({nth(n) for n in x}) != len(x)
     ):
         bad("Проверь выбранные позиции. Номер можно отметить только один раз.")

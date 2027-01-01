@@ -6,6 +6,7 @@ from collections import defaultdict
 from . import access, schedule, stock_engine
 from .booking_core import assigned, merge_notice, name
 from .common import digest
+from .rental_actions import legacy_correction_hint
 from .reports_channel import contact, models
 from .reports_config import VISITS, clock, date_id, options, reminder_time, render
 from .reports_delivery import deliver, expire, reserved, seen
@@ -110,6 +111,21 @@ def heading(c, row, cfg, slot, at):
     return render(
         cfg, name(c, row["user_id"]) or "Привет", ref(row), fmt(at), contact(c, assigned(row, slot))
     )
+
+
+def start_text(c, row, cfg):
+    """The opening reminder belongs to the confirmed room and appointment."""
+    text = heading(c, row, cfg, "opener", row["starts"]) + " " + row["title"] + "."
+    if row["kind"] != "equipment":
+        rule = schedule.settings(c)[row["kind"]]
+        data = json.loads(row["data"])
+        receiver = contact(c, assigned(row, "receiver"))
+        text += f" До {hm(row['ends'])}. Приём · {receiver}. {rule['location']}. {rule['instructions']}"
+        if data.get("needs"):
+            text += "\nДополнительно · " + ", ".join(data["needs"])
+            if data.get("assistance"):
+                text += " · " + data["assistance"]
+    return text
 
 
 def risk(c, s, row, ready):
@@ -217,7 +233,7 @@ def delay_notices(c, s, staff_opts, groups):
     return threatened
 
 
-def owner_notices(c, row, opt, staff_opts, groups, threatened):
+def owner_notices(c, row, opt, staff_opts, groups, threatened, *, studio_closed=False):
     n = row["id"]
     cfg = opt["data"]
     starts = row["starts"]
@@ -233,6 +249,18 @@ def owner_notices(c, row, opt, staff_opts, groups, threatened):
         if not member:
             return
         key = f"owner:{n}:{action}:{time}"
+        if (
+            action == "start"
+            and c.links
+            and c.one(
+                """SELECT 1 FROM bot_delivery WHERE kind='notice'
+               AND status IN ('waiting','sending','check') AND owner=?
+               AND json_extract(body,'$.reminder.key')=? LIMIT 1""",
+                uid,
+                key,
+            )
+        ):
+            return
         if not seen(c, key):
             add(
                 groups,
@@ -253,19 +281,13 @@ def owner_notices(c, row, opt, staff_opts, groups, threatened):
                 ),
             )
 
-    if status == "approved" and starts > c.now:
+    if status == "approved" and starts > c.now and not studio_closed:
         interval = cfg["pickup" if gear else "studio"]
         due = starts - interval * 60
         # Approval inside the last hour is combined with this reminder.
         approved = row["approved_at"] or row["created"]
         if interval and active(c, max(due, approved), starts, opt["updated"]):
-            text = heading(c, row, cfg, "opener", starts) + " " + row["title"] + "."
-            if not gear:
-                rule = schedule.settings(c)[row["kind"]]
-                text += (
-                    f" До {hm(ends)}. Приём · {contact(c, receiver)}. {rule['location']}. {rule['instructions']} "
-                    + ", ".join(data.get("needs", []))
-                )
+            text = start_text(c, row, cfg)
             message(
                 "start",
                 "Согласовано · скоро начало" if approved >= due else "Скоро начало",
@@ -286,7 +308,7 @@ def owner_notices(c, row, opt, staff_opts, groups, threatened):
                     due_text,
                     ends,
                     detail=f"work/{n}",
-                    delay=True,
+                    delay=status == "issued",
                 )
         forecast = data.get("eta")
         if row["late"]:
@@ -303,7 +325,14 @@ def owner_notices(c, row, opt, staff_opts, groups, threatened):
                     line(c, row, key, "Не вернули к сроку", text, chat=f"chat/{n}"),
                 )
             if cfg["overdue"] and max(ends + cfg["delay"] * 60, forecast or 0) <= c.now:
-                message("late", "Уточни время возврата", due_text, ends, detail=f"work/{n}", delay=True)
+                message(
+                    "late",
+                    "Уточни время возврата",
+                    due_text,
+                    ends,
+                    detail=f"work/{n}",
+                    delay=status == "issued",
+                )
     if not gear and status in ("issued", "approved") and starts <= c.now and not row["submitted_at"]:
         due = ends - cfg["finish"] * 60
         now = ends <= c.now
@@ -344,6 +373,24 @@ def changes(c, delta, kind):
     return ". ".join(text)
 
 
+def receipt_actions(c, row, action, item, cfg):
+    if action not in ("issue", "extra", "exchange"):
+        return
+    item["dispute"] = True
+    if (
+        action == "issue"
+        and row["status"] == "issued"
+        and row["issue_at"]
+        and c.now < row["ends"]
+        and any(
+            minutes and row["ends"] - minutes * 60 == row["issue_at"]
+            for minutes in (cfg["returnDay"], cfg["returnHour"])
+        )
+    ):
+        item["text"] += " Приём · " + contact(c, assigned(row, "receiver")) + "."
+        item.update(detail=f"work/{row['id']}", delay=True)
+
+
 def events(c, s, staff_opts, groups, channel):
     for e in c.all(
         """SELECT b.*,e.id eid,e.event,e.actor,e.version ev_version,e.at,e.detail,w.event action
@@ -370,7 +417,9 @@ def events(c, s, staff_opts, groups, channel):
         owner_prefix = text
         if d.get("summary"):
             text += ". " + d["summary"]
-        if e["due"]:
+        if hint := legacy_correction_hint(c, e, studio_closed=False):
+            text += ". " + hint
+        elif e["due"]:
             text += ". До " + fmt(e["due"])
         altered = changes(c, delta, e["kind"])
         if altered:
@@ -491,9 +540,12 @@ def events(c, s, staff_opts, groups, channel):
             chat=f"chat/{n}",
             version=e["version"],
         )
-        if action in ("issue", "extra", "exchange"):
-            item["dispute"] = True
+        # The handover receipt already names the time, all the stickers and
+        # the due time. Keep that single receipt when merging with its event.
+        if action in ("issue", "extra", "exchange", "receive"):
+            owner_prefix = item["text"]
         if merge_notice(c, e, uid, item, prefix=owner_prefix):
+            receipt_actions(c, e, action, item, channel)
             add(groups, uid, "owner", key + ":owner", item)
 
 
@@ -531,9 +583,12 @@ def tick(c):
     for uid, opt in staff_opts.items():
         admin_visits(c, s, uid, opt, groups)
     threatened = delay_notices(c, s, staff_opts, groups)
+    closed = schedule.closed_studio_bookings(c, s["rows"])
     for r in s["rows"]:
         if "owners" in r:
-            owner_notices(c, r, channel, staff_opts, groups, threatened)
+            owner_notices(
+                c, r, channel, staff_opts, groups, threatened, studio_closed=r["id"] in closed
+            )
     events(c, s, staff_opts, groups, cfg)
     reports_alerts.escalate(c, s["staff"])
     flush(c, groups)

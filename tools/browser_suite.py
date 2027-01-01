@@ -107,6 +107,10 @@ async def run(name):
             "dates-ui",
             "affiliations-ui",
             "roles-directory-ui",
+            "people-impact-ui",
+            "fresh-review-ui",
+            "channel-routes-ui",
+            "booking-access-changes-ui",
             "event-organizations-ui",
             "manual-profile-ui",
             "draft-review-ui",
@@ -114,6 +118,8 @@ async def run(name):
             "layout-ui",
             "work-settings-ui",
             "work-exchange-ui",
+            "photos-policy-ui",
+            "help-ui",
             "dashboard-ui",
             "cart-preview-ui",
             "cart-race-ui",
@@ -130,6 +136,7 @@ async def run(name):
             "booking-offers-ui",
             "visit-actions-ui",
             "time-rollover-ui",
+            "notice-links-ui",
             "gear-refresh-ui",
         }:
             from app.schedule import parse_day
@@ -137,7 +144,12 @@ async def run(name):
             for engine in ("chromium", "webkit"):
                 now = parse_day("2027-01-25" if name == "dates-ui" else "2027-01-18") + 9 * 3600
                 control = None
-                if name in {"time-rollover-ui", "draft-review-ui", "recipient-history-ui"}:
+                if name in {
+                    "time-rollover-ui",
+                    "notice-links-ui",
+                    "draft-review-ui",
+                    "recipient-history-ui",
+                }:
                     # The time source is private to this process and browser test.
                     # Neither the public API nor the host clock has a test override.
                     control = directory / f"{engine}.clock"
@@ -157,6 +169,27 @@ async def run(name):
                     clock=clock,
                 )
                 env.update(BASE_URL=await start(local), TEST_ENGINE=engine)
+                if name == "own-ui":
+                    # The current API cannot create an ambiguous choice. Exercise what an
+                    # earlier version wrote, then save an explicit choice in the browser.
+                    member = json.loads((ROOT / "fixtures/actors.json").read_text())["member"]
+                    draft = {
+                        "items": {"1": 1, "4": 1},
+                        "own": ["lens"],
+                        "title": "Две камеры на съёмке",
+                        "org": "Media BMSTU",
+                        "start": "2027-01-19T14:00:00+03:00",
+                        "end": "2027-01-19T16:00:00+03:00",
+                    }
+                    await local[STORE].call(
+                        lambda c, draft=draft, member=member: c.sql(
+                            """INSERT INTO rental_drafts(user_id,data,version,updated)
+                               SELECT id,?,1,? FROM users WHERE telegram_id=?""",
+                            json.dumps(draft),
+                            c.now,
+                            member["id"],
+                        )
+                    )
                 command = await asyncio.create_subprocess_exec("node", f"tests/{name}.mjs", env=env)
                 status = await command.wait()
                 if status:
@@ -168,6 +201,7 @@ async def run(name):
             "phone-equipment-ui",
             "phone-incident-ui",
             "phone-try-ui",
+            "phone-question-retry",
             "phone-offline-ui",
         }:
             from app.phone import PhoneRoles
@@ -262,6 +296,7 @@ if __name__ == "__main__":
             "phone-equipment-ui",
             "phone-incident-ui",
             "phone-try-ui",
+            "phone-question-retry",
             "phone-offline-ui",
             "guide",
             "kits-ui",
@@ -271,6 +306,10 @@ if __name__ == "__main__":
             "dates-ui",
             "affiliations-ui",
             "roles-directory-ui",
+            "people-impact-ui",
+            "fresh-review-ui",
+            "channel-routes-ui",
+            "booking-access-changes-ui",
             "event-organizations-ui",
             "manual-profile-ui",
             "draft-review-ui",
@@ -278,6 +317,8 @@ if __name__ == "__main__":
             "layout-ui",
             "work-settings-ui",
             "work-exchange-ui",
+            "photos-policy-ui",
+            "help-ui",
             "dashboard-ui",
             "cart-preview-ui",
             "cart-race-ui",
@@ -294,6 +335,7 @@ if __name__ == "__main__":
             "booking-offers-ui",
             "visit-actions-ui",
             "time-rollover-ui",
+            "notice-links-ui",
             "gear-refresh-ui",
         ],
     )

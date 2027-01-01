@@ -449,3 +449,28 @@
     font-size: 12px;
   }
 }
+
+.level-impact .subcard {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.level-impact :is(h4, ul) {
+  margin: 0;
+}
+.level-impact ul {
+  padding-inline-start: 1.15em;
+}
+.level-impact li {
+  margin-top: 5px;
+}
+.level-impact li small {
+  display: block;
+}
+.level-options {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}

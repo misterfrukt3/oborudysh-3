@@ -246,6 +246,9 @@ async def test_retired_anonymous_invite_does_not_consume_later_reply(lab):
     manage("close")
     lab.run(talk_delivery.tick)
     await lab.all()
+    # Replies for linked questions are sent through the private dialogue queue.
+    assert await lab.adapter.question()
+    assert not await lab.adapter.question()
     assert sum("закрыто" in s for s in messages(lab, USER)) == 1
     assert not any("подключиться" in s for s in messages(lab, ADMIN))
     assert lab.scalar("SELECT delivered FROM talk_delivery WHERE event_key LIKE 'close:%'")
@@ -295,6 +298,8 @@ async def test_last_hour_approval_and_reminder_are_one_delivery(lab):
 async def test_read_only_probe_keeps_next_booking_and_preserves_correction(lab):
     def correction():
         n = lab.run(fixture_booking, lab.ids[USER])
+        # A full eight-hour correction must finish before the booking starts.
+        lab.sql("UPDATE bookings SET starts=starts+21600,ends=ends+21600 WHERE id=?", n)
         lab.as_user(
             SENIOR,
             rental_actions.act,

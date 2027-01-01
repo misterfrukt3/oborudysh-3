@@ -1,5 +1,5 @@
 import './directory227.css'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, Clock3, Edit3, Inbox, RefreshCw, Send, X } from 'lucide-react'
 import type { Application, Errors, QueueItem, Settings } from './types'
 import { attrs, Choices, Field, Radio } from './forms'
@@ -26,8 +26,18 @@ import {
 } from './ui'
 import { History, StatusTag } from './entry'
 import { demo, tg } from './api'
+import { useDirectoryRefresh } from './RefreshDirectory'
 
-function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) {
+function Decision({
+  app: a,
+  onDone,
+  check,
+}: {
+  app: Application
+  onDone: () => void
+  check: ReturnType<typeof useDirectoryRefresh>
+}) {
+  const previous = useRef('')
   const { b, send, busy } = useApp()
   const [mode, setMode] = useState(''),
     [reason, setReason] = useState(''),
@@ -67,11 +77,17 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
   const choose = (key: string) => {
     setMode(key)
     setReviewToken(a.matches?.reviewToken)
-    setFields([])
-    setReason('')
     setErrors({})
-    setTemplate('')
-    setLevel(a.data.org.includes('Media BMSTU') ? '' : 'СО/ССФ')
+    // A previous choice was made against a different comparison. Keep the
+    // explanation, but require a deliberate level choice against the new data.
+    if (key === 'approve' && reviewToken !== a.matches?.reviewToken) setLevel('')
+    if (previous.current !== key) {
+      previous.current = key
+      setFields([])
+      setReason('')
+      setTemplate('')
+      setLevel('')
+    }
   }
   const clear = (key: string) =>
     setErrors((old) => {
@@ -84,6 +100,7 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
     focusField(Object.keys(errors)[0])
   }
   const submit = () => {
+    if (check.pending) return
     const errs: Errors = {}
     if (changedSource) {
       fail({ general: 'Данные для сверки изменились. Закрой подтверждение и проверь совпадения.' })
@@ -256,6 +273,16 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
                 }}
               />
             </Field>
+            <Button
+              kind="plain"
+              disabled={check.disabled}
+              aria-busy={check.pending}
+              onClick={() => void check.run()}
+            >
+              <RefreshCw />
+              {check.label('Обновить таблицу')}
+            </Button>
+            {check.notice}
             {changedSource ? (
               <Notice tone="error">
                 Данные для сверки изменились. Закрой подтверждение и проверь совпадения.
@@ -264,7 +291,7 @@ function Decision({ app: a, onDone }: { app: Application; onDone: () => void }) 
               <Notice tone="error">{errors.general}</Notice>
             ) : null}
             <div className="dialog-actions">
-              <Submit disabled={changedSource}>
+              <Submit disabled={changedSource || check.pending}>
                 {mode === 'approve'
                   ? change
                     ? 'Применить изменения'
@@ -288,7 +315,17 @@ export function Review({ number }: { number: number }) {
   const { b, toast, go } = useApp()
   const { data: a, error, retry } = useLoad<Application>('/applications/' + number, b.revision)
   const [more, setMore] = useState(false)
+  const check = useDirectoryRefresh(
+    'review',
+    '/sync/applications/' + number,
+    { version: a?.version },
+    () => {
+      setMore(true)
+      retry()
+    },
+  )
   if (!a) return <Loading error={error} retry={retry} />
+  const checkedAt = a.matches?.checkedAt
   const last = a.history.at(-1)!
   const from = a.history.at(-2)
   const contact = () => {
@@ -359,19 +396,24 @@ export function Review({ number }: { number: number }) {
             Связаться с автором
           </Button>
         )}
-        {a.matches && (
+        {a.matches && a.status === 'pending' && (
           <Button
             kind="plain"
-            onClick={() => {
-              retry()
-              setMore(true)
-            }}
+            disabled={check.disabled}
+            aria-busy={check.pending}
+            onClick={() => void check.run()}
           >
             <RefreshCw />
-            Сверить с таблицей
+            {check.label('Сверить с таблицей')}
           </Button>
         )}
       </div>
+      {a.matches && (
+        <small>
+          {checkedAt ? 'Последняя успешная сверка · ' + date(checkedAt) : 'Успешной сверки ещё не было'}
+        </small>
+      )}
+      {a.status === 'pending' && check.notice}
       {a.matches && (
         <details
           className="question"
@@ -401,7 +443,7 @@ export function Review({ number }: { number: number }) {
       )}
       <History a={a} head={a.head} />
       {a.status === 'pending' && a.matches ? (
-        <Decision app={a} key={a.version} onDone={retry} />
+        <Decision app={a} key={a.version} onDone={retry} check={check} />
       ) : a.review ? (
         <Notice>
           <strong>{a.review.actor || 'Решение сохранено'}</strong>

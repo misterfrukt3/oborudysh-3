@@ -7,6 +7,7 @@ export type Selection = { urgent: boolean; targets: Record<string, Target>; canc
 export type Impact = {
   version: string
   check: number | null
+  checkState: 'automatic' | 'manual' | null
   own: {
     number: number
     displayNo: number
@@ -30,26 +31,38 @@ export function Responsibilities({ u }: { u: Person }) {
     <>
       {view.check && (
         <div className="subcard stack tight">
-          <Tag>Задача старшего</Tag>
-          <b>Проверить служебные каналы</b>
-          <p>
-            {b.connected
-              ? 'Проверь, какие служебные каналы ещё доступны сотруднику. Если нужно, убери его из них в Telegram и подтверди проверку здесь.'
-              : 'Проверь доступ сотрудника к служебным каналам. На тестовом стенде состав каналов имитируется.'}
-          </p>
-          <Button
-            disabled={busy}
-            kind="secondary"
-            onClick={() =>
-              void send(
-                '/people/' + u.id + '/actions',
-                { version: u.version, action: 'channel_check', check: view.check },
-                { message: 'Проверка отмечена' },
-              )
-            }
-          >
-            Отметить проверку
-          </Button>
+          {view.checkState === 'manual' ? (
+            <>
+              <Tag>Задача старшего</Tag>
+              <b>Проверить служебные каналы</b>
+              <p>
+                {b.connected
+                  ? 'Проверь членство во всех служебных каналах. Если права сняты, исключи бывшего администратора в Telegram. Подтверди проверку, когда доступ закрыт.'
+                  : 'Проверь доступ сотрудника к служебным каналам. На тестовом стенде состав каналов имитируется.'}
+              </p>
+              <Button
+                disabled={busy}
+                kind="secondary"
+                onClick={() =>
+                  void send(
+                    '/people/' + u.id + '/actions',
+                    { version: u.version, action: 'channel_check', check: view.check },
+                    { message: 'Проверка отмечена' },
+                  )
+                }
+              >
+                Отметить проверку
+              </Button>
+            </>
+          ) : (
+            <div role="status" className="stack tight">
+              <b>Бот проверяет служебные каналы</b>
+              <p>
+                Отправка в каналы приостановлена. Если бот не сможет закрыть доступ, здесь появится задача
+                для ручной проверки.
+              </p>
+            </div>
+          )}
         </div>
       )}
       {view.jobs.length > 0 && (

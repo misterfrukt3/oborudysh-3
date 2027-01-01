@@ -14,7 +14,7 @@ import {
 import { Back, Button, date, Loading, Modal, useApp, useLoad } from './ui'
 import { caption, day, time } from './bookingTypes'
 import type { Card, TalkList } from './talk-shared'
-import { local, readLocal, topicLabel, usePen } from './talk-shared'
+import { local, readLocal, simulatedChat, topicLabel, usePen } from './talk-shared'
 import Ask, { BotInbox } from './talk-ask'
 import Thread from './talk-thread'
 import TalkSettings from './talk-settings'
@@ -540,7 +540,7 @@ function Messenger() {
               <MessageCircle size={19} />
             </button>
           )}
-          {!b.connected && (
+          {simulatedChat(b.connected) && (
             <button
               type="button"
               className="round"
@@ -604,7 +604,7 @@ function Messenger() {
           )}
         </div>
       </div>
-      {!b.connected && modal === 'bot' && (
+      {simulatedChat(b.connected) && modal === 'bot' && (
         <Modal title="Сообщения бота" close={() => open('')}>
           <BotInbox close={() => open('')} />
         </Modal>

@@ -1,7 +1,9 @@
+import { RefreshDirectory } from './RefreshDirectory'
+import { LevelChanges, type LevelPreview } from './peopleImpact'
 import { Responsibilities, TransferPlan, type Selection } from './handoff'
 import { useFilter } from './fields'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Search, SlidersHorizontal, RefreshCw, Users } from 'lucide-react'
+import { ChevronRight, Search, SlidersHorizontal, Users } from 'lucide-react'
 import { useClock, useQuery } from './tasksCommon'
 import { SectionNav } from './sectionNav'
 import './directory227.css'
@@ -41,6 +43,7 @@ const actions: Record<string, string> = {
   bind: 'Привязать запись',
   manual: 'Подтвердить вручную',
   archive: 'В архив',
+  delete: 'Удалить профиль',
   restore: 'Восстановить',
 }
 const terms: Record<number, string> = { 24: '24 часа', 72: '3 дня', 168: 'Неделя', 720: '30 дней' }
@@ -123,13 +126,19 @@ export function Log({ items }: { items: Audit[] }) {
   )
 }
 
+type Card = Person & { canDelete?: boolean }
 type Mode = { name: string; restriction?: Restriction; token?: string }
-function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close: () => void }) {
+function Manage({ person: u, mode, close }: { person: Card; mode: Mode; close: () => void }) {
   const { b, send, busy } = useApp()
   const action = mode.name
   const [staff, setStaff] = useState(u.staff),
     [head, setHead] = useState(u.head)
   const [level, setLevel] = useState('')
+  const [impact, setImpact] = useState<LevelPreview>()
+  const [kind, setKind] = useState('')
+  const [confirm, setConfirm] = useState(false)
+  const reviewing = action === 'level' && !impact
+  const deleting = action === 'delete'
   const [reason, setReason] = useState(''),
     [errs, setErrors] = useState<Errors>({})
   const [sel, setSel] = useState<string[]>(mode.restriction ? [mode.restriction.scope] : [])
@@ -147,6 +156,7 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
   const partial = u.staff === 'senior' && action === 'rights' && staff === 'admin'
   const changed =
     version !== u.version ||
+    (deleting && !u.canDelete) ||
     (action === 'manual' && mode.token !== u.sync?.manualToken) ||
     ((release || partial || personal) &&
       stamp !== u.impact.version &&
@@ -166,7 +176,22 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
         : Date.parse(b.now) + Number(term) * 3600000
   const submit = () => {
     const errors: Errors = {}
-    if (!reason.trim()) errors.reason = 'Укажи основание действия'
+    if (busy || changed) return
+    if (reviewing && level) {
+      setErrors({})
+      void send(
+        '/people/' + u.id + '/actions',
+        { action: 'level_preview', level, version },
+        {
+          onError: (e) => showError(Object.keys(e.fields).length ? e.fields : { general: e.message }),
+        },
+      ).then((reply) => {
+        if (reply && 'preview' in reply) setImpact(reply.preview as LevelPreview)
+      })
+      return
+    }
+    if (deleting && (!kind || !confirm)) return
+    if (!reviewing && !reason.trim()) errors.reason = 'Укажи основание действия'
     if (action === 'restrict') {
       if (!sel.length) errors.scopes = 'Выбери область ограничения'
       if (!term || (expiry !== null && (!Number.isFinite(expiry) || expiry <= Date.parse(b.now))))
@@ -208,12 +233,17 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
           }
         : {}),
       ...(action === 'lift' ? { restriction: mode.restriction?.id } : {}),
-      ...(action === 'level' ? { level } : {}),
+      ...(action === 'level' ? { level, token: impact?.token } : {}),
+      ...(deleting ? { kind: kind === 'Ошибка регистрации' ? 'mistake' : 'test', confirm } : {}),
       ...(action === 'bind' || action === 'manual' ? { token: mode.token } : {}),
     }
     void send('/people/' + u.id + '/actions', data, {
-      message: 'Изменения сохранены',
-      onError: (e) => showError(Object.keys(e.fields).length ? e.fields : { general: e.message }),
+      message: deleting ? 'Профиль удалён' : 'Изменения сохранены',
+      then: deleting ? 'people' : undefined,
+      onError: (e) => {
+        if (e.status === 409) setImpact(undefined)
+        showError(Object.keys(e.fields).length ? e.fields : { general: e.message })
+      },
     }).then((r) => {
       if (r) close()
     })
@@ -276,9 +306,49 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
           </>
         )}
         {action === 'level' && (
-          <Field name="level" title="Уровень" group errors={errs}>
-            <Radio items={b.config.levels} value={level} name="level" onChange={setLevel} />
-          </Field>
+          <>
+            <Field
+              name="level"
+              title="Новый личный уровень"
+              hint={'Сейчас · ' + levelName(u.profile?.level || '')}
+              group
+              errors={errs}
+            >
+              <fieldset disabled={busy} className="level-options">
+                <Radio
+                  items={b.config.levels.filter((v) => v !== u.profile?.level)}
+                  value={level}
+                  name="level"
+                  onChange={(v) => {
+                    setImpact(undefined)
+                    setErrors({})
+                    setLevel(v)
+                  }}
+                />
+              </fieldset>
+            </Field>
+            {impact && <LevelChanges preview={impact} />}
+          </>
+        )}
+        {deleting && (
+          <>
+            <Notice tone="error">
+              Удаление необратимо. Анкета, черновики и согласия исчезнут, все сеансы завершатся. При
+              следующем входе потребуется новая регистрация. Если участник просто выбыл, перенеси его в
+              архив.
+            </Notice>
+            <Field name="kind" title="Почему удаляем" group errors={errs}>
+              <Radio
+                name="kind"
+                value={kind}
+                items={['Ошибка регистрации', 'Тестовый профиль']}
+                onChange={(value) => {
+                  setKind(value)
+                  setConfirm(false)
+                }}
+              />
+            </Field>
+          </>
         )}
         {action === 'restrict' && (
           <>
@@ -362,21 +432,52 @@ function Manage({ person: u, mode, close }: { person: Person; mode: Mode; close:
                 : 'Профиль сохранится. Изменения из таблицы перестанут применяться автоматически.'}
           </Notice>
         )}
-        <Field name="reason" title="Основание" errors={errs}>
-          <textarea
-            {...attrs('reason', errs)}
-            value={reason}
-            maxLength={1000}
-            rows={2}
-            onChange={(e) => {
-              setReason(e.target.value)
-              setErrors({})
-            }}
-          />
-        </Field>
+        {!reviewing && (
+          <Field name="reason" title="Основание" errors={errs}>
+            <textarea
+              {...attrs('reason', errs)}
+              value={reason}
+              maxLength={1000}
+              rows={2}
+              onChange={(e) => {
+                setReason(e.target.value)
+                setErrors({})
+              }}
+            />
+          </Field>
+        )}
+        {deleting && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={confirm}
+              disabled={!kind || busy}
+              onChange={(e) => setConfirm(e.target.checked)}
+            />
+            Подтверждаю удаление профиля без истории операций
+          </label>
+        )}
         {errs.general && <Notice tone="error">{errs.general}</Notice>}
         <div className="dialog-actions">
-          <Submit disabled={changed}>{action === 'rights' ? 'Сохранить права' : title}</Submit>
+          {deleting ? (
+            <Button
+              type="submit"
+              kind="danger"
+              disabled={busy || changed || !kind || !confirm || !reason.trim()}
+            >
+              Удалить навсегда
+            </Button>
+          ) : (
+            <Submit disabled={changed}>
+              {reviewing
+                ? 'Показать последствия'
+                : action === 'level'
+                  ? 'Подтвердить изменение'
+                  : action === 'rights'
+                    ? 'Сохранить права'
+                    : title}
+            </Submit>
+          )}
           <Button kind="plain" disabled={busy} onClick={close}>
             Отмена
           </Button>
@@ -438,8 +539,8 @@ function ExactMatch({
 }
 
 function Details({ id }: { id: number }) {
-  const { b, send, go } = useApp()
-  const { data: u, error, retry } = useLoad<Person>('/people/' + id, b.revision)
+  const { b, go } = useApp()
+  const { data: u, error, retry } = useLoad<Card>('/people/' + id, b.revision)
   const [mode, setMode] = useState<Mode>()
   if (!u) return <Loading error={error} retry={retry} />
   const previewSelf = b.phoneRole?.startsWith('me-') && b.me.id === u.id
@@ -455,10 +556,6 @@ function Details({ id }: { id: number }) {
       </Button>
     )
   const senior = b.rights.senior
-  const check = async () => {
-    const r = await send('/people/' + u.id + '/actions', { version: u.version, action: 'sync' })
-    if (r) retry()
-  }
   return (
     <div className="stack detail">
       <div className="row">
@@ -528,12 +625,7 @@ function Details({ id }: { id: number }) {
                       {u.lastSync ? 'Проверено ' + date(u.lastSync) : 'Сверка ещё не проводилась'}
                     </small>
                     {u.issueText && <Notice tone="error">{u.issueText}</Notice>}
-                    {!previewSelf && (
-                      <Button kind="secondary" onClick={() => void check()}>
-                        <RefreshCw />
-                        Перепроверить профиль
-                      </Button>
-                    )}
+                    {!previewSelf && <RefreshDirectory person={u} onDone={retry} />}
                     {u.sync?.error && <Notice>{u.sync.error}</Notice>}
                     {u.sync?.items
                       .filter((x) => x.exact)
@@ -579,6 +671,7 @@ function Details({ id }: { id: number }) {
               ))}
               {action('restrict', 'danger')}
               {u.verified && action('archive', 'plain')}
+              {u.canDelete && action('delete', 'plain')}
             </>
           )}
           <Log items={u.history} />

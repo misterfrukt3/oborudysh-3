@@ -203,6 +203,10 @@ def _photos(db, version, offset):
     """).fetchone()
     ):
         raise ValueError("Фото обмена не соответствует сданному экземпляру.")
+    if version >= 28:
+        from app.help_content import validate_photos
+
+        validate_photos(db)
     if version >= 24:
         _broadcast_photos(db, stats, int(time()) + offset)
     if version >= 21:
@@ -622,6 +626,12 @@ def compare(before, after, db):
                 "SELECT 1 FROM sessions WHERE signed_username IS NOT NULL LIMIT 1"
             ).fetchone():
                 changed.append("signed_username")
+        if table == "report_exports" and v < 30 <= new:
+            actual = _fingerprint(
+                db, table, columns="key,kind,ref,sheet,at,state,sent,error,retry,attempts"
+            )
+            if db.execute("SELECT 1 FROM report_exports WHERE error_at IS NOT NULL LIMIT 1").fetchone():
+                changed.append("report_exports.error_at")
         if table == "outbox" and v < 2 <= new:
             actual = _fingerprint(
                 db,

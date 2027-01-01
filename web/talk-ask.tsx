@@ -1,11 +1,13 @@
 import { useState } from 'react'
+import { questionDraft } from './api'
 import { Bot, MessageCircle, Shield, ArrowRight } from 'lucide-react'
 import { Button, date, Loading, Notice, PageTitle, Submit, useApp, useLoad } from './ui'
-import { bookLabel, local, SampleTile, TextBox, usePen } from './talk-shared'
+import { bookLabel, local, SampleTile, simulatedChat, TextBox, usePen } from './talk-shared'
 import { OfflinePhotos, PhotoPreview, usePhotos, type DraftPhoto } from './talk-photos'
 import type { BotView, Topic } from './talk-shared'
 type Options = {
   photosEnabled: boolean
+  privateReplies?: boolean
   topics: Topic[]
   targets: { id: number; name: string }[]
   bookings: { id: number; displayNo: number; title: string; kind: string }[]
@@ -64,7 +66,7 @@ export function BotInbox({ close }: { close: () => void }) {
 export default function Ask({ linked = 0 }: { linked?: number }) {
   const { b, go, send, busy } = useApp()
   const options = useLoad<Options>('/talk/ask', b.revision)
-  const [draft, set, clear] = usePen('ask.' + linked, {
+  const [draft, set, clear] = usePen(questionDraft(linked), {
     topic: '',
     text: '',
     anonymous: false,
@@ -72,6 +74,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
     related: linked,
     photos: [] as DraftPhoto[],
     source: 'app',
+    replyInBot: false,
   })
   const [error, fail] = useState('')
   const [confirm, review] = useState(false)
@@ -84,7 +87,8 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
     fail('')
   }
   const uploads = usePhotos(draft.photos, (photos) => patch({ photos }), {})
-  const bot = !b.connected && draft.source === 'bot'
+  const simulator = simulatedChat(b.connected)
+  const bot = simulator && draft.source === 'bot'
   const complaint = draft.topic === 'complaint'
   const submit = async () => {
     if (uploads.blocked) return
@@ -110,6 +114,9 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
       text: draft.text,
       anonymous: draft.anonymous,
       confirm: true,
+      ...(!bot && !b.connected && draft.replyInBot && options.data?.privateReplies
+        ? { replyInBot: true }
+        : {}),
       ...(complaint ? { subject: draft.subject } : {}),
       ...(!draft.anonymous
         ? {
@@ -177,7 +184,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
     <div className="tk tk-ask narrow stack">
       <PageTitle title="Задать вопрос" back />
       <div className="panel stack">
-        {!b.connected && (
+        {simulator && (
           <div className="chips" aria-label="Способ отправки">
             <button
               type="button"
@@ -205,7 +212,7 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
             </button>
           </div>
         )}
-        {!b.connected && opening ? (
+        {simulator && opening ? (
           example
         ) : (
           <form
@@ -263,6 +270,22 @@ export default function Ask({ linked = 0 }: { linked?: number }) {
                 rows={5}
                 placeholder="Расскажи, чем помочь"
               />
+              {!bot &&
+                options.data?.privateReplies &&
+                (b.connected ? (
+                  <small>
+                    Ответ команды придёт и в личный чат с ботом. Там можно продолжить это обращение.
+                  </small>
+                ) : (
+                  <label className="check tk-anon">
+                    Получать ответы и в личном чате с тестовым ботом
+                    <input
+                      type="checkbox"
+                      checked={!!draft.replyInBot}
+                      onChange={(e) => patch({ replyInBot: e.target.checked })}
+                    />
+                  </label>
+                ))}
               <label className="check tk-anon">
                 Отправить анонимно
                 <input

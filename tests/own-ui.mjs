@@ -39,23 +39,17 @@ try {
     assert.equal(response.status(), 200)
     assert.deepEqual((await member('rental/draft')).data.own, expected)
   }
-  await member(
-    'rental/draft',
-    {
-      version: 0,
-      data: {
-        items: { 1: 1, 4: 1 },
-        own: [],
-        title: 'Две камеры на съёмке',
-        org: 'Media BMSTU',
-        start: '2027-01-19T14:00:00+03:00',
-        end: '2027-01-19T16:00:00+03:00',
-      },
-    },
-    'PUT',
-  )
+  const legacy = await member('rental/draft')
+  assert.deepEqual(legacy.ownReview, ['lens'])
+  assert.deepEqual(legacy.data.own, [])
   await page.goto(origin + '/?as=member#gear-cart')
+  const review = page.getByText(/для какой модели есть свой объектив/)
+  await review.waitFor()
+  assert.equal(await button(first).getAttribute('aria-pressed'), 'false')
+  assert.equal(await button(second).getAttribute('aria-pressed'), 'false')
   await save(first, ['lens:1'])
+  await review.waitFor({ state: 'hidden' })
+  assert.equal((await member('rental/draft')).ownReview, undefined)
   assert.equal(await button(second).getAttribute('aria-pressed'), 'false')
   assert.equal(await page.locator('.gear-fit .gear-match').count(), 0)
   await page.reload()

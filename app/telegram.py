@@ -34,6 +34,7 @@ from . import (
     bot_transport,
     jobs,
     private_questions,
+    question_images,
     talk_channel,
     tasks,
 )
@@ -582,21 +583,35 @@ class TestBot:
         item = await self.store.call(bot_private.take, self.bot.id, "question")
         if not item:
             return False
+        destination = self.gateway.origin + "/"
+        if item.get("thread"):
+            destination += f"#talk/{item['thread']}"
         rows = [
-            [InlineKeyboardButton(text=label, web_app=WebAppInfo(url=self.gateway.origin + "/"))]
+            [InlineKeyboardButton(text=label, web_app=WebAppInfo(url=destination))]
             if action == "app"
             else [InlineKeyboardButton(text=label, callback_data=action)]
             for label, action in item["buttons"]
         ]
         markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
         try:
-            result = await self.bot.send_message(
-                item["telegram_id"],
-                item["message"],
-                reply_markup=markup,
-                link_preview_options=LinkPreviewOptions(is_disabled=True),
-            )
-        except (TelegramForbiddenError, TelegramBadRequest):
+            image = None
+            text = item["message"]
+            if "picture" in item:
+                image = await question_images.prepare(self.store, self.bot, self.gateway, item)
+                if image is None:
+                    text += " недоступно. Попробуй позже или попроси команду прислать снимок ещё раз."
+            if image is not None:
+                result = await self.bot.send_photo(
+                    item["telegram_id"], image, caption=text, reply_markup=markup, protect_content=True
+                )
+            else:
+                result = await self.bot.send_message(
+                    item["telegram_id"],
+                    text,
+                    reply_markup=markup,
+                    link_preview_options=LinkPreviewOptions(is_disabled=True),
+                )
+        except (Problem, TelegramForbiddenError, TelegramBadRequest):
             await self.store.call(bot_private.record, item, "discard")
         except TelegramUnauthorizedError:
             await self.store.call(bot_private.record, item, "retry", 60)
@@ -733,8 +748,13 @@ class TestBot:
         if not job:
             return greeted or refreshed or answered or delivered
         try:
+            payload = job.get("actions")
             result = await self.bot.send_message(
-                job["telegram_id"], job["message"], reply_markup=self.button(job["route"])
+                job["telegram_id"],
+                payload["text"] if payload else job["message"],
+                reply_markup=bot_transport.markup(payload, self.gateway, private=True)
+                if payload
+                else self.button(job["route"]),
             )
         except (TelegramForbiddenError, TelegramBadRequest):
             await self.store.call(bot_private.record_notice, job, "discard")

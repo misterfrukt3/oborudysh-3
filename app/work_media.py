@@ -7,9 +7,9 @@ import json
 import struct
 import zlib
 
-from . import access
+from . import access, stock
 from .common import bad, conflict, hidden, iso, only, packed, require_version
-from .work_common import allowed, ids, nth, text
+from .work_common import allowed, holds, ids, items_of, nth, text
 
 PNG = b"\x89PNG\r\n\x1a\n"
 PURPOSES = ("submit", "receive", "exchange", "studio", "issue", "extra", "part")
@@ -160,9 +160,48 @@ def staged_exchanges(c, row):
     return staged
 
 
+def staging_limit(c, row, b):
+    """До подтверждения известны только потенциальные обязательные кадры."""
+    limit = config(c)["maximum"]
+    purpose = b["purpose"]
+    if purpose == "exchange":
+        # Общий план, повреждение возвращаемой вещи и состояние выдаваемой.
+        return max(limit, 3)
+    if purpose == "receive":
+        count = c.one(
+            "SELECT count(*) FROM holdings WHERE booking_id=? AND received IS NULL", row["id"]
+        )[0]
+        return max(limit, count + int(row["status"] != "returned"))
+    if "conditionUnits" in b:
+        # Состав можно менять в самом чек-листе. Сверх настройки допускаем по
+        # одному снимку на реально доступный экземпляр с отметкой о состоянии.
+        requested = set(ids(b["conditionUnits"]))
+        models = {
+            u[0]
+            for u in c.all(
+                "SELECT DISTINCT model_id FROM units WHERE id IN (SELECT value FROM json_each(?))",
+                packed(b["conditionUnits"]),
+            )
+        }
+        inventory = stock.issue_inventory(c, row["id"], selected=models)
+        chosen = [u for m in inventory.values() for u in m["units"] if u["id"] in requested]
+        if len(chosen) != len(requested):
+            conflict("Сверь номера вещей с замечаниями. Один из них уже недоступен.")
+        quantities = items_of(chosen + (holds(c, row["id"]) if purpose == "extra" else []))
+        if any(quantities[str(mid)] > inventory[mid]["available"] for mid in models):
+            conflict("Проверь количество вещей с замечаниями. Столько экземпляров уже недоступно.")
+        return max(limit, len(requested))
+    return limit
+
+
 def stage(c, row, b):
     purpose = b.get("purpose")
-    only(b, "image", "version", "purpose", "remove", *(("old",) if purpose == "exchange" else ()))
+    keys = ()
+    if purpose == "exchange":
+        keys = ("old",)
+    elif purpose in ("issue", "extra") and "remove" not in b:
+        keys = ("conditionUnits",)
+    only(b, "image", "version", "purpose", "remove", *keys)
     if purpose not in PURPOSES:
         bad()
     allowed(c, row, purpose)
@@ -185,6 +224,7 @@ def stage(c, row, b):
             hidden()
         c.sql("DELETE FROM work_photos WHERE id=? AND attached IS NULL", no)
     else:
+        limit = staging_limit(c, row, b)
         image = png(b.get("image"))
         fingerprint = hashlib.sha256(image).hexdigest()
         existing = c.one(
@@ -199,7 +239,6 @@ def stage(c, row, b):
         if existing:
             no = existing[0]
         else:
-            limit = max(config(c)["maximum"], 2 if purpose in ("exchange", "receive") else 1)
             if len(ids_now) >= limit:
                 bad("Достигнут предел снимков. Удали ненужный кадр.")
             no = c.sql(
@@ -243,17 +282,38 @@ def photo(c, row, num):
 
 
 def selected(c, row, b, action, minimum=1, *, holding=None):
-    chosen = ids(b.get("photos", []), allow_empty=True)
+    # Считаем заново по фактическим отметкам. Загрузка сама по себе не даёт
+    # права приложить сверх лимита произвольное число снимков.
+    limit = max(config(c)["maximum"], minimum)
+    photos = b.get("photos", [])
+    if isinstance(photos, list) and len(photos) > limit:
+        bad(f"Для этой операции можно приложить до {limit} фото. Убери лишние кадры.")
+    chosen = ids(photos, allow_empty=True, maximum=limit)
     if len(chosen) < minimum:
-        bad(
-            "Приложи общий снимок и крупный план повреждения."
-            if minimum > 1
-            else "Приложи хотя бы один снимок."
-        )
-    if len(chosen) > max(
-        config(c)["maximum"], 2 if action in ("exchange", "receive") and minimum >= 2 else 1
-    ):
-        bad("Снимков больше установленного предела.")
+        if action in ("issue", "extra"):
+            bad("Приложи отдельный снимок каждой вещи с новым замечанием.")
+        if action == "exchange":
+            if minimum == 1:
+                bad("Сделай общий снимок возвращаемой вещи.")
+            shots = ["возвращаемую вещь целиком"]
+            if b.get("damage", "").strip():
+                shots.append("повреждение крупным планом")
+            if minimum > len(shots):
+                shots.append("новую вещь")
+            bad(
+                "Для обмена нужны отдельные снимки. Сними "
+                + ", ".join(shots[:-1])
+                + " и "
+                + shots[-1]
+                + "."
+            )
+        if action == "receive":
+            if row["status"] == "returned":
+                bad("Добавь отдельный крупный план каждой повреждённой вещи.")
+            if minimum > 1:
+                bad("Приложи общий снимок и отдельный крупный план каждой повреждённой вещи.")
+            bad("Приложи общий снимок возвращаемых вещей.")
+        bad("Приложи хотя бы один снимок.")
     if set(chosen) - set(metadata(c, row, action, holding=holding)):
         bad("Снимок не относится к этой передаче. Заново выбери кадр.")
     return chosen

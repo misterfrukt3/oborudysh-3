@@ -2,6 +2,7 @@
 
 from . import (
     access,
+    channel_routes,
     reports_alerts,
     reports_channel,
     reports_config,
@@ -9,6 +10,7 @@ from . import (
     reports_notifications,
     reports_scores,
     reports_stats,
+    schedule,
     stock_engine,
 )
 from . import reports_delivery as delivery
@@ -52,12 +54,17 @@ def gate(parts, b):
 
 def preview(c, period):
     body = dg.common(c, dg.snapshot(c), period)
-    return {**body, "token": digest(packed([c.uid, body]))}
+    return {
+        **body,
+        "token": digest(packed([c.uid, body, c.work_channel, channel_routes.cutover(c)[0]])),
+    }
 
 
 def read(c, parts):
     access.allow(c, gate(parts, {}))
     match parts:
+        case ["work-route"]:
+            return channel_routes.state(c)
         case ["inbox"]:
             return delivery.inbox(c)
         case ["arrival", n]:
@@ -73,7 +80,7 @@ def read(c, parts):
                 "starts": iso(r["starts"]),
                 "ends": iso(r["ends"]),
                 "arrival": iso(reports_channel.forecast(r)),
-                "available": r["status"] == "approved" and c.now < r["ends"],
+                "available": can_report_arrival(c, r),
             }
         case ["personal"]:
             opt = options(c, "personal", c.uid)
@@ -181,13 +188,21 @@ def demand(c, b):
     return {}
 
 
+def can_report_arrival(c, row):
+    return (
+        row["status"] == "approved"
+        and c.now < row["ends"]
+        and not schedule.closed_studio_bookings(c, [row])
+    )
+
+
 def arrival(c, b):
     only(b, "number", "version", "arrival")
     row = booking(c, b.get("number"))
     if row["user_id"] != c.uid:
         hidden()
     require_version(b, row["version"])
-    if row["status"] != "approved" or c.now >= row["ends"]:
+    if not can_report_arrival(c, row):
         conflict("Для этой брони прогноз уже недоступен.")
     when = timestamp(b.get("arrival"))
     if not when or when % 60 or when <= c.now or when <= row["starts"] or when >= row["ends"]:
@@ -241,6 +256,8 @@ def command(c, method, parts, b):
             return demand(c, b)
         case "PUT", ["personal"]:
             return reports_config.save(c, "personal", b)
+        case "PUT", ["work-route"]:
+            return channel_routes.change(c, b)
         case "PUT", ["reminders"]:
             return reports_config.save(c, "channel", b)
         case "PUT", ["alerts"]:

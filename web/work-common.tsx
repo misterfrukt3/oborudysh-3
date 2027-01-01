@@ -141,6 +141,7 @@ export type Card = {
   received?: string
   needs: string[]
   own: string[]
+  ownReview?: string[]
   features?: string[]
   team?: Entry[]
   opener?: number

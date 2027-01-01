@@ -1,5 +1,6 @@
 import type { DraftPhoto } from './talk-photos'
 import { tabStorage } from './tabStorage'
+import { demo, reviewer } from './api'
 import samples from '../fixtures/talk_samples.json'
 import { useEffect, useRef, useState } from 'react'
 import { Camera, Cable, BatteryCharging, Lightbulb, Image, Mic2, Clapperboard, Check } from 'lucide-react'
@@ -7,6 +8,10 @@ import { Loading, Modal, Notice, useApp, useLoad } from './ui'
 
 export type Person = { id: number; name: string; username: string; role: string }
 export type Topic = { key: string; title: string }
+
+// Only a standalone demo or a fictional training participant uses the simulator.
+// In the invitation-only bot, real replies have a separate, per-question opt-in.
+export const simulatedChat = (connected?: boolean) => demo && !reviewer && !connected
 export type Sample = { id: number; slot: number; status: string; available: boolean }
 export type Message = {
   id: number

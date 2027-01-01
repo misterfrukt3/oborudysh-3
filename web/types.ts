@@ -44,7 +44,12 @@ export type Mode = {
   from: string | null
   until: string | null
 }
-export type Help = { category: string; question: string; answer: string }
+export type HelpPhoto = { kind: 'photo'; title: string } & (
+  { photo: number; image?: never } | { image: string; photo?: never }
+)
+export type HelpMaterial = HelpPhoto | { kind: 'video' | 'link'; title: string; url: string }
+export type Help = { category: string; question: string; answer: string; materials?: HelpMaterial[] }
+export type HintTemplate = { key: string; title: string; text: string }
 export type PublicConfig = {
   contacts: Contact[]
   fallback: Contact
@@ -61,6 +66,7 @@ export type PublicConfig = {
   maintenance: Mode | null
 }
 export type Config = Omit<PublicConfig, 'service' | 'registration' | 'maintenance'> & {
+  bookingHints?: Record<string, string>
   reasons: string[]
   restrictionReasons: string[]
   terms: number[]
@@ -79,6 +85,7 @@ export type Config = Omit<PublicConfig, 'service' | 'registration' | 'maintenanc
 export type Settings = {
   version: number
   data: Config
+  hintTemplates: HintTemplate[]
   documents: Rule[]
   history: Audit[]
   columns: string[]
@@ -139,6 +146,7 @@ export type Review = {
   actor?: string
 }
 export type Matches = {
+  checkedAt?: string | null
   error?: string
   manualToken?: string
   reviewToken?: string
@@ -215,6 +223,7 @@ export type SyncReport = {
 export type Draft = { version: number; baseVersion: number; previousBase?: number; data: PersonData | null }
 export type Receipt = {
   ok: true
+  helpPhotoIds?: number[]
   job?: number
   version?: number
   number?: number

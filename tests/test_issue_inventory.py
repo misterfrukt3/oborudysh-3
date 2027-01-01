@@ -30,7 +30,9 @@ def test_one_batch_for_many_models_and_no_trust_in_a_previous_scan(exercise):
         assert len(units) >= 15
 
         def submit(batch):
-            return work_equipment.validate_selection(c, r, {"units": batch}, [])
+            chosen, photos = work_equipment.validate_selection(c, r, {"units": batch})
+            assert not photos
+            return chosen
 
         chosen, check = trace(c, lambda: submit(units))
         single, base = trace(c, lambda: submit(units[:1]))

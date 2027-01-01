@@ -94,7 +94,7 @@ function CardBody({ card: x, stale }: { card: Card; stale?: boolean }) {
     </div>
   )
 }
-function Arrival({ n, close }: { n: number; close: () => void }) {
+export function Arrival({ n, close, expected }: { n: number; close: () => void; expected?: number }) {
   const { b, send } = useApp()
   const q = useLoad<{
     starts: string
@@ -111,7 +111,9 @@ function Arrival({ n, close }: { n: number; close: () => void }) {
     <Modal title={q.data ? 'Опаздываю · ' + q.data.label : 'Опаздываю'} close={close}>
       {!x ? (
         <Loading error={q.error} retry={q.retry} />
-      ) : !x.available ? (
+      ) : expected != null && x.version !== expected ? (
+        <Notice>Заявка изменилась. Открой актуальную бронь.</Notice>
+      ) : !x.available || Date.parse(x.ends) <= Date.parse(b.now) ? (
         <Notice>Приём прогноза по этой брони завершён.</Notice>
       ) : (
         <form
@@ -206,22 +208,59 @@ export function Letter({ body: x, staff = false }: { body: Message; staff?: bool
             {(i.chat || i.detail || i.arrival || i.rules) && (
               <div className="rp-actions">
                 {i.chat && (
-                  <button type="button" className="textlink" onClick={() => go(i.chat!)}>
+                  <button
+                    type="button"
+                    className="textlink"
+                    onClick={() =>
+                      go(
+                        i.dispute && i.number && i.version
+                          ? `visit/${i.number}/dispute/${i.version}`
+                          : i.chat!,
+                      )
+                    }
+                  >
                     {i.dispute ? 'Сообщить о расхождении' : 'Связаться'}
                   </button>
                 )}
-                {i.detail && (
+                {i.detail && i.delay && (
                   <button type="button" className="textlink" onClick={() => go(i.detail!)}>
+                    Перейти к возврату
+                  </button>
+                )}
+                {i.detail && (
+                  <button
+                    type="button"
+                    className="textlink"
+                    onClick={() =>
+                      go(
+                        (i.delay || i.submit) && i.number && i.version
+                          ? `visit/${i.number}/${i.submit ? 'submit' : 'delay'}/${i.version}`
+                          : i.detail!,
+                      )
+                    }
+                  >
                     {i.submit ? 'Сдать студию' : i.delay ? 'Задерживаюсь' : 'Открыть действие'}
                   </button>
                 )}
                 {i.arrival && i.number && (
-                  <button type="button" className="textlink" onClick={() => setArrival(i.number!)}>
+                  <button
+                    type="button"
+                    className="textlink"
+                    onClick={() =>
+                      i.version ? go(`visit/${i.number}/arrival/${i.version}`) : setArrival(i.number!)
+                    }
+                  >
                     Опаздываю
                   </button>
                 )}
                 {i.rules && (
-                  <button type="button" className="textlink" onClick={() => go('rules')}>
+                  <button
+                    type="button"
+                    className="textlink"
+                    onClick={() =>
+                      go(i.number && i.version ? `visit/${i.number}/rules/${i.version}` : 'rules')
+                    }
+                  >
                     Правила студии {i.rules}
                   </button>
                 )}

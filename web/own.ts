@@ -1,5 +1,18 @@
 import type { Items } from './bookingTypes'
 
+export function accessoryReview(pending: string[] | undefined, own: string[] | undefined) {
+  const kinds = (pending || []).filter((kind) => !own?.some((item) => item.startsWith(kind + ':')))
+  if (!kinds.length) return ''
+  const label =
+    kinds.length > 1 ? 'объектив и аккумулятор' : kinds[0] === 'lens' ? 'объектив' : 'аккумулятор'
+  return (
+    'Раньше «Есть своё» отмечали сразу для нескольких камер. Проверь, для какой модели ' +
+    (kinds.length > 1 ? 'есть свои ' : 'есть свой ') +
+    label +
+    '.'
+  )
+}
+
 // Old drafts stored only the accessory type. Resolve that choice before an
 // edit replaces the camera or adds another one, never against the next basket.
 export function cameraMarks(own: string[] | undefined, cameras: { id: number }[]) {

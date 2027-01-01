@@ -33,7 +33,13 @@ export const cartDraft = (cart?: Cart | null): Cart | null =>
     cart.purpose)
     ? cart
     : null
-export type CartSnapshot = { version: number; data: Cart | null; updated: string | null; expires?: string }
+export type CartSnapshot = {
+  version: number
+  data: Cart | null
+  updated: string | null
+  expires?: string
+  ownReview?: string[]
+}
 export type Model = {
   id: number
   name: string
@@ -108,6 +114,8 @@ export type Booking = Brief &
   Cart & {
     models: Record<string, string>
     modelInfo?: Record<string, { photo: string; category: string }>
+    accessConflicts?: Record<string, string>
+    ownReview?: string[]
     needs: string[]
     assistance: string
     reason: string

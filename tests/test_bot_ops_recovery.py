@@ -151,7 +151,7 @@ def test_exact_restore_while_writing(tmp_path, monkeypatch, connected):
         assert execute(s, "SELECT count(*) FROM sessions") == [(1,)]
 
 
-@pytest.mark.parametrize("old", [20, 21, 22, 23, 24])
+@pytest.mark.parametrize("old", range(20, 30))
 def test_gateway_migration_preserves_values(old, tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     scripts = recovery.migrations()
@@ -183,6 +183,8 @@ def test_gateway_migration_preserves_values(old, tmp_path, monkeypatch):
         for table, expected in before.items():
             if old < 22 and table in ("grants", "settings"):
                 continue
+            if table == "report_exports" and old < 30:
+                expected = Counter({(*row, None): count for row, count in expected.items()})
             assert current[table] == expected, table
         assert db.execute("SELECT staff,media_tech FROM grants").fetchall() == [("senior", 1)]
         if old < 22:

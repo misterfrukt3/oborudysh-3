@@ -280,6 +280,17 @@ def record(c, row, event, details):
     return {"number": row["id"], "version": row["version"]}
 
 
+def camera_ids(c, items):
+    return {
+        str(row["id"])
+        for row in c.all(
+            """SELECT id FROM models WHERE kind='camera'
+               AND id IN (SELECT CAST(key AS INTEGER) FROM json_each(?))""",
+            packed(items),
+        )
+    }
+
+
 def camera_accessories(c, items, own, *, strict=False):
     """Resolve legacy marks against the original basket, never the proposed replacement."""
     error = "Уточни, для какой камеры у тебя есть свой объектив или аккумулятор."
@@ -291,25 +302,39 @@ def camera_accessories(c, items, own, *, strict=False):
         return []
     if strict and len(own) > 2 * len(items):
         bad(error)
-    cameras = [
-        str(row["id"])
-        for row in c.all(
-            """SELECT id FROM models WHERE kind='camera'
-               AND id IN (SELECT CAST(key AS INTEGER) FROM json_each(?))""",
-            packed(items),
-        )
-    ]
+    cameras = camera_ids(c, items)
     valid = {f"{kind}:{mid}" for mid in cameras for kind in ("lens", "battery")}
     result = []
     for mark in own:
         if mark in ("lens", "battery") and len(cameras) == 1:
-            mark = f"{mark}:{cameras[0]}"
+            mark = f"{mark}:{next(iter(cameras))}"
         if isinstance(mark, str) and mark in valid:
             result.append(mark)
             valid.remove(mark)
         elif strict:
             bad(error)
     return result
+
+
+def review_accessories(c, items, data, *, updated=None):
+    """Keep ambiguous pre-model choices visible, never assign them on a later edit."""
+    own = data.get("own", [])
+    review = data.get("ownReview", [])
+    legacy = {key for key in ("lens", "battery") if isinstance(own, list) and key in own}
+    if not legacy and not review:
+        return []
+    cameras = camera_ids(c, items)
+    if len(cameras) > 1:
+        legacy.update(review)
+    else:
+        legacy = set(review)
+    if updated is not None:
+        cameras.intersection_update(updated.get("items", {}))
+        own = updated.get("own", [])
+    if not cameras:
+        return []
+    selected = {mark.partition(":")[0] for mark in own if isinstance(mark, str) and ":" in mark}
+    return sorted(legacy - selected)
 
 
 def commit(c, row, event, *, changes=None, detail=None, message=None):
@@ -329,11 +354,20 @@ def commit(c, row, event, *, changes=None, detail=None, message=None):
     if "items" in fields and row["kind"] == "equipment" and not row["issue_at"]:
         # Edits without a new choice, an accepted replacement and the issue checklist
         # must not transfer a mark to another model. Returns only reduce the live balance.
-        original = json.loads(row["data"]).get("own")
+        previous = json.loads(row["data"])
+        original = previous.get("own")
         if original and "own" not in fields.get("data", {}):
             marks = camera_accessories(c, json.loads(row["items"]), original)
             kept = [mark for mark in marks if mark.split(":")[1] in fields["items"]]
             fields["data"] = {**fields.get("data", {}), "own": kept}
+        review = review_accessories(
+            c,
+            json.loads(row["items"]),
+            previous,
+            updated={"items": fields["items"], "own": fields.get("data", {}).get("own", [])},
+        )
+        if review or previous.get("ownReview"):
+            fields["data"] = {**fields.get("data", {}), "ownReview": review}
     if "data" in fields:
         fields["data"] = packed({**json.loads(row["data"]), **fields["data"]})
     if "items" in fields:

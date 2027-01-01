@@ -37,6 +37,7 @@ function ob3_run_server_tests() {
 function ob3_run_bridge_tests() {
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite telegram-ui
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-try-ui
+  AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-question-retry
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-offline-ui
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-roles-ui
   AIOHTTP_NOSENDFILE=1 .venv/bin/python -m tools.browser_suite phone-roles-race
@@ -49,10 +50,15 @@ function ob3_run_foundation_tests() {
   .venv/bin/python -m tools.browser_suite independent-ui
   .venv/bin/python -m tools.browser_suite affiliations-ui
   .venv/bin/python -m tools.browser_suite roles-directory-ui
+  .venv/bin/python -m tools.browser_suite people-impact-ui
+  .venv/bin/python -m tools.browser_suite fresh-review-ui
+  .venv/bin/python -m tools.browser_suite channel-routes-ui
+  .venv/bin/python -m tools.browser_suite booking-access-changes-ui
   .venv/bin/python -m tools.browser_suite event-organizations-ui
   .venv/bin/python -m tools.browser_suite manual-profile-ui
   .venv/bin/python -m tools.browser_suite draft-review-ui
   .venv/bin/python -m tools.browser_suite settings-ui
+  .venv/bin/python -m tools.browser_suite help-ui
   ob3_run_bridge_tests
 }
 function ob3_run_rental_tests() {
@@ -67,6 +73,7 @@ function ob3_run_rental_tests() {
   .venv/bin/python -m tools.browser_suite booking-offers-ui
   .venv/bin/python -m tools.browser_suite visit-actions-ui
   .venv/bin/python -m tools.browser_suite time-rollover-ui
+  .venv/bin/python -m tools.browser_suite notice-links-ui
   .venv/bin/python -m tools.browser_suite gear-refresh-ui
   .venv/bin/python -m tools.browser_suite recipient-ui
   .venv/bin/python -m tools.browser_suite recipient-history-ui
@@ -87,6 +94,7 @@ function ob3_run_operations_tests() {
   node tests/work-ui.mjs
   .venv/bin/python -m tools.browser_suite work-settings-ui
   .venv/bin/python -m tools.browser_suite work-exchange-ui
+  .venv/bin/python -m tools.browser_suite photos-policy-ui
   node tests/handoff-ui.mjs
   .venv/bin/python tests/test_studio_opening_browser.py
   .venv/bin/python tests/test_order_priority_browser.py

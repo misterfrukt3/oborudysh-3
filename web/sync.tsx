@@ -15,6 +15,43 @@ import {
   useLoad,
 } from './ui'
 import { demo, reviewer } from './api'
+import { useDirectoryRefresh } from './RefreshDirectory'
+
+type AppliedChange = SyncReport['runs'][number]['changes'][number] & {
+  affected?: {
+    number: number
+    displayNo: number
+    issued: boolean
+    gained: string[]
+    lost: string[]
+  }[]
+}
+
+function Affected({ change }: { change: AppliedChange }) {
+  const { go } = useApp()
+  const rows = change.affected
+  if (!rows) return null
+  return (
+    <div className="stack tight">
+      <small>Затронуто активных заявок при сверке · {rows.length}</small>
+      {rows.map((r) => (
+        <div className="stack tight" key={r.number}>
+          <button type="button" className="textlink" onClick={() => go('booking/' + r.number)}>
+            Заявка №{r.displayNo}
+            <ChevronRight />
+          </button>
+          {!!r.lost.length && <span>Доступ закрыт · {r.lost.join(', ')}</span>}
+          {!!r.gained.length && <span>Доступ открыт · {r.gained.join(', ')}</span>}
+          {r.issued ? (
+            <small>Уже выдано. Срок и порядок возврата сохранены.</small>
+          ) : (
+            !!r.lost.length && <small>До выдачи проверь состав заявки.</small>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
 
 type Table = {
   token: string
@@ -90,29 +127,14 @@ function Fixture({ close }: { close: () => void }) {
 }
 
 export default function Sync() {
-  const { b, go, send, route, busy } = useApp()
+  const { b, go, route } = useApp()
   const { data: s, error, retry } = useLoad<SyncReport>('/sync', b.revision)
   const [show, showFixture] = useState(false),
     [org, filter] = useState('')
-  const [outcome, setOutcome] = useState('')
-  const run = async () => {
-    setOutcome('')
+  const check = useDirectoryRefresh('all', '/sync', {}, retry)
+  const run = () => {
     if (route === 'sync/check') go('sync', true)
-    const result = await send('/sync', {})
-    if (result) {
-      setOutcome(
-        result.job
-          ? 'Проверка №' + result.job + ' в очереди. Результат придёт в Telegram.'
-          : result.error
-            ? ''
-            : 'Проверка завершена. Изменений — ' +
-              result.changed +
-              ', расхождений — ' +
-              result.issues +
-              '.',
-      )
-      retry()
-    }
+    void check.run()
   }
   if (!s) return <Loading error={error} retry={retry} />
   return (
@@ -146,14 +168,10 @@ export default function Sync() {
                 <dd>{date(s.next)}</dd>
               </div>
             </dl>
-            {s.error ? (
-              <Notice tone="error">{s.error}</Notice>
-            ) : (
-              outcome && <Notice tone="success">{outcome}</Notice>
-            )}
-            <Button onClick={() => void run()} disabled={busy}>
+            {s.error && !check.error ? <Notice tone="error">{s.error}</Notice> : check.notice}
+            <Button onClick={run} disabled={check.disabled} aria-busy={check.pending}>
               <RefreshCw />
-              {busy ? 'Проверяем…' : 'Перепроверить пользователей'}
+              {check.label('Перепроверить пользователей')}
             </Button>
             <Button kind="secondary" onClick={() => go('settings/sync')}>
               <Settings />
@@ -223,8 +241,9 @@ export default function Sync() {
                           {x.name}
                           <ChevronRight />
                         </button>
-                        <Tag tone="good">Применено</Tag>
+                        <Tag tone="good">Применено · Общая таблица</Tag>
                         <DiffRows diff={x.diff} />
+                        <Affected change={x} />
                       </div>
                     ))}
                     {unlinked.map((x) => (
@@ -254,7 +273,7 @@ export default function Sync() {
             Проверим {s.count} профилей. Однозначные изменения применятся сразу. Пропавшие и спорные записи
             останутся на ручной проверке.
           </p>
-          <Button disabled={busy} onClick={() => void run()}>
+          <Button disabled={check.disabled} onClick={run}>
             Запустить сверку
           </Button>
         </Modal>

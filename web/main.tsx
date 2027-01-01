@@ -27,6 +27,7 @@ import {
   command,
   connect,
   confirmedAfterReload,
+  currentRoute as hash,
   demo,
   reviewer,
   read,
@@ -53,6 +54,8 @@ const Talk = lazy(() => import('./talk'))
 const Work = lazy(() => import('./work'))
 const Tasks = lazy(() => import('./tasks'))
 const Reports = lazy(() => import('./reports'))
+const Visit = lazy(() => import('./visit'))
+const visitPath = /^visit\/[1-9]\d{0,15}\/(arrival|rules|delay|submit|dispute)\/[1-9]\d{0,15}$/
 const talkPath = /^(ask(\/\d+)?|talk(\/(\d+|mine|inbox))?|chat\/\d+|broadcasts)$/
 const workPath = /^(work\/\d+|problems(\/\d+)?|work-settings)$/
 const taskPath =
@@ -64,6 +67,7 @@ const publicTalk = /^(ask|talk(\/(mine|\d+))?)$/
 const staffArea =
   /^(queue|review|people|settings|sync|schedule|training|admin|inventory|reports|scores|tasks|orders|desk|day|deliveries|reminders|digest|week|state|search|problems|work-settings|broadcasts)(\/|$)/
 function extra(route: string) {
+  if (visitPath.test(route)) return <Visit key={route} />
   if (route === 'sim') return <SimCommands />
   if (route === 'training') return <Training />
   if (talkPath.test(route)) return <Talk />
@@ -418,6 +422,7 @@ function safeRoute(b: Boot, want: string): string {
   if (
     want === 'board' ||
     want === 'inbox' ||
+    visitPath.test(want) ||
     rentPath.test(want) ||
     (talkPath.test(want) && want !== 'talk/inbox')
   )
@@ -433,6 +438,7 @@ function safeRoute(b: Boot, want: string): string {
   return 'home'
 }
 function parent(r: string) {
+  if (visitPath.test(r)) return 'booking/' + r.split('/')[1]
   if (/^amend\/\d+\/time$/.test(r)) return r.slice(0, -5)
   if (/^(chat|work|amend)\/\d+$/.test(r)) return 'booking/' + r.split('/')[1]
   if (/^studio\/\d+\/details$/.test(r)) return r.replace('/details', '')
@@ -454,12 +460,6 @@ function parent(r: string) {
   if (r === 'correct') return 'status'
   return 'home'
 }
-// Telegram adds launch parameters to the fragment, including after a Mini App destination.
-const hash = () =>
-  location.hash
-    .replace(/^#\/?/, '')
-    .split(/[?&]/, 1)[0]
-    .replace(/^tgWebApp.*$/, '')
 let roleEpoch = 0
 function put(r: string, replace = false) {
   const target = location.pathname + location.search + (r && r !== 'entry' ? '#' + r : '')
@@ -484,7 +484,7 @@ function Member({ s, notices }: { s: Shell; notices?: React.ReactNode }) {
     (b.rights.admin && (route === 'talk' || /^talk\/\d+$/.test(route)))
   const tab = staff
     ? 'admin'
-    : /^(mine|archive|booking|amend|chat|work)(\/|$)/.test(route)
+    : /^(mine|archive|booking|amend|chat|work|visit)(\/|$)/.test(route)
       ? 'mine'
       : 'home'
   const today = new Date(b.now).toLocaleDateString('ru-RU', {
@@ -693,9 +693,15 @@ function App({ initial, previous }: { initial?: Boot; previous?: PreviousRole })
         // object number or retry slot in the personal database.
         if (history.state?.training && !demo) put(safeRoute(data, 'home'), true)
         const wanted = hash()
-        const restored = data.stage === 'member' ? await confirmedAfterReload(wanted) : ''
+        const restored =
+          data.stage === 'member' || wanted === 'ask' ? await confirmedAfterReload(wanted) : ''
         const target = restored && hash() === wanted ? restored : hash()
-        if (restored && target === restored) toast('Сервер подтвердил отправку. Открыта заявка.')
+        if (restored && target === restored)
+          toast(
+            restored.startsWith('talk/')
+              ? 'Обращение уже отправлено. Открыта переписка.'
+              : 'Сервер подтвердил отправку. Открыта заявка.',
+          )
         apply(data)
         const start =
           data.stage === 'waiting' && !publicTalk.test(target) && target !== 'sim'

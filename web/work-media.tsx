@@ -25,6 +25,41 @@ export function Photos({ booking, ids }: { booking: number; ids?: number[] }) {
   ) : null
 }
 
+export function PictureChoice({
+  label,
+  ids,
+  assigned,
+  value,
+  choose,
+}: {
+  label: string
+  ids: number[]
+  assigned: Set<number>
+  value?: number
+  choose: (photo?: number) => void
+}) {
+  return (
+    <label className="field">
+      {label}
+      <select
+        value={value && ids.includes(value) ? value : ''}
+        onChange={(e) => choose(+e.target.value || undefined)}
+      >
+        <option value="">{ids.length ? 'Выбери кадр' : 'Загрузи снимок ниже'}</option>
+        {ids.map((n, i) => {
+          const taken = n !== value && assigned.has(n)
+          return (
+            <option key={n} value={n} disabled={taken}>
+              Кадр {i + 1}
+              {taken ? ' · другая вещь' : ''}
+            </option>
+          )
+        })}
+      </select>
+    </label>
+  )
+}
+
 // Полноразмерный оригинал не отправляем. Canvas удаляет исходные метаданные.
 async function shrink(file: File) {
   if (!/^image\/(png|jpeg|webp|heic|heif|avif)$/i.test(file.type) || file.size > 32 * 1024 * 1024)
@@ -95,8 +130,20 @@ function cache(key: string, images?: string[]) {
   }
 }
 
-export function usePictures(card: Card, purpose: string, old?: number) {
+export function usePictures(
+  card: Card,
+  purpose: string,
+  {
+    old,
+    minimum = 0,
+    conditionUnits = [],
+  }: { old?: number; minimum?: number; conditionUnits?: number[] } = {},
+) {
   const { b, busy } = useApp()
+  // При выдаче снимок должен относиться к конкретному замечанию. Для
+  // остальных операций допускаются и необязательные кадры в пределах настройки.
+  const issuing = purpose === 'issue' || purpose === 'extra'
+  const limit = issuing ? minimum : Math.max(card.limit, minimum)
   const slot = purpose === 'exchange' ? 'exchange:' + old : purpose
   const key = ['work-pictures', b.me.id, card.number, card.version, slot].join('.')
   const [ids, setIds] = useState<number[]>(card.staged[slot] || [])
@@ -135,8 +182,12 @@ export function usePictures(card: Card, purpose: string, old?: number) {
         if (remove === 'discard') remember([])
         return true
       }
-      if (files.length + queue.length + ready.length > card.limit)
-        throw Error('Доступно снимков — ' + card.limit + '. Убери лишние кадры.')
+      if (files.length && files.length + queue.length + ready.length > limit)
+        throw Error(
+          'Можно добавить ещё ' +
+            Math.max(0, limit - ready.length - queue.length) +
+            ' фото. Выбери меньше файлов.',
+        )
       for (const file of files) {
         setProgress('Готовим снимки…')
         if (file === 'sample' && !training) return
@@ -150,10 +201,15 @@ export function usePictures(card: Card, purpose: string, old?: number) {
       }
       while (queue.length && active.current) {
         setProgress('Загружаем · ' + (ready.length + 1) + ' из ' + (ready.length + queue.length))
-        const receipt = await command(path, { ...target, image: queue[0] })
+        const receipt = await command(path, {
+          ...target,
+          image: queue[0],
+          ...(issuing && minimum > 1 ? { conditionUnits } : {}),
+        })
         if (!active.current) return
         if (!receipt.number) throw Error('Снимок не подтверждён. Повтори отправку.')
         if (!ready.includes(receipt.number)) ready = [...ready, receipt.number]
+        else if (files.length) setError('Этот снимок уже загружен. Выбери другой кадр.')
         setIds(ready)
         queue = queue.slice(1)
         remember(queue)
@@ -166,14 +222,31 @@ export function usePictures(card: Card, purpose: string, old?: number) {
     }
   }
   const disabled = busy || !!progress
+  const uploading = !!progress || !!waiting.length
+  const excess = ids.length > limit
+  const room = ids.length + waiting.length < limit
   const field = (
     <div className="wk-photos stack tight" data-pending={!!progress}>
       <div className="row wrap">
         <strong>Фотографии</strong>
-        <small>
-          Загружено {ids.length} из {card.limit}
+        <small aria-live="polite">
+          Загружено {ids.length}
+          {!excess && ' из ' + limit}
         </small>
       </div>
+      {minimum > card.limit && (
+        <small>
+          Обычный лимит — {card.limit}. Сейчас нужно {minimum} фото, поэтому можно добавить все обязательные
+          кадры.
+        </small>
+      )}
+      {excess && (
+        <Notice tone="error">
+          {limit
+            ? 'Сейчас можно оставить до ' + limit + ' фото. Убери лишние снимки.'
+            : 'Убери снимки или добавь замечание о состоянии вещи.'}
+        </Notice>
+      )}
       {ids.length > 0 && (
         <div className="wk-strip">
           {ids.map((id, i) => (
@@ -219,12 +292,12 @@ export function usePictures(card: Card, purpose: string, old?: number) {
           </div>
         </>
       )}
-      {training && ids.length + waiting.length < card.limit && (
+      {training && room && (
         <Button kind="secondary" disabled={disabled} onClick={() => void process(['sample'])}>
           <FlaskConical size={18} /> Добавить учебный снимок
         </Button>
       )}
-      {ids.length + waiting.length < card.limit && (
+      {room && (
         <div className="wk-choices">
           {[true, false].map((camera) => (
             <label className="wk-file button secondary" key={String(camera)} aria-disabled={disabled}>
@@ -261,7 +334,8 @@ export function usePictures(card: Card, purpose: string, old?: number) {
     field,
     ids,
     disabled,
-    uploading: !!progress || !!waiting.length,
+    uploading,
+    ready: !uploading && !excess && ids.length >= minimum,
     discard: () => process([], 'discard'),
   }
 }

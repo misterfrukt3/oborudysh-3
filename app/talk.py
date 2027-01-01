@@ -49,6 +49,7 @@ def read(c, parts):
                 "targets": targets(c),
                 "bookings": bookings,
                 "photosEnabled": talk_media.enabled(c),
+                "privateReplies": talk_actions.private_replies(c),
             }
         case ["bot"]:
             if c.links:
@@ -132,7 +133,9 @@ def command(c, method, parts, b):
         case "POST", ["photos"]:
             return talk_media.stage(c, b)
         case "POST", ["ask"]:
-            only(b, "topic", "text", "photos", "anonymous", "subject", "related", "confirm")
+            only(
+                b, "topic", "text", "photos", "anonymous", "subject", "related", "confirm", "replyInBot"
+            )
             return talk_actions.ask(c, b)
         case "POST", ["bot"]:
             return bot(c, b)

@@ -84,11 +84,20 @@ async def test_private_commands_deduplicate_and_deliver_to_current_senior_only(l
     assert not wire.calls
     await lab.all()
     assert len(lab.bot.messages) == 3
+    due = lab.scalar("SELECT next_check FROM sync_state")
+    assert due == lab.now
     assert await bot_exchange.run_once(lab.store, client)
     assert result(lab, 1)["changed"] == 0 and not result(lab, 1)["error"]
+    # A successful /membersync started at the due instant already covered that slot.
+    assert lab.scalar("SELECT next_check FROM sync_state") == due + 1800
+    assert wire.calls.count("GET") == 1
     assert await bot_exchange.run_once(lab.store, client)
     assert result(lab, 2) == {"sent": 1, "failed": 0, "waiting": 0}
+    calls = list(wire.calls)
     assert not await bot_exchange.run_once(lab.store, client)
+    assert wire.calls == calls
+    assert lab.scalar("SELECT count(*) FROM sync_runs") == 1
+    assert lab.scalar("SELECT count(*) FROM bot_exchange") == 2
     lab.run(bot_queue.notices)
     await lab.all()
     assert {dest for dest, _, _ in lab.bot.messages} == {SENIOR}

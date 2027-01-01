@@ -13,7 +13,7 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, Teleg
 from aiogram.types import BufferedInputFile
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import access, service, talk_media
+from . import access, bot_queue, service, talk_media
 from .common import Problem, hidden
 from .talk_core import staff_access
 from .talk_delivery import expire_media
@@ -74,16 +74,21 @@ def _unpack(ref, data):
     return talk_media.data_uri(raw, ref.preview)
 
 
-async def retrieve(store, params, bot, channel, ref):
-    if not bot or channel != ref.channel or store.demo:
-        hidden()
+async def download(bot, ref):
+    """Read one bounded, validated attachment. Callers must recheck access after I/O."""
     try:
         async with asyncio.timeout(10):
             with _Bounded() as buffer:
                 await bot.download(ref.file_id, destination=buffer, timeout=9)
-                result = await asyncio.to_thread(_unpack, ref, buffer.getvalue())
+                return await asyncio.to_thread(_unpack, ref, buffer.getvalue())
     except Exception:
         raise Problem(503, "ATTACHMENT", "Сейчас снимок недоступен. Попробуй позже.") from None
+
+
+async def retrieve(store, params, bot, channel, ref):
+    if not bot or channel != ref.channel or store.demo:
+        hidden()
+    result = await download(bot, ref)
     # The session, current privileges, topic, problem status or retention may have changed.
     current = await store.call(service.execute, *params)
     if not isinstance(current, Remote) or current != ref:
@@ -91,8 +96,17 @@ async def retrieve(store, params, bot, channel, ref):
     return {**current.meta, "image": result}
 
 
+def _channel_open(c, channel):
+    return bool(
+        not c.demo
+        and not c.one("SELECT 1 FROM staff_channel_checks WHERE done IS NULL LIMIT 1")
+        and c.one("SELECT 1 FROM talk_media_route WHERE channel=?", channel)
+        and (not c.links or (c.links.media == channel and bot_queue.linked(c, c.links.bot_id)))
+    )
+
+
 def _claim(c, channel):
-    if c.demo or not c.one("SELECT 1 FROM talk_media_route WHERE channel=?", channel):
+    if not _channel_open(c, channel):
         return
     if talk_media.prune(c):
         c.changed()
@@ -105,8 +119,15 @@ def _claim(c, channel):
         channel,
         c.now,
     )
-    if not item:
+    if not item or not _permitted(c, item):
         return
+    n = item["photo"]
+    c.sql("UPDATE talk_media SET state='sending',started=? WHERE photo=?", c.wall, n)
+    c.sql("UPDATE talk_photos SET attempts=attempts+1 WHERE id=?", n)
+    return dict(item, started=c.wall)
+
+
+def _permitted(c, item):
     t = c.one("SELECT * FROM talk_threads WHERE id=?", item["thread"])
     b = c.one("SELECT * FROM bookings WHERE id=?", t["booking_id"]) if t["booking_id"] else None
     if expire_media(c, t, b):
@@ -122,9 +143,35 @@ def _claim(c, channel):
     if t["anonymous"] or not authorized:
         c.sql("UPDATE talk_photos SET next_attempt=? WHERE id=?", c.now + 300, n)
         return
-    c.sql("UPDATE talk_media SET state='sending',started=? WHERE photo=?", c.wall, n)
-    c.sql("UPDATE talk_photos SET attempts=attempts+1 WHERE id=?", n)
-    return dict(item)
+    return True
+
+
+def _before_send(c, item, channel):
+    """Revalidate after preparing the file. No request has left the worker yet."""
+    n = item["photo"]
+    if not c.one(
+        """SELECT 1 FROM talk_media a JOIN talk_photos p ON p.id=a.photo
+           JOIN talk_messages m ON m.id=p.message
+           WHERE a.photo=? AND a.channel=? AND a.fingerprint=? AND a.state='sending'
+           AND a.started=? AND p.attempts=? AND p.delivered IS NULL AND p.removed IS NULL
+           AND m.thread=? AND m.sender=?""",
+        n,
+        channel,
+        item["fingerprint"],
+        item["started"],
+        item["attempts"] + 1,
+        item["thread"],
+        item["sender"],
+    ):
+        return False
+    if _channel_open(c, channel) and _permitted(c, item):
+        return True
+    # Undo the claim atomically. Preserve the bytes and original due time on
+    # a channel pause. A sender who lost access keeps the separate rights delay.
+    if c.sql("UPDATE talk_media SET state='ready',started=NULL WHERE photo=?", n).rowcount:
+        c.sql("UPDATE talk_photos SET attempts=? WHERE id=?", item["attempts"], n)
+        c.changed()
+    return False
 
 
 def _finish(c, item, channel, state, receipt, delay):
@@ -180,6 +227,8 @@ async def deliver_one(store, bot, channel: int | None) -> bool:
             document = nonce + AESGCM(key).encrypt(
                 nonce, raw, _aad(channel, item["photo"], item["fingerprint"])
             )
+            if not await store.call(_before_send, item, channel):
+                return True
             submitted = True
             response = await bot.send_document(
                 chat_id=channel,

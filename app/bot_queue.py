@@ -5,6 +5,7 @@ treated as a definite failure. The original source is checked again after retry.
 """
 
 import json
+import unicodedata
 from dataclasses import dataclass
 
 from . import access
@@ -21,8 +22,35 @@ class Links:
     media: int | None = None
     directory: bool = False
     reports: bool = False
+    work_channels: tuple[tuple[int, str], ...] = ()
 
     def __post_init__(self):
+        if not isinstance(self.work_channels, tuple) or len(self.work_channels) > 10:
+            raise ValueError
+        channels, names = set(), set()
+        for option in self.work_channels:
+            if not isinstance(option, tuple) or len(option) != 2:
+                raise ValueError
+            channel, name = option
+            if (
+                type(channel) is not int
+                or not -(2**52) < channel < 0
+                or channel in (self.history, self.media)
+                or channel in channels
+                or not isinstance(name, str)
+                or not name
+                or len(name.encode("utf-16-le")) > 160
+                or not name.isprintable()
+                or " ".join(name.split()) != name
+            ):
+                raise ValueError
+            normalized = unicodedata.normalize("NFKC", name).casefold()
+            if normalized in names:
+                raise ValueError
+            channels.add(channel)
+            names.add(normalized)
+        if channels and self.work not in channels:
+            raise ValueError
         ids = [v for v in (self.work, self.history, self.media) if v is not None]
         if (
             type(self.bot_id) is not int
@@ -88,7 +116,7 @@ def valid(c, row):
             return False
         if row["owner"] and target(c, row["owner"]) != row["chat"]:
             return False
-    elif not c.links or row["chat"] not in (c.links.work, c.links.history):
+    elif not c.links or row["chat"] not in (c.work_channel, c.links.history):
         return False
     if row["gate"] in ("guest", "channel"):
         return True
@@ -146,6 +174,12 @@ def acknowledge(c, row, sent, *, reason=None):
     elif kind == "history" and sent:
         c.sql("UPDATE channel_sim SET sent=? WHERE event_key=?", c.now, data["key"])
     elif kind == "notice":
+        if reminder := data.get("reminder"):
+            if sent:
+                from .reports_delivery import confirm_direct
+
+                confirm_direct(c, row, reminder)
+            c.sql("UPDATE bot_delivery SET body=json_remove(body,'$.reminder') WHERE id=?", row["id"])
         if sent:
             c.sql(
                 "UPDATE outbox SET delivered=? WHERE id=? AND event_key=? AND discarded IS NULL",
@@ -228,7 +262,7 @@ def skip(c, row, reason="Срок или доступ изменён"):
 
 def report(c, p, chunk, mode, uid, *, actor=None):
     """Mark prepared, not delivered. The part is immutable during a network call."""
-    chat = target(c, uid) if uid else c.links.work
+    chat = target(c, uid) if uid else c.work_channel
     key = f"report:{p['id']}"
     if not chat:
         c.sql(

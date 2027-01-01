@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { BellRing, CheckCircle2, RefreshCw } from 'lucide-react'
 import { Button, date, Loading, Modal, Notice, Submit, Tag, useApp, useLoad } from './ui'
 import { Check, Schedule, Screen, Select, Time } from './reports-common'
+import { WorkChannels } from './workChannels'
 import type { Config, Scheduled } from './reports-common'
 
 const intervals = {
@@ -376,6 +377,7 @@ export function Reminders() {
             : 'Рабочий канал не подключён.'
           : 'Учебная доставка. Все публикации остаются в локальной базе.'}
       </Notice>
+      <WorkChannels />
       {q.data ? <ConfigForm config={q.data} /> : <Loading error={q.error} retry={q.retry} />}
       {q.data?.alerts && <CuratorAlerts config={q.data.alerts} />}
     </Screen>

@@ -7,10 +7,11 @@ make a network request. A failed parse never replaces the last verified rows.
 from __future__ import annotations
 
 import asyncio
+import json
 from uuid import uuid4
 
 from . import access, bot_queue, directory
-from .common import Problem, packed
+from .common import Problem, hidden, iso, packed
 from .sheets import SheetsError
 
 
@@ -24,12 +25,42 @@ def enabled(c, kind):
     )
 
 
-def request(c, kind, key=None, *, scope=None):
+def directory_job(c, job_id):
+    """Only the initiating senior can follow a directory read. No rows or actor IDs."""
+    access.allow(c, "senior", conceal=True)
+    if c.preview_user or not enabled(c, "membersync"):
+        hidden()
+    row = c.one(
+        "SELECT * FROM bot_exchange WHERE id=? AND owner=? AND kind='membersync'",
+        job_id,
+        c.uid,
+    )
+    if not row:
+        hidden()
+    result = json.loads(row["result"] or "{}")
+    return {
+        "job": row["id"],
+        "status": "finished"
+        if row["finished"] is not None
+        else "running"
+        if row["started"] is not None
+        else "waiting",
+        "finishedAt": iso(row["finished"]),
+        "changed": result.get("changed", 0),
+        "issues": result.get("issues", 0),
+        "error": result.get("error"),
+    }
+
+
+def request(c, kind, key=None, *, scope=None, review=None):
     access.allow(c, "senior")
     if kind not in {"membersync", "scoresync"} or c.preview_user or not enabled(c, kind):
         raise Problem(
             409, "EXCHANGE_DISABLED", "Внешний обмен отключён. Проверь настройки подключения."
         )
+    if review is not None:
+        # Keep the application and its expected version across a worker restart.
+        key = f"review:{review['number']}:{review['version']}:{uuid4().hex}"
     key = key or "manual:" + uuid4().hex
     c.sql(
         """INSERT OR IGNORE INTO bot_exchange(code,owner,kind,scope,scope_version,created)
@@ -57,6 +88,18 @@ def permitted(c, job):
         person = c.user(job["scope"])
         if not person or job["scope_version"] != person["version"]:
             return False
+    if job["code"].startswith("review:"):
+        _, number, version, _ = job["code"].split(":")
+        return bool(
+            c.one(
+                """SELECT 1 FROM applications WHERE number=? AND version=? AND status='pending'
+               AND user_id=? AND user_id!=?""",
+                number,
+                version,
+                job["scope"],
+                job["owner"],
+            )
+        )
     return True
 
 
@@ -72,6 +115,8 @@ def complete(c, job, result):
     if job["owner"] and access.rights(c, c.user(job["owner"]))["senior"]:
         if result.get("error"):
             message = result["error"]
+        elif job["code"].startswith("review:"):
+            message = "Таблица обновлена. Проверь совпадения в анкете."
         elif job["kind"] == "membersync":
             message = (
                 f"Сверка завершена. Изменений — {result['changed']}. Расхождений — {result['issues']}."
@@ -153,19 +198,21 @@ def finish(c, job, result, failure):
             # Block new automatic confirmations with a stale snapshot. Keep the
             # last good data for change detection and all existing account rights.
             c.sql("UPDATE mock_sheet SET data=json_set(data,'$.available',json('false'))")
-        result = directory.sync(c, job["scope"], scheduled=not job["owner"])
-        if not job["scope"] or failure:
-            c.sql(
-                "UPDATE sync_state SET next_check=?",
-                c.now + (300 if failure else 60 * c.cfg["sync"]["interval"]),
-            )
+        if job["code"].startswith("review:"):
+            result = directory.check_application(c, int(job["code"].split(":")[1]), failure)
+        else:
+            result = directory.sync(c, job["scope"], scheduled=not job["owner"], started=job["started"])
+        # Only an automatic failure sets a retry timer.
+        if not job["owner"] and failure:
+            c.sql("UPDATE sync_state SET next_check=?", c.now + 300)
         if failure:
             result["error"] = failure + " Подтверждённые профили сохранены."
     elif failure:
         c.sql(
-            "UPDATE report_exports SET retry=?,error=?,state='error' WHERE state!='sent' AND retry<=?",
+            "UPDATE report_exports SET retry=?,error=?,error_at=?,state='error' WHERE state!='sent' AND retry<=?",
             c.now + 300,
             failure,
+            c.now,
             c.now,
         )
         result = {"error": failure}

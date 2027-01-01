@@ -8,6 +8,7 @@ import {
   Moon,
   MonitorSmartphone,
   CircleHelp,
+  CirclePlay,
   AlertCircle,
   ArrowUpRight,
   Copy,
@@ -20,7 +21,9 @@ import {
   ChevronDown,
   RefreshCw,
 } from 'lucide-react'
-import type { PersonData, Diff, Shell, Rule, Contact, Staff } from './types'
+import type { PersonData, Diff, Shell, Rule, Contact, Staff, Help, HelpMaterial, HelpPhoto } from './types'
+import { helpUrl } from './helpUrl'
+import './help.css'
 import { asError, read, tg, connectedClient, demo, reviewer, objectLink } from './api'
 
 declare const __LOCAL_ART__: boolean
@@ -597,11 +600,76 @@ export function Glossary() {
   )
 }
 
+export function HelpPicture({ item }: { item: HelpPhoto }) {
+  const photo = useLoad<{ image: string }>(item.photo ? '/help/photos/' + item.photo : null, 0)
+  const src = item.image || photo.data?.image
+  if (photo.error)
+    return (
+      <Button kind="secondary" onClick={photo.retry}>
+        Загрузить фото заново
+      </Button>
+    )
+  if (!src?.startsWith('data:image/jpeg;base64,')) return <small role="status">Загружаем фото…</small>
+  return (
+    <figure className="help-photo">
+      <img src={src} alt={item.title || 'Выбранное фото'} />
+      {item.title && <figcaption>{item.title}</figcaption>}
+    </figure>
+  )
+}
+
+function HelpAttachment({ item }: { item: HelpMaterial }) {
+  if (item.kind === 'photo') return <HelpPicture item={item} />
+  const url = helpUrl(item.url)
+  if (!url) return <small>Эта ссылка недоступна.</small>
+  const video = item.kind === 'video'
+  const Icon = video ? CirclePlay : Link
+  return (
+    <a
+      className="help-external"
+      href={url.href}
+      rel="noopener noreferrer"
+      target="_blank"
+      referrerPolicy="no-referrer"
+    >
+      <Icon aria-hidden="true" size={22} />
+      <span>
+        <b>{item.title}</b>
+        <small>
+          {video ? 'Смотреть видео' : 'Открыть ссылку'} · {url.hostname}
+        </small>
+      </span>
+      <ArrowUpRight aria-hidden="true" size={17} />
+    </a>
+  )
+}
+
+function HelpQuestion({ item }: { item: Help }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details className="question help-question" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <span>{item.question}</span>
+        <ChevronDown size={17} />
+      </summary>
+      <p>{item.answer}</p>
+      {open && !!item.materials?.length && (
+        <div className="help-materials">
+          {item.materials.map((m, i) => (
+            <HelpAttachment item={m} key={i} />
+          ))}
+        </div>
+      )}
+    </details>
+  )
+}
+
 export function HelpDialog({ close }: { close: () => void }) {
   const { b, go } = useApp()
   const [q, setQ] = useState(''),
-    [category, setCategory] = useState('')
+    [selected, setCategory] = useState('')
   const source = b.config.help
+  const category = source.some((item) => item.category === selected) ? selected : ''
   const query = q.trim().toLowerCase()
   // Keep the open state of <details> attached to its question across searches.
   const filtered = source
@@ -609,7 +677,10 @@ export function HelpDialog({ close }: { close: () => void }) {
     .filter(
       (x) =>
         (!category || x.category === category) &&
-        [x.question, x.answer].join(' ').toLowerCase().includes(query),
+        [x.category, x.question, x.answer, ...(x.materials || []).map((m) => m.title)]
+          .join(' ')
+          .toLowerCase()
+          .includes(query),
     )
   return (
     <Modal title="Помощь" close={close}>
@@ -622,7 +693,7 @@ export function HelpDialog({ close }: { close: () => void }) {
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
-      <div className="chips">
+      <div className="chips help-categories">
         {['', ...new Set(source.map((x) => x.category))].map((k) => (
           <button key={k} type="button" aria-pressed={category === k} onClick={() => setCategory(k)}>
             {k || 'Все'}
@@ -630,13 +701,7 @@ export function HelpDialog({ close }: { close: () => void }) {
         ))}
       </div>
       {filtered.map((x) => (
-        <details className="question" key={x.key}>
-          <summary>
-            {x.question}
-            <ChevronDown size={17} />
-          </summary>
-          <p>{x.answer}</p>
-        </details>
+        <HelpQuestion item={x} key={x.key} />
       ))}
       {!filtered.length && <p>По этому запросу ничего нет.</p>}
       {!query && !category && <Glossary />}

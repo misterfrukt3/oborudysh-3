@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.18",
+    "version": "3.0.0-pilot.19",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
-    "x-storage-schema": 26
+    "x-storage-schema": 30
   },
   "servers": [
     {
@@ -330,6 +330,24 @@
           },
           "job": {
             "type": "integer"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/LevelPreview"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "helpPhotoIds": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "current": {
+            "type": "string"
+          },
+          "active": {
+            "type": "integer"
           }
         }
       },
@@ -511,6 +529,12 @@
               "$ref": "#/components/schemas/MatchRow"
             }
           },
+          "checkedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "error": {
             "type": "string"
           },
@@ -538,6 +562,9 @@
           },
           "impact": {
             "$ref": "#/components/schemas/Impact"
+          },
+          "canDelete": {
+            "type": "boolean"
           },
           "sync": {
             "anyOf": [
@@ -1071,7 +1098,9 @@
               "lift",
               "archive",
               "restore",
+              "level_preview",
               "level",
+              "delete",
               "manual",
               "bind",
               "sync",
@@ -1097,6 +1126,16 @@
           },
           "check": {
             "type": "integer"
+          },
+          "confirm": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "mistake",
+              "test"
+            ]
           },
           "cancel": {
             "type": "array",
@@ -1128,7 +1167,7 @@
           },
           "token": {
             "type": "string",
-            "description": "При manual обязателен sync.manualToken. При bind нужен token строки."
+            "description": "При manual обязателен sync.manualToken. При bind нужен token строки. Для level используй preview.token после level_preview."
           }
         }
       },
@@ -1214,6 +1253,65 @@
           }
         }
       },
+      "HelpAttachment": {
+        "type": "object",
+        "required": [
+          "kind",
+          "title"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "photo",
+              "video",
+              "link"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "photo": {
+            "type": "integer"
+          }
+        }
+      },
+      "HelpPicture": {
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "type": "string"
+          }
+        }
+      },
+      "HintTemplate": {
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "text"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "FAQ": {
         "type": "object",
         "required": [
@@ -1230,6 +1328,12 @@
           },
           "answer": {
             "type": "string"
+          },
+          "materials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HelpAttachment"
+            }
           }
         }
       },
@@ -1354,6 +1458,12 @@
               "$ref": "#/components/schemas/FAQ"
             }
           },
+          "bookingHints": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "sync": {
             "$ref": "#/components/schemas/SheetSettings"
           }
@@ -1376,6 +1486,12 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "hintTemplates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HintTemplate"
             }
           },
           "documents": {
@@ -1466,6 +1582,59 @@
           }
         }
       },
+      "ChangedBooking": {
+        "type": "object",
+        "required": [
+          "number",
+          "displayNo",
+          "issued",
+          "gained",
+          "lost"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "displayNo": {
+            "type": "integer"
+          },
+          "issued": {
+            "type": "boolean"
+          },
+          "gained": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lost": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SyncChange": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "diff": {
+            "type": "object"
+          },
+          "affected": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangedBooking"
+            }
+          }
+        }
+      },
       "SyncRun": {
         "type": "object",
         "required": [
@@ -1506,7 +1675,7 @@
           "changes": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/SyncChange"
             }
           },
           "issues": {
@@ -1713,7 +1882,9 @@
           "version",
           "own",
           "jobs",
-          "team"
+          "team",
+          "check",
+          "checkState"
         ],
         "properties": {
           "version": {
@@ -1741,6 +1912,17 @@
             "type": [
               "integer",
               "null"
+            ]
+          },
+          "checkState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "automatic",
+              "manual",
+              null
             ]
           }
         }
@@ -1848,19 +2030,86 @@
         }
       },
       "SyncResult": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "ok",
+              "changed",
+              "issues"
+            ],
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "run": {
+                "type": "integer"
+              },
+              "changed": {
+                "type": "integer"
+              },
+              "issues": {
+                "type": "integer"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "finishedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "ok",
+              "job",
+              "status"
+            ],
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "job": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "waiting"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "DirectoryJob": {
         "type": "object",
         "required": [
-          "ok",
-          "run",
+          "job",
+          "status",
           "changed",
-          "issues"
+          "issues",
+          "error",
+          "finishedAt"
         ],
         "properties": {
-          "ok": {
-            "const": true
-          },
-          "run": {
+          "job": {
             "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "running",
+              "finished"
+            ]
           },
           "changed": {
             "type": "integer"
@@ -1873,6 +2122,245 @@
               "string",
               "null"
             ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CheckVersion": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer"
+          }
+        }
+      },
+      "WorkRoute": {
+        "type": "object",
+        "required": [
+          "version",
+          "simulated",
+          "current",
+          "options",
+          "active",
+          "checks",
+          "pending",
+          "reviews",
+          "token"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "simulated": {
+            "type": "boolean"
+          },
+          "current": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelOption"
+            }
+          },
+          "active": {
+            "type": "integer"
+          },
+          "checks": {
+            "type": "integer"
+          },
+          "pending": {
+            "type": "integer"
+          },
+          "reviews": {
+            "type": "integer"
+          },
+          "token": {
+            "type": "string"
+          }
+        }
+      },
+      "ChannelOption": {
+        "type": "object",
+        "required": [
+          "key",
+          "name"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ChangeChannel": {
+        "type": "object",
+        "required": [
+          "version",
+          "token",
+          "target",
+          "confirm"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "token": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "confirm": {
+            "const": true
+          }
+        }
+      },
+      "LevelPreview": {
+        "type": "object",
+        "required": [
+          "token",
+          "before",
+          "after",
+          "gained",
+          "lost",
+          "bookings",
+          "held"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "gained": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LevelModel"
+            }
+          },
+          "lost": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LevelModel"
+            }
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LevelBooking"
+            }
+          },
+          "held": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldModel"
+            }
+          }
+        }
+      },
+      "LevelModel": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          }
+        }
+      },
+      "LevelBooking": {
+        "type": "object",
+        "required": [
+          "number",
+          "start",
+          "end",
+          "status",
+          "gained",
+          "lost"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "gained": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LevelModel"
+            }
+          },
+          "lost": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LevelModel"
+            }
+          }
+        }
+      },
+      "HeldModel": {
+        "type": "object",
+        "required": [
+          "number",
+          "name",
+          "unit",
+          "end",
+          "returned"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "returned": {
+            "type": "boolean"
           }
         }
       },
@@ -2540,6 +3028,18 @@
               "string",
               "null"
             ]
+          },
+          "ownReview": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "lens",
+                "battery"
+              ]
+            },
+            "uniqueItems": true,
+            "readOnly": true,
+            "description": "Старая отметка без модели при нескольких камерах. Уточняется в разделе совместимости и не засчитывается автоматически."
           }
         }
       },
@@ -3357,6 +3857,18 @@
             "uniqueItems": true,
             "description": "Свой объектив или аккумулятор для модели камеры в составе. Пример — lens:4. Старые отметки без номера допустимы только для единственной модели камеры."
           },
+          "ownReview": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "lens",
+                "battery"
+              ]
+            },
+            "uniqueItems": true,
+            "readOnly": true,
+            "description": "Старая отметка без модели при нескольких камерах. Уточняется в разделе совместимости и не засчитывается автоматически."
+          },
           "title": {
             "type": "string"
           },
@@ -3587,6 +4099,16 @@
               "extra",
               "part"
             ]
+          },
+          "conditionUnits": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 1,
+            "maxItems": 1000,
+            "uniqueItems": true,
+            "description": "При загрузке фото для issue или extra сверх общего лимита укажи уникальные ID доступных экземпляров с новым замечанием. При подтверждении для каждого нужна своя фотография."
           },
           "old": {
             "type": "integer",
@@ -4044,6 +4566,9 @@
           "confirm": {
             "type": "boolean"
           },
+          "replyInBot": {
+            "type": "boolean"
+          },
           "photos": {
             "$ref": "#/components/schemas/TalkPhotos"
           }
@@ -4487,6 +5012,9 @@
           "impact": {
             "$ref": "#/components/schemas/Impact"
           },
+          "canDelete": {
+            "type": "boolean"
+          },
           "sync": {
             "anyOf": [
               {
@@ -4714,6 +5242,33 @@
           },
           "canEdit": {
             "type": "boolean"
+          },
+          "accessConflicts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "own": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(lens|battery)(:[1-9][0-9]*)?$"
+            },
+            "uniqueItems": true,
+            "description": "Свой объектив или аккумулятор для модели камеры в составе. Пример — lens:4. Старые отметки без номера допустимы только для единственной модели камеры."
+          },
+          "ownReview": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "lens",
+                "battery"
+              ]
+            },
+            "uniqueItems": true,
+            "readOnly": true,
+            "description": "Старая отметка без модели при нескольких камерах. Уточняется в разделе совместимости и не засчитывается автоматически."
           },
           "canCancel": {
             "type": "boolean"
@@ -6039,7 +6594,7 @@
         ],
         "operationId": "post_people_id_actions",
         "summary": "Изменить права, ограничения или профиль",
-        "description": "Старший администратор. Учитывай version карточки. Для manual передай token=sync.manualToken, для bind — token выбранной строки. Передача поручений и выборочная отмена требуют актуальной impact.version в plan.",
+        "description": "Старший администратор. Учитывай version карточки. Для manual передай token=sync.manualToken, для bind — token выбранной строки. Для смены уровня передай token из level_preview. Удаление пустой карточки требует kind, reason и confirm. Передача поручений и выборочная отмена требуют актуальной impact.version в plan.",
         "x-access": "Старший администратор",
         "x-idempotency": "receipt",
         "parameters": [
@@ -6265,6 +6820,74 @@
         }
       }
     },
+    "/help/photos/{id}": {
+      "get": {
+        "tags": [
+          "help"
+        ],
+        "operationId": "get_help_photos_id",
+        "summary": "Посмотреть опубликованный снимок из справки",
+        "description": "Любой действующий сеанс.",
+        "x-access": "Любой действующий сеанс",
+        "x-idempotency": "none",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999999999999999
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpPicture"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
     "/settings/rules/{id}": {
       "post": {
         "tags": [
@@ -6418,7 +7041,7 @@
           "sync"
         ],
         "operationId": "post_sync",
-        "summary": "Сверить профили с учебной таблицей",
+        "summary": "Запросить сверку профилей с таблицей",
         "description": "Старший администратор.",
         "x-access": "Старший администратор",
         "x-idempotency": "receipt",
@@ -6492,6 +7115,166 @@
                 "$ref": "#/components/schemas/Empty"
               }
             }
+          }
+        }
+      }
+    },
+    "/sync/applications/{number}": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "post_sync_applications_number",
+        "summary": "Обновить сравнение по открытой анкете",
+        "description": "Старший администратор. Сверка не выдаёт права и не выносит решение по анкете.",
+        "x-access": "Старший администратор",
+        "x-idempotency": "receipt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999999999999999
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResult"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [
+          {
+            "cookie": [],
+            "csrf": []
+          },
+          {
+            "memory": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckVersion"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sync/jobs/{job}": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "get_sync_jobs_job",
+        "summary": "Проверить своё задание сверки",
+        "description": "Старший администратор.",
+        "x-access": "Старший администратор",
+        "x-idempotency": "none",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryJob"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
           }
         }
       }
@@ -14028,6 +14811,145 @@
           },
           "503": {
             "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/reports/work-route": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "get_reports_work_route",
+        "summary": "Проверить каналы и последствия переключения",
+        "description": "Старший администратор.",
+        "x-access": "Старший администратор",
+        "x-idempotency": "none",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkRoute"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "reports"
+        ],
+        "operationId": "put_reports_work_route",
+        "summary": "Сменить рабочий канал",
+        "description": "Старший администратор. Укажи target из options, token и version. Бот перепроверит закрытый канал и возможность публикации. Архив останется на месте.",
+        "x-access": "Старший администратор",
+        "x-idempotency": "receipt",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [
+          {
+            "cookie": [],
+            "csrf": []
+          },
+          {
+            "memory": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeChannel"
+              }
+            }
           }
         }
       }

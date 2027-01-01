@@ -5,6 +5,7 @@ import json
 from . import access
 from . import rental_actions as actions
 from . import schedule as sc
+from . import stock_engine as stock
 from .booking_core import (
     assigned,
     booking,
@@ -15,6 +16,7 @@ from .booking_core import (
     key,
     name,
     profile_name,
+    review_accessories,
     team,
 )
 from .common import bad, iso, limited
@@ -75,57 +77,45 @@ def _mine_model(q, name, full, brand, tags, visible):
 
 
 def guidance(c, row, suggestion=None, *, visits, studio_closed=False):
+    from .help_hints import hint
+
     state = row["status"]
     data = json.loads(row["data"])
     if row["closed_at"]:
-        return data.get("reason") or (
-            "Возврат подтверждён." if state == "closed" else "Резерв освобождён."
-        )
+        return data.get("reason") or hint(c, "closed" if state == "closed" else "released")
+    if legacy := actions.legacy_correction_hint(c, row, studio_closed=studio_closed):
+        return legacy
+    author = c.uid == row["user_id"]
+    equipment = row["kind"] == "equipment"
     if studio_closed:
-        message = "На выбранное время студия закрыта."
+        message = "На выбранное время студия закрыта. "
         if row["starts"] <= c.now:
-            return message + " Уточни дальнейшие действия в чате брони."
+            return message + hint(c, "studioStarted")
         if state == "correction":
-            return message + f" Исправь заявку до {sc.fmt(row['due'])}. Затем резерв освободится."
-        if c.uid == row["user_id"]:
-            return message + " Выбери другое время или напиши в чат брони."
-        return message + " Обсуди с автором другое время или студию."
+            return message + hint(c, "correction", срок=sc.fmt(row["due"]))
+        return message + hint(c, "studioAuthor" if author else "studioStaff")
     if suggestion:
-        if c.uid == row["user_id"]:
-            return "Выбери другое время или договорись в чате оставить исходное. Резерв сохранён."
-        return "Обсуди время с автором в чате. Исходный резерв сохранён."
+        return hint(c, "offerAuthor" if author else "offerStaff")
     if state == "correction":
-        return f"Исправь заявку до {sc.fmt(row['due'])}. Затем резерв освободится."
+        return hint(c, "correction", срок=sc.fmt(row["due"]))
     if state == "pending":
         label = (
             "старшего администратора"
             if sc.settings(c)[row["kind"]].get("approval") == "senior"
             else "администратора"
         )
-        return f"Ждём решения {label}. Точный срок ответа не установлен."
+        return hint(c, "pending", кто=label)
     if any(visits.get(slot) for slot in data.get("reconfirm", [])):
-        return "Ждём подтверждения нового времени от назначенных сотрудников."
-    if state == "problem":
-        return "Команда проверяет расхождения. Свяжись с нами в чате."
-    if state == "returned":
-        return "Сдача зафиксирована. Дождись проверки сотрудника."
-    if state == "issued" or (
-        state == "approved" and row["kind"] != "equipment" and row["starts"] <= c.now
-    ):
-        if row["kind"] != "equipment":
-            return "Передай фотографии помещения на проверку."
-        if not visits["receiver"]:
-            return "Уточни возврат в чате заявки. Ждём назначения на приём."
-        return "Согласуй возврат с принимающим сотрудником."
+        return hint(c, "reconfirm")
+    if state in ("problem", "returned"):
+        return hint(c, state)
+    if state == "issued" or (state == "approved" and not equipment and row["starts"] <= c.now):
+        if not equipment:
+            return hint(c, "studioPhotos")
+        return hint(c, "return" if visits["receiver"] else "awaitReceiver")
     if not visits["opener"]:
-        task = "выдачу техники" if row["kind"] == "equipment" else "открытие студии"
-        return f"Заявка согласована. Ждём назначения на {task}."
-    return (
-        ("Забери комплект" if row["kind"] == "equipment" else "Приходи в студию")
-        + " "
-        + sc.fmt(row["starts"])
-        + "."
-    )
+        return hint(c, "awaitIssuer" if equipment else "awaitOpener")
+    return hint(c, "collect" if equipment else "enter", время=sc.fmt(row["starts"]))
 
 
 def performed_visits(c, rows):
@@ -232,7 +222,8 @@ def _brief(c, r, contacts, names, hint, link, performed, completed, *, studio_cl
             )
         else:
             visits[slot] = (contacts.get(uid) or {}).get("name")
-    upcoming = r["due"] or (
+    limited_correction = actions.limited_correction(r)
+    upcoming = (r["starts"] if limited_correction else r["due"]) or (
         r["ends"]
         if r["issue_at"] or (r["kind"] != "equipment" and r["starts"] <= c.now)
         else r["starts"]
@@ -258,7 +249,7 @@ def _brief(c, r, contacts, names, hint, link, performed, completed, *, studio_cl
         "next": guidance(c, r, hint, visits=visits, studio_closed=studio_closed),
         "when": iso(upcoming),
         "amount": sum(display_items(c, r, completed=completed).values()),
-        "urgent": upcoming < c.now
+        "urgent": (upcoming < c.now or (limited_correction and upcoming == c.now))
         and not r["closed_at"]
         and r["status"] in ("issued", "correction", "approved"),
         "action": bool(hint or r["due"]),
@@ -354,6 +345,23 @@ def returns(c):
     }
 
 
+def history_detail(c, event, *, gear):
+    """Project the original event for the staff timeline, including earlier formats."""
+    detail = json.loads(event["detail"])
+    if "slot" in detail and type(detail.get("target")) is int and not detail.get("targetName"):
+        detail["targetName"] = name(c, detail["target"])
+    changes = detail.get("changes", {})
+    if not gear and "data" in changes:
+        before, after = (json.loads(value) for value in changes["data"])
+        needs = [before.get("needs", []), after.get("needs", [])]
+        if set(needs[0]) != set(needs[1]):
+            changes["needs"] = needs
+        assistance = [before.get("assistance", ""), after.get("assistance", "")]
+        if assistance[0] != assistance[1]:
+            changes["assistance"] = assistance
+    return detail
+
+
 def details(c, n):
     access.allow(c, "member")
     row = booking(c, n)
@@ -361,6 +369,13 @@ def details(c, n):
     perm = access.rights(c)
     staff = perm["admin"]
     gear = row["kind"] == "equipment"
+    editable = actions.editable(c, row)
+    author = c.uid == row["user_id"]
+    owner = c.me if author else c.user(row["user_id"])
+    # 09.04. A profile change leaves the reservation and its version untouched.
+    # Evaluate the applicant's current access, never the inspecting employee's.
+    denied = stock.policy(c, owner, bool(row["responsible"])) if gear and editable else {}
+    access_conflicts = {}
     data = json.loads(row["data"])
     completed = completed_kits(c, [row])
     current = display_items(c, row, completed=completed)
@@ -370,7 +385,8 @@ def details(c, n):
     model_info = {}
     if current:
         for model in c.all(
-            """SELECT m.id,m.name,m.archived,m.removed,m.published,a.visible,a.icon,a.name AS category
+            """SELECT m.id,m.name,m.archived,m.removed,m.published,a.visible,a.icon,a.name AS category,
+                      m.level,a.level AS category_level
                FROM models m LEFT JOIN stock_categories a ON a.id=m.category_id
                WHERE m.id IN (SELECT CAST(key AS INTEGER) FROM json_each(?))""",
             json.dumps(current),
@@ -388,9 +404,9 @@ def details(c, n):
                     "photo": f"/art/equipment-{icon}.svg",
                     "category": model["category"],
                 }
+                if denied and (reason := stock.restricted(model, denied)):
+                    access_conflicts[key_id] = reason
     offer = actions.offer(c, row)
-    editable = actions.editable(c, row)
-    author = c.uid == row["user_id"]
     contacts = {}
     related = c.all(
         "SELECT * FROM bookings WHERE (id=? OR linked=?) AND user_id=?",
@@ -415,6 +431,7 @@ def details(c, n):
         "needs": data.get("needs", []),
         "assistance": data.get("assistance", ""),
         "own": camera_accessories(c, current, data.get("own", [])),
+        "ownReview": review_accessories(c, current, data),
         "reason": data.get("reason", ""),
         "approved": iso(row["approved_at"]),
         "issued": iso(row["issue_at"]),
@@ -447,6 +464,16 @@ def details(c, n):
             )
         ],
     }
+    if access_conflicts:
+        result["accessConflicts"] = access_conflicts
+        # A correction has its own deadline. Keep that instruction even while access is limited.
+        if row["status"] != "correction":
+            if len(denied) == len(stock.LEVEL_OPTIONS):
+                result["next"] = "Бронь сохранена. До восстановления доступа выдать технику нельзя."
+            elif row["status"] == "approved":
+                result["next"] = "Бронь сохранена. До выдачи замени или убери недоступные позиции."
+            else:
+                result["next"] = "Перед согласованием замени или убери недоступные позиции."
     if not gear:
         result.update(
             actualOpener=name(c, data.get("actualOpener")),
@@ -456,7 +483,6 @@ def details(c, n):
     if staff:
         from .tasks_desk import assignment
 
-        owner = c.user(row["user_id"])
         admins = {assigned(row, "opener"), assigned(row, "receiver")} - {None}
         decision = gear or perm[sc.settings(c)[row["kind"]]["approval"]]
         result["staff"] = {
@@ -492,7 +518,7 @@ def details(c, n):
                     "version": r["version"],
                     "actor": name(c, r["actor"]),
                     "event": r["event"],
-                    "detail": json.loads(r["detail"]),
+                    "detail": history_detail(c, r, gear=gear),
                 }
                 for r in c.all(
                     "SELECT * FROM booking_events WHERE booking_id=? ORDER BY version DESC", n

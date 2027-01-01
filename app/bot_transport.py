@@ -66,7 +66,6 @@ def markup(payload, gateway, *, private):
         if (
             not route
             or route in seen
-            or len(seen) >= 28
             or not re.fullmatch(r"[a-z][A-Za-z0-9_-]*(?:/[a-zA-Z0-9_-]+){0,4}", route)
         ):
             continue
@@ -109,7 +108,7 @@ def render_report(c, row, data, *, record=True):
     if not p or not p["body"]:
         return None
     if (p["uid"] is not None and row["owner"] != p["uid"]) or (
-        p["uid"] is None and (not c.links or row["chat"] != c.links.work)
+        p["uid"] is None and (not c.links or row["chat"] != c.work_channel)
     ):
         return None
     body = reports_notifications.current(c, p)
@@ -154,7 +153,7 @@ def render_card(c, row, data):
     from . import reports_alerts
 
     b = c.one("SELECT * FROM bookings WHERE id=?", data["number"])
-    if not b or b["version"] != data["version"] or row["chat"] not in (c.links.work, c.links.history):
+    if not b or b["version"] != data["version"] or row["chat"] not in (c.work_channel, c.links.history):
         return None
     old = c.one("SELECT * FROM bot_cards WHERE booking=? AND chat=?", b["id"], row["chat"])
     history = row["chat"] == c.links.history
@@ -163,7 +162,9 @@ def render_card(c, row, data):
         return None
     if (
         old
-        and old["version"] >= b["version"]
+        and (
+            old["version"] > b["version"] or (old["version"] == b["version"] and not data.get("route"))
+        )
         and not (change and change["posted"] < change["revision"])
     ):
         return None
@@ -313,7 +314,7 @@ def render(c, row):
             data["key"],
         )
         if job and current_notice(c, job) and tasks.before_delivery(c, job):
-            return {"text": job["message"], "route": job["route"]}
+            return bot_links.direct(c, job) or {"text": job["message"], "route": job["route"]}
     return None
 
 
@@ -354,6 +355,17 @@ def claim(c, bot_id):
             c.now,
             row["id"],
         )
+        if row["kind"] == "notice":
+            if reminder := payload.get("reminder"):
+                c.sql(
+                    "UPDATE bot_delivery SET body=json_set(body,'$.reminder',json(?)) WHERE id=?",
+                    packed(reminder),
+                    row["id"],
+                )
+            else:
+                c.sql(
+                    "UPDATE bot_delivery SET body=json_remove(body,'$.reminder') WHERE id=?", row["id"]
+                )
         if row["kind"] == "card":
             # Keep the reference only. The actual work card stays in the source ledger.
             c.sql(

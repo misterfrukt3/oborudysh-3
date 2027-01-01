@@ -1,4 +1,5 @@
 import { modelPhoto } from './modelPhoto'
+import { accessoryLabel, accessoryReview } from './own'
 import { objectLink } from './api'
 import { useEffect, useMemo, useState } from 'react'
 import {
@@ -23,6 +24,7 @@ import {
   cartDraft,
   caption,
   day,
+  local,
   type Counters,
   type Kind,
   type Period,
@@ -310,6 +312,16 @@ function visitNames(r: Booking, slot: string) {
   if (slot === 'receiver' || r.issued) return 'Приём'
   return titleSlot(r.kind, 'opener') + (slot === 'both' ? ' и приём' : '')
 }
+function historyVisit(kind: Kind, slot: unknown) {
+  if (slot !== 'opener' && slot !== 'receiver' && slot !== 'both') return null
+  const task = slot === 'both' ? titleSlot(kind, 'opener') + ' и приём' : titleSlot(kind, slot)
+  return task + (kind === 'equipment' ? ' техники' : ' студии')
+}
+const correctionLimit = 8 * 60 * 60 * 1000
+const correctionBlocked = (r: Booking, now: string) =>
+  r.kind !== 'equipment' && Date.parse(r.start) - Date.parse(now) <= correctionLimit
+const correctionWarning =
+  'До начала брони осталось 8 часов или меньше. Вернуть заявку на доработку уже нельзя. Свяжись с автором в чате или согласуй перенос.'
 const labels: Record<string, string> = {
   decline: 'Отказать',
   cancel: 'Отменить заявку',
@@ -326,6 +338,24 @@ const labels: Record<string, string> = {
   confirm: 'Подтвердить новое время',
   answer_transfer: 'Принять визиты',
 }
+function AccessNotice({ r }: { r: Booking }) {
+  if (!r.accessConflicts) return null
+  return (
+    <Notice tone="error">
+      <strong>{r.mine ? 'Проверь свой доступ к технике' : 'Проверь доступ автора к технике'}</strong>
+      {Object.entries(r.accessConflicts).map(([key, reason]) => (
+        <p key={key}>
+          <b>
+            {r.models[key]} · {r.items[key]} шт.
+          </b>{' '}
+          {reason}
+        </p>
+      ))}
+      <p>{r.next}</p>
+    </Notice>
+  )
+}
+
 function BookingDialog({
   r,
   action,
@@ -365,7 +395,9 @@ function BookingDialog({
       ? assignmentSlot(staff?.assignment, slot)
       : undefined
   const changed = version !== r.version
+  const tooLate = action === 'correct' && correctionBlocked(r, b.now)
   const closedTime = r.originalStudioClosed && ['approve', 'approve_take', 'keep_time'].includes(action)
+  const noAccess = !!r.accessConflicts && ['approve', 'approve_take', 'keep_time'].includes(action)
   const winner =
     changed && r.status === 'approved' && ['approve', 'approve_take'].includes(action)
       ? staff?.history.find((event) => event.detail.approved && event.version > version)?.actor
@@ -476,12 +508,17 @@ function BookingDialog({
           ))}
         </div>
       )}
-      {action === 'correct' && (
-        <Notice>
-          На исправление будет 8 часов. Затем резерв освободится.{' '}
-          {Date.parse(r.start) - Date.parse(b.now) < 28800000 &&
-            'До встречи осталось меньше 8 часов. Обсуди перенос с автором.'}
-        </Notice>
+      {tooLate ? (
+        <Notice tone="error">{correctionWarning}</Notice>
+      ) : (
+        action === 'correct' && (
+          <Notice>
+            На исправление будет 8 часов. Затем резерв освободится.{' '}
+            {r.kind === 'equipment' &&
+              Date.parse(r.start) - Date.parse(b.now) < correctionLimit &&
+              'До встречи осталось меньше 8 часов. Свяжись с автором или согласуй перенос.'}
+          </Notice>
+        )
       )}
       {suggestions && (
         <>
@@ -555,7 +592,9 @@ function BookingDialog({
       )}
       {check && <AssignmentPreview check={check} other={other} invite={action === 'transfer'} />}
       {other && !check && <Loading error={proposed.error} retry={proposed.retry} />}
-      {closedTime ? (
+      {noAccess ? (
+        <AccessNotice r={r} />
+      ) : closedTime ? (
         <Notice tone="error">
           Студия закрыта на это время. Вернись в карточку и обсуди с автором перенос.
         </Notice>
@@ -572,7 +611,7 @@ function BookingDialog({
         {cancel ? 'Оставить' : 'Назад'}
       </Button>
       <Button
-        disabled={busy || pending || changed || closedTime}
+        disabled={busy || pending || changed || closedTime || noAccess || tooLate}
         kind={cancel || action === 'decline' ? 'danger' : 'primary'}
         onClick={() => void submit()}
       >
@@ -687,26 +726,35 @@ function TeamActions({
         {s.saturday && <Tag>Суббота</Tag>}
         {r.needs.includes('Помощь Media Tech') && <Tag>Помощь Media Tech</Tag>}
       </div>
-      {s.canDecide && r.status === 'pending' && !r.offer && !r.originalStudioClosed && (
-        <>
-          <Button onClick={() => open('approve')}>Согласовать</Button>
-          {unassigned && (
-            <Button kind="secondary" onClick={() => open('approve_take')}>
-              Согласовать и взять
-            </Button>
-          )}
-        </>
-      )}
+      {s.canDecide &&
+        r.status === 'pending' &&
+        !r.offer &&
+        !r.originalStudioClosed &&
+        !r.accessConflicts && (
+          <>
+            <Button onClick={() => open('approve')}>Согласовать</Button>
+            {unassigned && (
+              <Button kind="secondary" onClick={() => open('approve_take')}>
+                Согласовать и взять
+              </Button>
+            )}
+          </>
+        )}
       {s.canPropose && r.status !== 'correction' && (
         <Button kind="secondary" onClick={() => open('propose')}>
           Предложить перенос
         </Button>
       )}
-      {s.canDecide && r.status !== 'correction' && !r.offer && (
-        <Button kind="secondary" onClick={() => open('correct')}>
-          Вернуть на доработку
-        </Button>
-      )}
+      {s.canDecide &&
+        r.status !== 'correction' &&
+        !r.offer &&
+        (correctionBlocked(r, b.now) ? (
+          <Notice>{correctionWarning}</Notice>
+        ) : (
+          <Button kind="secondary" onClick={() => open('correct')}>
+            Вернуть на доработку
+          </Button>
+        ))}
       {s.canDecline && (
         <Button kind="danger" onClick={() => open('decline')}>
           Отказать
@@ -776,6 +824,11 @@ function TeamActions({
               <small>
                 {x.sender} предлагает передачу · {visitNames(r, x.slot)}
               </small>
+              {x.recipient !== b.me.id && (
+                <small>
+                  Кому · {s.team.find((t) => t.id === x.recipient)?.name || 'Сотрудник №' + x.recipient}
+                </small>
+              )}
               {x.recipient === b.me.id && (
                 <div className="chips">
                   <button disabled={busy} onClick={() => open('answer_transfer', x.slot, x.id)}>
@@ -801,6 +854,23 @@ function TeamActions({
               {date(h.at)} · {h.actor || 'Система'}
             </small>
             <b>{h.event}</b>
+            {historyVisit(r.kind, h.detail.slot) && (
+              <small>Задача · {historyVisit(r.kind, h.detail.slot)}</small>
+            )}
+            {typeof h.detail.target === 'number' && (
+              <small>
+                Кому ·{' '}
+                {typeof h.detail.targetName === 'string' && h.detail.targetName
+                  ? h.detail.targetName
+                  : s.team.find((t) => t.id === h.detail.target)?.name || 'Сотрудник №' + h.detail.target}
+              </small>
+            )}
+            {!gear && Array.isArray(h.detail.needs) && h.detail.needs.length > 0 && (
+              <small>Что понадобится · {h.detail.needs.join(', ')}</small>
+            )}
+            {!gear && typeof h.detail.assistance === 'string' && h.detail.assistance && (
+              <ReadMore text={'Пояснение к потребностям · ' + h.detail.assistance} />
+            )}
             {h.detail.teamUnavailable === true && <small>Команда не может провести встречу</small>}
             {typeof h.detail.reason === 'string' && <ReadMore text={h.detail.reason} />}
             {Object.entries(h.detail.changes || {})
@@ -815,6 +885,8 @@ function TeamActions({
                   'status',
                   'opener',
                   'receiver',
+                  'needs',
+                  'assistance',
                 ].includes(k),
               )
               .map(([k, vals]) => {
@@ -828,9 +900,12 @@ function TeamActions({
                   status: 'Состояние',
                   opener: gear ? 'Выдача' : 'Открытие',
                   receiver: 'Приём',
+                  needs: 'Что понадобится',
+                  assistance: 'Пояснение к потребностям',
                 }
                 const display = (v: unknown) => {
                   if (!v) return '—'
+                  if (k === 'needs' && Array.isArray(v)) return v.join(', ') || '—'
                   if (k === 'starts' || k === 'ends') return date(new Date(Number(v) * 1000).toISOString())
                   if (k === 'opener' || k === 'receiver')
                     return s.team.find((t) => t.id === v)?.name || 'Сотрудник №' + v
@@ -859,6 +934,16 @@ function TeamActions({
                       )[String(v)] || 'Изменено'
                     )
                   return String(v)
+                }
+                if (k === 'assistance') {
+                  const [before, after] = (vals as unknown[]).map(display)
+                  return (
+                    <div className="stack tight" key={k}>
+                      <small>{fields[k]}</small>
+                      <ReadMore text={'Было · ' + before} />
+                      <ReadMore text={'Стало · ' + after} />
+                    </div>
+                  )
                 }
                 return (
                   <small key={k}>
@@ -896,9 +981,14 @@ function OfferOption({
       ? r.needs.filter((x) => rule.needs.includes(x) && !policy?.blocked[room].includes(x))
       : r.needs
   const missing = r.needs.filter((x) => !needs.includes(x))
+  const request = { ...option, exclude: r.number }
   const planning = usePlanning(
-    conflicts && room && r.mine && r.canEdit && rule
-      ? { ...option, day: day(option.start), exclude: r.number, needs }
+    conflicts && r.mine && r.canEdit
+      ? !room
+        ? { ...request, view: 'cart', items: r.items }
+        : rule
+          ? { ...request, day: day(option.start), needs }
+          : null
       : null,
     conflicts,
   )
@@ -911,15 +1001,16 @@ function OfferOption({
   const checking = !!conflicts && (planning.pending || !!planning.error)
   const current = choice && alternatives.some((x) => x.start === choice.start && x.end === choice.end)
   const apply = async () => {
-    if (!current || checking || !room) return
+    if (!current || checking) return
     // A suggested free slot is the author's edit. Only a proposal made by the
     // employee can carry that employee's prior confirmation to the new time.
     const offered = r.offer?.options.findIndex(
-      (x) => x.kind === room && x.start === choice.start && x.end === choice.end,
+      (x) => x.kind === option.kind && x.start === choice.start && x.end === choice.end,
     )
+    const extras = room ? { needs } : {}
     if (offered !== undefined && offered >= 0)
-      await act('accept_offer', { index: offered, needs }, occupied)
-    else await act('edit', { ...choice, kind: room, needs }, occupied)
+      await act('accept_offer', { index: offered, ...extras }, occupied)
+    else await act('edit', { ...choice, kind: option.kind, ...extras }, occupied)
   }
   return (
     <div className="stack tight">
@@ -943,10 +1034,15 @@ function OfferOption({
             <Loading error={planning.error} retry={planning.retry} />
           ) : plan?.error ? (
             <>
-              {plan.code !== 'OCCUPIED' && <Notice tone="error">{plan.fields.start || plan.error}</Notice>}
+              {plan.code !== 'OCCUPIED' && (
+                <Notice tone="error">{plan.fields.start || plan.fields.end || plan.error}</Notice>
+              )}
               {alternatives.length ? (
                 <>
-                  <b>Другие окна той же длительности</b>
+                  <b>{room ? 'Другие окна той же длительности' : 'Свободное время для всего состава'}</b>
+                  {!room && (
+                    <small>Длительность та же. Учтены выдача, возврат и 30 минут на подготовку.</small>
+                  )}
                   {alternatives.map((x) => (
                     <Button key={x.start} kind="secondary" disabled={busy} onClick={() => pick(x)}>
                       {kinds[option.kind]} · {period(x)}
@@ -964,10 +1060,8 @@ function OfferOption({
             </>
           ) : (
             <Button
-              disabled={busy || (!!room && !rule)}
-              onClick={() =>
-                void act('accept_offer', { index, ...(room ? { needs } : {}) }, room ? occupied : undefined)
-              }
+              disabled={busy || !!r.accessConflicts || (!!room && !rule)}
+              onClick={() => void act('accept_offer', { index, ...(room ? { needs } : {}) }, occupied)}
             >
               Принять время
             </Button>
@@ -986,7 +1080,10 @@ function OfferOption({
                 {r.originalStudioClosed
                   ? 'Исходное время недоступно.'
                   : 'До сохранения за тобой остаётся исходная бронь.'}
-                {!!r.links.length && ' Проверь сроки связанной техники отдельно.'}
+                {!!r.links.length &&
+                  (room
+                    ? ' Проверь сроки связанной техники отдельно.'
+                    : ' Проверь время связанной студии отдельно.')}
               </Notice>
               {!checking && !current && (
                 <Notice tone="error">Это окно уже недоступно. Выбери другое.</Notice>
@@ -1025,6 +1122,7 @@ function BookingContents({ r }: { r: Booking }) {
         <div>
           <b>{r.models[key] || 'Модель №' + key}</b>
           {model && model.category && <small>{model.category}</small>}
+          {r.accessConflicts?.[key] && <small>Нет допуска</small>}
         </div>
         <Tag>{count} шт.</Tag>
       </div>
@@ -1050,6 +1148,17 @@ function BookingContents({ r }: { r: Booking }) {
             <small>Здесь учтены замены. Все номера сохранены в разделе «Выдача и возврат».</small>
           )}
           {r.issued && !items.length && <p>Все вещи приняты.</p>}
+          {!finished && !r.issued && !!r.ownReview?.length && (
+            <Notice>
+              {accessoryReview(r.ownReview, r.own)}{' '}
+              {r.mine && r.canEdit
+                ? 'При изменении состава отметь её в разделе «Совместимость».'
+                : 'Уточни это в чате брони.'}
+            </Notice>
+          )}
+          {r.own?.map((mark) => (
+            <small key={mark}>{accessoryLabel(mark, r.models)}</small>
+          ))}
           {(fold ? items.slice(0, 3) : items).map(item)}
           {fold && (
             <details>
@@ -1079,7 +1188,8 @@ function BookingContents({ r }: { r: Booking }) {
 
 export default function BookingCard({ id }: { id: number }) {
   const { b, busy, go, send, toast } = useApp()
-  const info = useLoad<Booking>('/rental/booking/' + id, b.revision)
+  // The cutoffs for editing and returning a studio booking can pass without a write.
+  const info = useLoad<Booking>('/rental/booking/' + id, b.revision + ':' + local(b.now))
   const rules = useLoad<PolicyResponse>('/rental/policy', b.revision)
   const { data: counts } = useLoad<Counters>('/talk/counters', b.revision)
   const [dialog, show] = useState<{ action: string; slot: string; version: number; invite?: number }>()
@@ -1105,8 +1215,9 @@ export default function BookingCard({ id }: { id: number }) {
       { action, version: dialog?.version ?? r.version, ...opts },
       {
         onError: (e) => {
-          const hoursChanged = !gear && e.code === 'FIELDS' && (e.fields.start || e.fields.end)
-          if (onOccupied && (e.code === 'OCCUPIED' || hoursChanged)) {
+          const hoursChanged = e.code === 'FIELDS' && (e.fields.start || e.fields.end)
+          const shortage = gear && ['STOCK_SHORTAGE', 'STOCK_DENIED', 'SCHEDULE'].includes(e.code)
+          if (onOccupied && (e.code === 'OCCUPIED' || hoursChanged || shortage)) {
             warn('')
             onOccupied()
           } else {
@@ -1139,7 +1250,7 @@ export default function BookingCard({ id }: { id: number }) {
   )
   const actions = (
     <>
-      {r.mine ? (
+      {r.accessConflicts ? null : r.mine ? (
         <div
           className={
             'bk-guidance' +
@@ -1210,7 +1321,7 @@ export default function BookingCard({ id }: { id: number }) {
               act={act}
             />
           ))}
-          {r.staff?.canKeepTime && (
+          {r.staff?.canKeepTime && !r.accessConflicts && (
             <>
               <small>Если договорились с автором, закрой предложение переноса. Бронь сохранится.</small>
               <Button kind="secondary" disabled={busy} onClick={() => open('keep_time')}>
@@ -1234,7 +1345,9 @@ export default function BookingCard({ id }: { id: number }) {
             <ClipboardCheck size={18} />
             {r.staff
               ? gear && r.status === 'approved'
-                ? 'Собрать комплект и выдать'
+                ? r.accessConflicts
+                  ? 'Проверить состав и замену'
+                  : 'Собрать комплект и выдать'
                 : 'Выдача и приём'
               : r.canReturn
                 ? gear
@@ -1324,6 +1437,7 @@ export default function BookingCard({ id }: { id: number }) {
                 <small>Москва · {periodLength(r)}</small>
               </div>
             </div>
+            <AccessNotice r={r} />
             {r.mine ? (
               <>
                 {r.purpose && <small className="bk-purpose">Цель съёмки · {r.purpose}</small>}

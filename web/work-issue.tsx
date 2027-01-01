@@ -1,4 +1,5 @@
 import { modelPhoto } from './modelPhoto'
+import { accessoryReview } from './own'
 import { useEffect, useState } from 'react'
 import { Check, ChevronRight, MapPin, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button, Notice, Tag, date, useApp } from './ui'
@@ -15,7 +16,7 @@ import {
   type Card,
   type Blocker,
 } from './work-common'
-import { usePictures } from './work-media'
+import { PictureChoice, usePictures } from './work-media'
 
 type Line = { model: number; unit?: number; left?: string; condition?: string; pic?: number }
 function opening(items: Card['items']) {
@@ -173,12 +174,14 @@ export function Issue({
   const [note, setNote, discardNote] = useDraft(card, slot + '-note', '')
   const [damage, setDamage] = useDraft(card, slot + '-damage', '')
   const [where, setWhere] = useDraft(card, slot + '-where', '')
-  const [damaged, setDamaged] = useState(!!damage)
-  const pictures = usePictures(
-    exchange && damaged ? { ...card, limit: Math.max(2, card.limit) } : card,
-    mode,
+  const [damaged, setDamaged] = useDraft(card, slot + '-damaged', !!damage)
+  const conditions = lines.filter((l) => l.condition?.trim())
+  const assigned = new Set(conditions.flatMap((l) => (l.pic ? [l.pic] : [])))
+  const pictures = usePictures(card, mode, {
     old,
-  )
+    minimum: conditions.length + (exchange ? (damaged ? 2 : 1) : 0),
+    conditionUnits: conditions.flatMap((l) => (l.unit ? [l.unit] : [])),
+  })
   const cancelIssue = async () => {
     // Явная отмена относится к этой сверке. При обычном выходе черновик остаётся.
     if (!(await pictures.discard())) return
@@ -195,16 +198,12 @@ export function Issue({
       modelFor(l)?.units.some((u) => u.id === l.unit) &&
       (!l.condition?.trim() || pictures.ids.includes(l.pic || 0)),
   )
-  const required = exchange ? (damaged ? 2 : 1) : 0
-  const conditionIds = lines.flatMap((l) => (l.condition?.trim() && l.pic ? [l.pic] : []))
-  const availablePics = pictures.ids.filter((id) => !conditionIds.includes(id))
   const valid =
     lines.length > 0 &&
     ready &&
     selected.size === lines.length &&
-    availablePics.length >= required &&
-    (exchange || !availablePics.length) &&
-    !pictures.uploading &&
+    assigned.size === conditions.length &&
+    pictures.ready &&
     !(exchange && damaged && (!damage.trim() || !where.trim()))
   const alter = (index: number, patch: Partial<Line>) =>
     setLines((list) => list.map((x, i) => (i === index ? { ...x, ...patch } : x)))
@@ -316,6 +315,9 @@ export function Issue({
         </div>
       )}
       {warning && <Notice tone="error">{warning}</Notice>}
+      {first && !!card.ownReview?.length && (
+        <Notice>{accessoryReview(card.ownReview, card.own)} Уточни это перед выдачей.</Notice>
+      )}
       <div className={first ? 'wk-pieces' : 'stack'}>
         {lines.map((l, i) => {
           const m = modelFor(l),
@@ -419,42 +421,45 @@ export function Issue({
                   {u.contents && <p>{u.contents}</p>}
                   {u.pinned && <Notice>{u.pinned}</Notice>}
                   <Surface src={u.pinnedPhoto} />
-                  {!grouped && (
-                    <details className="wk-more">
-                      <summary>
-                        Комплектность и состояние <ChevronRight size={16} />
-                      </summary>
-                      <div className="stack tight">
-                        <Note
-                          label="Что оставили в рубке"
-                          value={l.left || ''}
-                          onChange={(left) => alter(i, { left })}
-                        />
-                        <Note
-                          label="Новое замечание о состоянии"
-                          value={l.condition || ''}
-                          onChange={(condition) => alter(i, { condition })}
-                          placeholder="При изменении приложи снимок ниже"
-                        />
-                        {l.condition?.trim() && (
-                          <label className="field">
-                            Снимок этой вещи
-                            <select
-                              value={l.pic || ''}
-                              onChange={(e) => alter(i, { pic: +e.target.value })}
-                            >
-                              <option value="">Выбери после загрузки</option>
-                              {pictures.ids.map((n, j) => (
-                                <option key={n} value={n}>
-                                  Кадр {j + 1}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        )}
-                      </div>
-                    </details>
-                  )}
+                  <details className="wk-more">
+                    <summary>
+                      Комплектность и состояние <ChevronRight size={16} />
+                    </summary>
+                    {(grouped ? peers : [l]).map((line, position) => {
+                      const index = grouped ? lines.indexOf(line) : i
+                      return (
+                        <div className="stack tight" key={line.unit}>
+                          {grouped && peers.length > 1 && (
+                            <strong>
+                              Вещь {position + 1} из {peers.length}
+                            </strong>
+                          )}
+                          <Note
+                            label="Что оставили в рубке"
+                            value={line.left || ''}
+                            onChange={(left) => alter(index, { left })}
+                          />
+                          <Note
+                            label="Новое замечание о состоянии"
+                            value={line.condition || ''}
+                            onChange={(condition) =>
+                              alter(index, { condition, pic: condition.trim() ? line.pic : undefined })
+                            }
+                            placeholder="При изменении приложи снимок ниже"
+                          />
+                          {line.condition?.trim() && (
+                            <PictureChoice
+                              label="Снимок этой вещи"
+                              value={line.pic}
+                              ids={pictures.ids}
+                              assigned={assigned}
+                              choose={(pic) => alter(index, { pic })}
+                            />
+                          )}
+                        </div>
+                      )
+                    })}
+                  </details>
                 </div>
               )}
               <Delayed blockers={card.blockers?.filter((x) => x.model === l.model) || []} />
@@ -523,7 +528,15 @@ export function Issue({
           </div>
         </details>
       )}
-      {(exchange || pictures.ids.length > 0 || lines.some((x) => x.condition?.trim())) && pictures.field}
+      {conditions.length > 0 && (
+        <Notice>
+          {exchange
+            ? 'Отдельно сфотографируй новую вещь. Выбери её кадр в разделе «Комплектность и состояние».'
+            : 'Сфотографируй каждую вещь с замечанием. В разделе «Комплектность и состояние» выбери для каждой свой кадр.'}
+        </Notice>
+      )}
+      {(exchange || pictures.ids.length > 0 || pictures.uploading || conditions.length > 0) &&
+        pictures.field}
       {changed.length > 0 && (
         <div className="subcard stack compact">
           <strong>Изменения</strong>

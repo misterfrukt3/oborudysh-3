@@ -796,7 +796,14 @@ function GearForm({
                   </Button>
                 )}
               </div>
-              <Compatibility collapsible models={models} d={d} change={add} patch={patch} />
+              <Compatibility
+                collapsible
+                models={models}
+                d={d}
+                ownReview={original?.ownReview ?? server.ownReview}
+                change={add}
+                patch={patch}
+              />
             </div>
             <div className="panel stack gear-basket-time" aria-busy={query.pending}>
               <div className="row">

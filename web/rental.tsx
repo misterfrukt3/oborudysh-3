@@ -23,7 +23,11 @@ function Amendment({ number }: { number: number }) {
     return (
       <div className="narrow stack">
         <PageTitle title="Изменить заявку" back />
-        <Notice>Редактирование недоступно. Проверь актуальный статус.</Notice>
+        <Notice>
+          {q.data.status === 'correction' && q.data.next
+            ? q.data.next
+            : 'Редактирование недоступно. Проверь актуальный статус.'}
+        </Notice>
       </div>
     )
   initial.current ??= q.data

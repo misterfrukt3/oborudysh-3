@@ -188,12 +188,13 @@ def sticker_number(value):
     return value
 
 
-def validate_selection(c, row, b, photos):
+def validate_selection(c, row, b):
     entries = b.get("units")
     if not isinstance(entries, list) or not entries or len(entries) > 1000:
         bad("Отметь фактически выдаваемые номера.")
     chosen = {}
     selected = set()
+    pictures = set()
     for entry in entries:
         only(entry, "id", "number", "model", "left", "condition", "photo")
         selected.add(nth(entry.get("model")))
@@ -215,9 +216,13 @@ def validate_selection(c, row, b, photos):
             )
         condition = text(entry.get("condition", ""))
         picture = entry.get("photo")
-        if condition and nth(picture) not in photos:
-            bad("Для изменения состояния приложи снимок этой вещи.")
-        if picture is not None and not condition:
+        if condition:
+            if picture is None:
+                bad("Для изменения состояния приложи снимок этой вещи.")
+            if nth(picture) in pictures:
+                bad("Для каждой вещи с замечанием нужен отдельный снимок.")
+            pictures.add(picture)
+        elif picture is not None:
             bad("Добавь описание состояния.")
         name = inventory[mid]["name"]
         chosen[uid] = {
@@ -237,9 +242,7 @@ def validate_selection(c, row, b, photos):
                 "photos": [picture] if condition else [],
             },
         }
-    if {p for item in chosen.values() for p in item["details"]["photos"]} != set(photos):
-        bad("Укажи, к какой вещи относится снимок.")
-    return list(chosen.values())
+    return list(chosen.values()), pictures
 
 
 def shortage(c, row, proposed, *, planned=False):
@@ -298,33 +301,28 @@ def issue(c, row, b):
     held = holds(c, row["id"])
     note = text(b.get("note", ""))
     damage = text(b.get("damage", ""))
+    holding = None
+    receiving = 0
     if exchange:
         location = text(b.get("location", ""), 120, required=bool(damage))
         old = next((h for h in held if h["unit_id"] == nth(b.get("old"))), None)
         if not old:
             conflict("Сверь номер заменяемой вещи.")
-        pictures = media.selected(c, row, b, action, 2 if damage else 1, holding=old["id"])
+        holding = old["id"]
+        receiving = 2 if damage else 1
         if c.one("SELECT 1 FROM work_cases WHERE holding_id=? AND resolved IS NULL", old["id"]):
             conflict("По этому номеру уже открыта проверка.")
         held.remove(old)
-        # Снимки обмена подтверждают приём, остальные кадры разрешены для новой вещи.
-        outgoing = (
-            {
-                x.get("photo")
-                for x in b.get("units", [])
-                if isinstance(x, dict) and type(x.get("photo")) is int
-            }
-            if isinstance(b.get("units"), list)
-            else set()
-        )
-        if len(set(pictures) - outgoing) < (2 if damage else 1):
-            bad("Для старой вещи нужны отдельные снимки.")
-        chosen = validate_selection(c, row, b, list(set(pictures) & outgoing))
-        if len(chosen) != 1:
-            bad("За одну операцию можно заменить только одну вещь.")
-    else:
-        pictures = media.selected(c, row, b, action, 0)
-        chosen = validate_selection(c, row, b, pictures)
+    chosen, outgoing = validate_selection(c, row, b)
+    if exchange and len(chosen) != 1:
+        bad("За одну операцию можно заменить только одну вещь.")
+    # В каждом замечании уникальный кадр. Общий план и повреждение старой
+    # вещи при обмене требуют дополнительных, не занятых выдачей снимков.
+    pictures = media.selected(c, row, b, action, receiving + len(outgoing), holding=holding)
+    if not outgoing.issubset(pictures):
+        bad("Для изменения состояния приложи снимок этой вещи.")
+    if not exchange and len(pictures) != len(outgoing):
+        bad("Укажи, к какой вещи относится снимок.")
     after = items_of(held + chosen)
     if action == "issue" and shortage(c, row, after):
         conflict("Модель задерживается. Сначала предложи замену получателю и дождись его ответа.")
@@ -368,6 +366,7 @@ def issue(c, row, b):
     msg = (
         f"{row['title']} · {row['org']}. {person(c, c.uid)}, {when(c.now)}. "
         + ("Выдано " if not exchange else "Заменено ")
+        + f"{len(chosen)} шт. · "
         + detail["summary"]
         + "."
     )
@@ -397,6 +396,8 @@ def receive(c, row, b):
         # The original issue is included in the event, even when its kind changes.
         if "number" in issue_data:
             sticker_number(issue_data["number"])
+        if "photo" in issue_data and issue_data.get("kind") != "damage":
+            bad("Крупный план укажи только у повреждённой вещи.")
         unit = nth(issue_data.get("unit"))
         if unit in affected or unit in received:
             bad("Выбери один результат проверки для каждой вещи.")
@@ -408,9 +409,9 @@ def receive(c, row, b):
     submitted = media.evidence(c, row) if self_drop else []
     selected_damage = [p for p in problems if p.get("kind") == "damage"]
     pics = media.selected(c, row, b, "receive", int(not self_drop) + len(selected_damage))
-    closeups = {nth(p.get("photo")) for p in selected_damage}
-    if len(closeups) != len(selected_damage) or not closeups <= set(pics):
-        bad("Привяжи крупный план к каждой повреждённой вещи.")
+    closeups = {p["photo"] for p in selected_damage if type(p.get("photo")) is int}
+    if len(closeups) != len(selected_damage) or not closeups.issubset(pics):
+        bad("Для каждой повреждённой вещи выбери отдельный крупный план.")
     details = {
         "note": text(b.get("note", "")),
         "cases": [],
@@ -449,6 +450,8 @@ def receive(c, row, b):
         changes.update(submitted_at=None)
         changes["data"]["submittedVersion"] = None
     msg = f"{person(c, c.uid)}, {when(c.now)}. " + details["summary"]
+    if remaining:
+        msg += f" Верни до {when(row['ends'])}."
     if final == "closed":
         msg += " Заявка закрыта."
     elif final == "problem" or problems:

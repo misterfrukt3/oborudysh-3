@@ -119,7 +119,11 @@ function VisitStatus({ row: r }: { row: Brief }) {
   else if (r.urgent && r.status === 'approved')
     label = r.kind === 'equipment' ? 'Время выдачи прошло' : 'Время брони прошло'
   else if (r.status === 'correction' && r.due)
-    label = r.urgent ? 'Срок доработки истёк' : 'До ' + time(r.due) + ' мск'
+    label = r.urgent
+      ? r.kind !== 'equipment' && r.when === r.start
+        ? 'Правки закрыты'
+        : 'Срок доработки истёк'
+      : 'До ' + time(r.when) + ' мск'
   else if (r.label === 'Ожидает согласования') label = 'На проверке'
   const tone = issue ? 'issue' : change ? 'change' : agreed ? 'agreed' : 'normal'
   return (
@@ -145,7 +149,12 @@ export function CompactBooking({
   const chat = r.mine && !r.closed
   // The home tile already shows the correction deadline as its main time and badge.
   // Keep actual appointments together, including any slot still awaiting assignment.
-  const deadline = overview && r.status === 'correction' && !!r.due && at === r.due
+  const deadline =
+    overview &&
+    r.status === 'correction' &&
+    !!r.due &&
+    at === r.due &&
+    (r.kind === 'equipment' || at !== r.start)
   const visits = r.opener || r.receiver || (!overview && r.status === 'approved') ? shownVisits(r) : []
   const warning =
     !r.closed &&

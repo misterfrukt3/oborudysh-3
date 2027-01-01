@@ -24,7 +24,18 @@ from aiogram import Bot
 from tools import gateway_recovery
 from tools.telegram_cli import read_token
 
-from . import access, auth, bot_exchange, bot_ops, bot_queue, directory, schedule, sheets
+from . import (
+    access,
+    auth,
+    bot_exchange,
+    bot_ops,
+    bot_queue,
+    channel_cleanup,
+    channel_routes,
+    directory,
+    schedule,
+    sheets,
+)
 from .common import ROOT
 from .http import STORE, create_app, worker
 from .sheets_http import read_private
@@ -53,6 +64,7 @@ def parse(cfg, client=None):
         "origin",
         "port",
         "work",
+        "work_channels",
         "history",
         "media",
     }:
@@ -75,6 +87,11 @@ def parse(cfg, client=None):
         or url.startswith("https://127.")
     ):
         raise ValueError
+    choices = cfg.get("work_channels", [])
+    if not isinstance(choices, list) or any(
+        not isinstance(entry, dict) or set(entry) != {"id", "name"} for entry in choices
+    ):
+        raise ValueError
     links = bot_queue.Links(
         cfg.get("bot_id"),
         cfg.get("work"),
@@ -82,6 +99,7 @@ def parse(cfg, client=None):
         cfg.get("media"),
         bool(client and client.directory_enabled),
         bool(client and client.reports_enabled),
+        tuple((entry["id"], entry["name"]) for entry in choices),
     )
     return Settings(name, url, port, links)
 
@@ -121,6 +139,7 @@ def check_binding(c, links):
             )
         ):
             raise ValueError
+    channel_routes.resolve(c.db, links)
     return bool(marker)
 
 
@@ -309,20 +328,16 @@ async def preflight(bot, config):
             or (await bot.get_webhook_info()).url
         ):
             raise ValueError
-        for channel in (config.links.work, config.links.history, config.links.media):
-            if channel is None:
-                continue
-            info = await bot.get_chat(channel)
-            if (
-                info.id != channel
-                or info.type != "channel"
-                or info.username
-                or getattr(info, "active_usernames", None)
-            ):
-                raise ValueError
-            membership = await bot.get_chat_member(chat_id=channel, user_id=me.id)
-            if not getattr(membership, "can_post_messages", False):
-                raise ValueError
+        for channel in dict.fromkeys(
+            (
+                config.links.work,
+                config.links.history,
+                config.links.media,
+                *dict(config.links.work_channels),
+            )
+        ):
+            if channel is not None:
+                await channel_routes.check(bot, me.id, channel)
         # Probe without changing the saved offset or consuming the batch.
         await bot.get_updates(timeout=0, allowed_updates=["message", "callback_query", "channel_post"])
 
@@ -339,6 +354,7 @@ def check_routes(path, links):
         binding = db.execute("SELECT bot_id,work,history,media FROM connected_instance").fetchone()
         if binding and binding != (links.bot_id, links.work, links.history, links.media):
             raise ValueError
+        channel_routes.resolve(db, links)
 
 
 async def serve(path, config, client, bot):
@@ -386,6 +402,7 @@ async def serve_bound(path, config, client, bot):
                 adapter.services(),
                 worker(store),
                 bot_exchange.run(store, client, g),
+                channel_cleanup.run(store, g),
             )
         ]
         print(f"Слушаю на 127.0.0.1:{config.port}. Для остановки нажми Ctrl+C.", flush=True)
