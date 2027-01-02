@@ -1,3 +1,4 @@
+import { Replacement, type useCartReplacement } from './gearReplacement'
 import { modelPhoto } from './modelPhoto'
 import { useQuantityMotion } from './rentalMotion227'
 import { accessoryReview, cameraMarks } from './own'
@@ -21,6 +22,7 @@ import { TextField, useFilter } from './fields'
 import { asError, preview } from './api'
 import { firstCell, ReviewPeriod, usePlanning } from './planning'
 import { GearPeriod, validGearPeriod, useGearCalendar } from './gearPeriod'
+import './packageContents.css'
 import {
   type Cart,
   type Items,
@@ -28,6 +30,7 @@ import {
   type Kit,
   type GearPlan,
   type Period,
+  packageText,
   period,
   qty,
 } from './bookingTypes'
@@ -137,16 +140,12 @@ export function Quantity({
   )
 }
 function PackageContents({ model, count }: { model: Model; count: number }) {
-  if (!/\bamaran\s+pt4c\b/i.test(model.name + ' ' + model.full)) return null
+  const parts = model.packageParts
+  if (!parts?.length) return null
   return (
-    <small>
-      В комплекте две световые трубки и одна длинная сумка.
-      {count > 1 && (
-        <>
-          {' '}
-          Всего трубок — {count * 2}, сумок — {count}.
-        </>
-      )}
+    <small className="gear-contents" aria-live="polite" aria-atomic="true">
+      <span>В комплекте · {packageText(parts)}</span>
+      {count > 1 && <span>Всего · {packageText(parts, count)}</span>}
     </small>
   )
 }
@@ -159,10 +158,12 @@ export function Availability({
   model: m,
   timed,
   asked = 0,
+  separateContents = false,
 }: {
   model: Model
   timed: boolean
   asked?: number
+  separateContents?: boolean
 }) {
   const available = m.allowed ? m.available : 0
   const low = asked > available
@@ -184,7 +185,7 @@ export function Availability({
           Нужно {asked} · доступно {available}
         </small>
       )}
-      <PackageContents model={m} count={asked} />
+      {!separateContents && <PackageContents model={m} count={asked} />}
     </div>
   )
 }
@@ -195,6 +196,7 @@ export function CartList({
   open,
   shortage,
   stockHint,
+  replacement,
   small = false,
 }: {
   d: Cart
@@ -203,6 +205,7 @@ export function CartList({
   open?: (m: Model) => void
   shortage?: (m: Model, n: number) => void
   stockHint?: string
+  replacement?: ReturnType<typeof useCartReplacement>
   small?: boolean
 }) {
   const timed = validGearPeriod(d)
@@ -231,7 +234,7 @@ export function CartList({
             {stockHint ? (
               <small role="status">{stockHint}</small>
             ) : (
-              <Availability model={m} timed={timed} asked={q} />
+              <Availability model={m} timed={timed} asked={q} separateContents />
             )}
             <Quantity
               disabled={!!stockHint}
@@ -244,6 +247,18 @@ export function CartList({
               <button type="button" className="round" aria-label={'Удалить · ' + m.name} onClick={remove}>
                 <Trash2 size={16} />
               </button>
+            )}
+            <PackageContents model={m} count={q} />
+            {replacement && !stockHint && q > capacity(m) && (
+              <Replacement
+                model={m}
+                id={k}
+                items={d.items}
+                models={models}
+                missing={q - capacity(m)}
+                disabled={replacement.checking}
+                choose={(target, count) => void replacement.replace(m, target, count)}
+              />
             )}
           </div>
         )
@@ -867,16 +882,6 @@ function KitPreview({
         const available = capacity(m)
         const remaining = Math.max(0, available - before)
         const missing = Math.max(0, part - remaining)
-        const substitutes = missing
-          ? models.filter((alt) => {
-              if (String(alt.id) === id || capacity(alt) <= (full[alt.id] || 0)) return false
-              if (!m) return true
-              if (m.category !== alt.category || m.kind !== alt.kind) return false
-              if (m.kind === 'lens') return !!m.mount && m.mount === alt.mount
-              if (m.kind === 'battery') return !!m.battery && m.battery === alt.battery
-              return true
-            })
-          : []
         return (
           <div key={id} className="gear-line" data-short={total > available}>
             <div className="stack tight">
@@ -916,34 +921,20 @@ function KitPreview({
                       Убрать из копии
                     </Button>
                   )}
-                  {missing > 0 &&
-                    (substitutes.length ? (
-                      <label className="field">
-                        <span>Подобрать замену · {missing} шт.</span>
-                        <select
-                          aria-label={'Замена · ' + (m?.name || id)}
-                          value=""
-                          disabled={checking}
-                          onChange={(e) => {
-                            const alt = modelFor(e.target.value)
-                            if (!alt) return
-                            const moved = Math.min(missing, capacity(alt) - (full[alt.id] || 0))
-                            const next = withAmount(draft, id, part - moved)
-                            setDraft(withAmount(next, String(alt.id), (draft[alt.id] || 0) + moved))
-                          }}
-                        >
-                          <option value="">Выбери другую модель</option>
-                          {substitutes.map((alt) => (
-                            <option key={alt.id} value={alt.id}>
-                              {alt.name} · заменить {Math.min(missing, capacity(alt) - (full[alt.id] || 0))}{' '}
-                              шт.
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ) : (
-                      <small>Подходящей свободной замены нет. Можно выбрать другую модель вручную.</small>
-                    ))}
+                  {missing > 0 && (
+                    <Replacement
+                      model={m}
+                      id={id}
+                      missing={missing}
+                      models={models}
+                      items={full}
+                      disabled={checking || pending}
+                      choose={(alt, moved) => {
+                        const next = withAmount(draft, id, part - moved)
+                        setDraft(withAmount(next, String(alt.id), (draft[alt.id] || 0) + moved))
+                      }}
+                    />
+                  )}
                 </>
               )}
             </div>

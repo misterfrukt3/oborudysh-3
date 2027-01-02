@@ -148,7 +148,7 @@ async function memberFlow() {
   await dlg.getByLabel('Название набора').fill('Личный комплект')
   await dlg.getByLabel('Добавить модель').selectOption('8')
   await button(dlg, 'Увеличить · amaran PT4c').click()
-  await dlg.getByText(/Всего трубок — 4, сумок — 2/).waitFor()
+  await dlg.getByText('Всего · Световая трубка × 4, Длинная сумка × 2', { exact: true }).waitFor()
   assert.equal(await dlg.getByRole('checkbox').count(), 0)
   await fit(p)
   const saved = await sent(p, 'Сохранить')

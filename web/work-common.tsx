@@ -96,7 +96,7 @@ export type Blocker = {
   ready: string
 }
 export type Place = { place: string; instruction: string }
-export type Config = { places: Place[]; maximum: number; version: number }
+export type Config = { places: Place[]; maximum: number; version: number; retentionMonths: number }
 export type Log = {
   id: number
   event: string

@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Оборудыш · API пилота",
-    "version": "3.0.0-pilot.20",
+    "version": "3.0.0-pilot.21",
     "description": "JSON API локального пилота и отдельного тестового шлюза. Запросы без строки параметров. Модели показывают общие поля. Набор обязательных полей для конкретного действия определяет сервер. Ответы зависят от прав и состояния объекта.",
-    "x-storage-schema": 30
+    "x-storage-schema": 33
   },
   "servers": [
     {
@@ -566,6 +566,10 @@
           "canDelete": {
             "type": "boolean"
           },
+          "hasTelegramPhoto": {
+            "type": "boolean",
+            "description": "Только в карточке подтверждённого участника для администратора."
+          },
           "sync": {
             "anyOf": [
               {
@@ -600,6 +604,25 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Data"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ParticipantPhoto": {
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^data:image/jpeg;base64,"
               },
               {
                 "type": "null"
@@ -2762,6 +2785,48 @@
           }
         }
       },
+      "ModelParts": {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+          "type": "object",
+          "required": [
+            "name",
+            "quantity"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "quantity": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999
+            }
+          }
+        },
+        "description": "Состав одной неделимой единицы. Суммарная запись до 500 знаков UTF-16. Пустой массив снимает состав, пропуск сохраняет прежний."
+      },
+      "RegistryModel": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "packageParts": {
+            "$ref": "#/components/schemas/ModelParts"
+          }
+        }
+      },
       "Registry": {
         "type": "object",
         "properties": {
@@ -2780,7 +2845,61 @@
           "models": {
             "type": "array",
             "items": {
+              "$ref": "#/components/schemas/RegistryModel"
+            }
+          }
+        }
+      },
+      "ModelDetail": {
+        "type": "object",
+        "required": [
+          "model",
+          "units"
+        ],
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/RegistryModel"
+          },
+          "units": {
+            "type": "array",
+            "items": {
               "type": "object"
+            }
+          }
+        }
+      },
+      "ModelCreate": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "packageParts": {
+                "$ref": "#/components/schemas/ModelParts"
+              }
+            }
+          }
+        }
+      },
+      "ModelUpdate": {
+        "type": "object",
+        "required": [
+          "version",
+          "data"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "packageParts": {
+                "$ref": "#/components/schemas/ModelParts"
+              }
             }
           }
         }
@@ -3058,6 +3177,11 @@
               "object",
               "null"
             ]
+          },
+          "studioVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "При копировании из открытой брони студии передай её текущую версию вместе с data.linked."
           }
         }
       },
@@ -3407,6 +3531,105 @@
           }
         }
       },
+      "RoomPhotoState": {
+        "type": "object",
+        "required": [
+          "version",
+          "available"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "available": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RentalRules": {
+        "type": "object",
+        "required": [
+          "data",
+          "photos"
+        ],
+        "properties": {
+          "data": {
+            "type": "object"
+          },
+          "blocked": {
+            "type": "object"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "active": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "version": {
+            "type": "integer"
+          },
+          "photos": {
+            "type": "object",
+            "required": [
+              "626",
+              "628"
+            ],
+            "properties": {
+              "626": {
+                "$ref": "#/components/schemas/RoomPhotoState"
+              },
+              "628": {
+                "$ref": "#/components/schemas/RoomPhotoState"
+              }
+            }
+          }
+        }
+      },
+      "StudioPhoto": {
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "type": "string",
+            "pattern": "^data:image/jpeg;base64,"
+          }
+        }
+      },
+      "StudioPhotoUpdate": {
+        "type": "object",
+        "required": [
+          "version",
+          "image"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^data:image/(jpeg|png);base64,",
+                "maxLength": 1900000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Фото помещения. null удаляет опубликованное фото только этой студии."
+          }
+        }
+      },
       "StudioBlock": {
         "type": "object",
         "properties": {
@@ -3504,6 +3727,9 @@
           },
           "total": {
             "type": "integer"
+          },
+          "packageParts": {
+            "$ref": "#/components/schemas/ModelParts"
           },
           "available": {
             "type": "integer"
@@ -3686,6 +3912,14 @@
               },
               "error": {
                 "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "opensAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Точный момент открытия подачи при TOO_EARLY."
               },
               "fields": {
                 "type": "object"
@@ -4061,6 +4295,36 @@
         "required": [
           "version",
           "maximum",
+          "places",
+          "retentionMonths"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "maximum": {
+            "type": "integer"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "retentionMonths": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120,
+            "default": 12,
+            "description": "Срок хранения фото каждой сдачи в календарных месяцах по Москве. Нерешённые случаи защищены."
+          }
+        }
+      },
+      "WorkSettingsUpdate": {
+        "type": "object",
+        "required": [
+          "version",
+          "maximum",
           "places"
         ],
         "properties": {
@@ -4075,6 +4339,17 @@
             "items": {
               "type": "object"
             }
+          },
+          "retentionMonths": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120,
+            "default": 12,
+            "description": "Срок хранения фото каждой сдачи в календарных месяцах по Москве. Нерешённые случаи защищены."
+          },
+          "confirmShortening": {
+            "type": "boolean",
+            "description": "Значение true обязательно при сокращении срока."
           }
         }
       },
@@ -5014,6 +5289,10 @@
           },
           "canDelete": {
             "type": "boolean"
+          },
+          "hasTelegramPhoto": {
+            "type": "boolean",
+            "description": "Только в карточке подтверждённого участника для администратора."
           },
           "sync": {
             "anyOf": [
@@ -6587,6 +6866,83 @@
         }
       }
     },
+    "/people/{id}/photo/{version}": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "operationId": "get_people_id_photo_version",
+        "summary": "Фотография участника из Telegram",
+        "description": "Администратор или старший. Используй версию открытой карточки. Если загрузка недоступна, image равно null. Исходная ссылка не возвращается.",
+        "x-access": "Администратор или старший",
+        "x-idempotency": "none",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999999999999999
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParticipantPhoto"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
     "/people/{id}/actions": {
       "post": {
         "tags": [
@@ -7642,7 +7998,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Projection"
+                  "$ref": "#/components/schemas/ModelDetail"
                 }
               }
             },
@@ -7767,7 +8123,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VersionData"
+                "$ref": "#/components/schemas/ModelUpdate"
               }
             }
           }
@@ -8160,7 +8516,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewRecord"
+                "$ref": "#/components/schemas/ModelCreate"
               }
             }
           }
@@ -9278,7 +9634,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Projection"
+                  "$ref": "#/components/schemas/RentalRules"
                 }
               }
             },
@@ -9558,7 +9914,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Projection"
+                  "$ref": "#/components/schemas/RentalRules"
                 }
               }
             },
@@ -9594,6 +9950,181 @@
           },
           "503": {
             "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/rental/studios/{studio}/photo/{version}": {
+      "get": {
+        "tags": [
+          "rental"
+        ],
+        "operationId": "get_rental_studios_studio_photo_version",
+        "summary": "Фотография студии",
+        "description": "Подтверждённый участник.",
+        "x-access": "Подтверждённый участник",
+        "x-idempotency": "none",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "studio",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "626",
+                "628"
+              ]
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioPhoto"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/rental/studios/{studio}/photo": {
+      "put": {
+        "tags": [
+          "rental"
+        ],
+        "operationId": "put_rental_studios_studio_photo",
+        "summary": "Обновить или удалить фотографию студии",
+        "description": "Старший администратор.",
+        "x-access": "Старший администратор",
+        "x-idempotency": "receipt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "studio",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "626",
+                "628"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [
+          {
+            "cookie": [],
+            "csrf": []
+          },
+          {
+            "memory": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudioPhotoUpdate"
+              }
+            }
           }
         }
       }
@@ -9729,7 +10260,7 @@
         ],
         "operationId": "post_planning",
         "summary": "Рассчитать доступность или запросить список своих броней",
-        "description": "Подтверждённый участник. Для техники view выбирает catalog, cart или kits. Параметры page, q и category доступны только в catalog без model. Для личного списка передай view=mine с фильтрами и курсором. В расчёте проверяй поля error и fields даже при HTTP 200. Резерв не создаётся. Вычисление без ключа операции и сохранения квитанции.",
+        "description": "Подтверждённый участник. Для техники view выбирает catalog, cart или kits. При нехватке в cart models включает доступные замены. Параметры page, q и category доступны только в catalog без model. Для личного списка передай view=mine с фильтрами и курсором. В расчёте проверяй поля error и fields даже при HTTP 200. Резерв не создаётся. Вычисление без ключа операции и сохранения квитанции.",
         "x-access": "Подтверждённый участник",
         "x-idempotency": "none",
         "parameters": [
@@ -10179,7 +10710,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WorkSettings"
+                "$ref": "#/components/schemas/WorkSettingsUpdate"
               }
             }
           }

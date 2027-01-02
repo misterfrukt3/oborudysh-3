@@ -22,7 +22,7 @@ from aiogram.types import (
 )
 from aiogram.types.input_file import BufferedInputFile
 
-from . import access, bot_commands, bot_links, reports_channel, reports_delivery, tasks
+from . import access, bot_commands, bot_links, reports_channel, reports_delivery, tasks, work_retention
 from . import bot_queue as queue
 from .booking_core import current_notice, name
 from .common import Problem, packed, units
@@ -220,6 +220,8 @@ def render_history(c, row, data):
         lines.append("Команда недоступна")
     output = {"route": f"booking/{n}"}
     if "photo" in ev:
+        if work_retention.expired(c, n, ev["photo"]):
+            return None
         photo = c.one(
             """SELECT * FROM work_photos WHERE id=? AND booking_id=? AND attached IS NOT NULL""",
             ev["photo"],

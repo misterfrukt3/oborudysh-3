@@ -34,6 +34,7 @@ import {
 
 import { Durations, minute, type ClockWindow } from './clockInput'
 import { RoomNumber } from './roomNumber'
+import { StudioPhoto, type StudioPhotos } from './studioPhoto'
 import { CalendarViewport, rentalEffect } from './rentalMotion227'
 import './studios227.css'
 
@@ -675,7 +676,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
   const savedWeek = useRef(new Map<string, string>())
   const calendar = useRef<HTMLDivElement>(null)
   const calendarFocus = useRef<WeekMove | undefined>(undefined)
-  const cfg = useLoad<PolicyResponse>('/rental/policy', b.revision)
+  const cfg = useLoad<PolicyResponse & StudioPhotos>('/rental/policy', b.revision)
   const [error, warn] = useState(''),
     [errors, setErrors] = useState<Record<string, string>>({})
   const selecting = useRef(false)
@@ -867,6 +868,7 @@ export default function Studios({ original, stale }: { original?: Booking; stale
     )
   const startError = plan.fields.start || errors.start
   const endError = plan.fields.end || errors.end
+  const photo = cfg.data.photos?.[d.kind]
   const editTime = () => {
     when(false)
     if (startError || endError) focusField(startError ? 'start' : 'end')
@@ -1148,37 +1150,42 @@ export default function Studios({ original, stale }: { original?: Booking; stale
             </div>
             {fields}
             <section className="studio-info panel stack">
-              {pause && !rule.location && !rule.equipment && !rule.instructions ? (
-                <Button kind="plain" onClick={() => go('rules')}>
-                  Правила студии
-                </Button>
-              ) : (
+              {(!pause || rule.location || rule.equipment || rule.instructions || photo?.available) && (
                 <>
                   <div className="row">
                     <h2>О студии</h2>
                     <small>6-й этаж · ауд. {d.kind}</small>
                   </div>
-                  <StudioArt room={d.kind} />
-                  <details>
-                    <summary>
-                      Как пройти и что есть в студии
-                      <ChevronDown />
-                    </summary>
-                    <p>{rule.location}</p>
-                    <p>{rule.equipment}</p>
-                  </details>
-                  <details>
-                    <summary>
-                      Правила студии
-                      <ChevronDown />
-                    </summary>
-                    <h3>Как завершить съёмку</h3>
-                    <p>{rule.instructions}</p>
-                    <Button kind="plain" onClick={() => go('rules')}>
-                      Все правила
-                    </Button>
-                  </details>
+                  <StudioPhoto room={d.kind} info={photo} />
+                  <StudioArt room={d.kind} key={d.kind} />
                 </>
+              )}
+              {(rule.location || rule.equipment) && (
+                <details>
+                  <summary>
+                    Как пройти и что есть в студии
+                    <ChevronDown />
+                  </summary>
+                  {rule.location && <p>{rule.location}</p>}
+                  {rule.equipment && <p>{rule.equipment}</p>}
+                </details>
+              )}
+              {rule.instructions ? (
+                <details>
+                  <summary>
+                    Правила студии
+                    <ChevronDown />
+                  </summary>
+                  <h3>Как завершить съёмку</h3>
+                  <p>{rule.instructions}</p>
+                  <Button kind="plain" onClick={() => go('rules')}>
+                    Все правила
+                  </Button>
+                </details>
+              ) : (
+                <Button kind="plain" onClick={() => go('rules')}>
+                  Правила студии
+                </Button>
               )}
             </section>
             <div className="panel stack studio-calendar">

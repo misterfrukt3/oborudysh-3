@@ -66,6 +66,10 @@ function ob3_run_foundation_tests() {
 function ob3_run_rental_tests() {
   node tests/rental-ui.mjs
   .venv/bin/python -m tools.browser_suite kits-ui
+  .venv/bin/python -m tools.browser_suite model-contents-ui
+  .venv/bin/python -m tools.browser_suite cart-alternatives-ui
+  .venv/bin/python -m tools.browser_suite studio-early-ui
+  .venv/bin/python -m tools.browser_suite pilot-photos
   .venv/bin/python -m tools.browser_suite kit-refresh-ui
   .venv/bin/python -m tools.browser_suite own-ui
   .venv/bin/python -m tools.browser_suite clock-ui
@@ -97,6 +101,7 @@ function ob3_run_operations_tests() {
   node tests/work-ui.mjs
   node tests/work-motion-ui.mjs
   .venv/bin/python -m tools.browser_suite work-settings-ui
+  .venv/bin/python -m tools.browser_suite work-retention-ui
   .venv/bin/python -m tools.browser_suite work-exchange-ui
   .venv/bin/python -m tools.browser_suite photos-policy-ui
   node tests/handoff-ui.mjs

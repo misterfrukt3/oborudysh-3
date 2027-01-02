@@ -7,7 +7,7 @@ import json
 import struct
 import zlib
 
-from . import access, stock
+from . import access, stock, work_retention
 from .common import bad, conflict, hidden, iso, only, packed, require_version
 from .work_common import allowed, holds, ids, items_of, nth, text
 
@@ -100,13 +100,27 @@ def raise_invalid(exc):
 
 def config(c):
     row = c.one("SELECT * FROM work_config WHERE id=1")
-    return {"version": row["version"], "maximum": row["maximum"], "places": json.loads(row["places"])}
+    return {
+        "version": row["version"],
+        "maximum": row["maximum"],
+        "places": json.loads(row["places"]),
+        "retentionMonths": work_retention.months(c),
+    }
 
 
 def configure(c, b):
     access.allow(c, "senior")
-    only(b, "version", "places", "maximum")
-    require_version(b, config(c)["version"])
+    only(b, "version", "places", "maximum", "retentionMonths", "confirmShortening")
+    current = config(c)
+    require_version(b, current["version"])
+    previous = current["retentionMonths"]
+    # Клиент предыдущего выпуска может обновить места, не меняя срок хранения.
+    months = b.get("retentionMonths", previous)
+    confirm = b.get("confirmShortening", False)
+    if type(months) is not int or not 1 <= months <= 120:
+        bad("Срок хранения фото — от 1 до 120 целых месяцев.")
+    if type(confirm) is not bool or (months < previous and not confirm):
+        bad("Подтверди сокращение срока для новых и уже принятых сдач.")
     places = b.get("places")
     limit = nth(b.get("maximum"))
     if limit > 10 or not isinstance(places, list) or not 1 <= len(places) <= 25:
@@ -125,7 +139,11 @@ def configure(c, b):
     c.sql(
         "UPDATE work_config SET places=?,maximum=?,version=version+1 WHERE id=1", packed(cleaned), limit
     )
-    c.audit(None, "Изменены условия самостоятельной сдачи", {"places": cleaned, "maximum": limit})
+    details = {"places": cleaned, "maximum": limit}
+    if months != previous:
+        c.sql("UPDATE work_retention SET months=? WHERE id=1", months)
+        details.update(previousRetentionMonths=previous, retentionMonths=months)
+    c.audit(None, "Изменены условия самостоятельной сдачи", details)
     return {"version": b["version"] + 1}
 
 
@@ -263,6 +281,8 @@ def photo(c, row, num):
         if p["owner"] != c.uid:
             hidden()
         allowed(c, row, p["purpose"])
+    elif work_retention.expired(c, row["id"], num):
+        hidden()
     elif not access.rights(c)["admin"]:
         if c.uid != row["user_id"] or p["purpose"] not in ("submit", "issue", "extra", "exchange"):
             hidden()
@@ -333,13 +353,4 @@ def evidence(c, row):
 
 
 def tick(c):
-    # Идентификаторы и факты передачи сохраняем. Срок очистки не должен затронуть открытую проблему.
-    c.sql(
-        """DELETE FROM work_photos WHERE (attached IS NULL AND added<=?)
-         OR (attached IS NOT NULL AND added<=? AND booking_id IN (
-          SELECT b.id FROM bookings b WHERE b.closed_at IS NOT NULL AND NOT EXISTS
-          (SELECT 1 FROM work_cases p LEFT JOIN work_cases sibling ON sibling.id=p.related
-             WHERE p.booking_id=b.id AND (p.resolved IS NULL OR (sibling.id IS NOT NULL AND sibling.resolved IS NULL)))))""",
-        c.now - 7 * 86400,
-        c.now - YEAR,
-    )
+    work_retention.expire(c)

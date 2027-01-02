@@ -1,0 +1,20 @@
+.gear-contents > span {
+  display: block;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.gear-contents > span + span {
+  color: var(--ink);
+  font-weight: 650;
+}
+.gear-line > .gear-contents {
+  grid-column: 1 / -1;
+  margin-top: 5px;
+}
+/* The tile opens the full passport. Keep long contents from stretching the grid. */
+.gear-caption .gear-contents > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}

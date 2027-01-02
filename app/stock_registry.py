@@ -21,6 +21,7 @@ from .common import (
     packed,
     require_version,
     timestamp,
+    units,
 )
 from .stock_engine import (
     LEVEL_OPTIONS,
@@ -114,6 +115,44 @@ def validate_level(v):
     return v
 
 
+def package_parts(values):
+    """Public labels and counts per indivisible unit, never stock identifiers."""
+    if not isinstance(values, list) or len(values) > 20:
+        bad("В комплекте может быть до 20 разных позиций.")
+    result = []
+    seen = set()
+    for row in values:
+        only(row, "name", "quantity")
+        name = clean(text(row.get("name"), LIST_ITEM_LIMIT, required=True))
+        if not any(ch.isalnum() for ch in name) or not quantity(row.get("quantity")):
+            bad("Укажи название и количество от 1 до 999999 для каждой позиции комплекта.")
+        if name.casefold() in seen:
+            bad("Позиция указана дважды. Объедини количество в одной строке.")
+        seen.add(name.casefold())
+        result.append({"name": name, "quantity": row["quantity"]})
+    return result
+
+
+def package_text(parts):
+    # Existing issue/return checklists and historical snapshots use this text.
+    result = ", ".join(f"{part['name']} × {part['quantity']}" for part in parts)
+    if units(result) > 500:
+        bad("Сократи названия. Комплектация с количеством должна уместиться в 500 символов.")
+    return result
+
+
+def sample_counts(model):
+    # 005 also stored the two demo counts as search properties. A copied
+    # model must not inherit stale duplicates. Keep any custom properties.
+    if not model["packageParts"] or model["contents"] != "Две световые трубки и одна длинная сумка":
+        return {}
+    return {
+        label: count
+        for label, count in (("Световых трубок", "2"), ("Длинных сумок", "1"))
+        if model["specs"].get(label) == count
+    }
+
+
 def unique_name(c, table, value, exclude):
     if not fold(value):
         bad("В названии нужны буквы или цифры.")
@@ -177,6 +216,7 @@ def template(model=None):
             "description": "",
             "photo": "/art/equipment-other.svg",
             "contents": "",
+            "packageParts": [],
             "tags": [],
             "specs": {},
             "mount": "",
@@ -273,11 +313,37 @@ def edit_model(c, b, mid=None):
             conflict("Сначала восстанови модель из архива.")
     data = b.get("data")
     only(data, *template())
-    fields = model_fields({**template(old), **data})
+    previous = template(old)
+    values = {**previous, **data}
+    parts = package_parts(values["packageParts"])
+    changed = parts != previous["packageParts"]
+    if parts:
+        description = package_text(parts)
+        if "contents" in data and text(data["contents"]) not in ("", previous["contents"], description):
+            bad("Для неделимого комплекта измени позиции или отключи пересчёт состава.")
+        # A rename or other unrelated edit preserves the original 005 wording.
+        values["contents"] = description if changed else previous["contents"]
+    fields = model_fields(values)
+    if duplicates := sample_counts(previous):
+        specs = json.loads(fields["specs"])
+        if changed:
+            specs = {k: v for k, v in specs.items() if duplicates.get(k) != v}
+        else:
+            specs = {**duplicates, **specs}
+        fields["specs"] = old["specs"] if specs == previous["specs"] else packed(specs)
     get_category(c, fields["category_id"])
     unique_name(c, "models", fields["name"], mid or 0)
     if old:
         diff = {k: [old[k], v] for k, v in fields.items() if old[k] != v}
+        if changed and bool(parts) != bool(previous["packageParts"]):
+            diff["packageParts"] = [bool(previous["packageParts"]), bool(parts)]
+        elif changed and "contents" not in diff:
+            # A label can contain " × 2, " itself. Quote each label in the history
+            # so splitting one row into two is visible even if the plain text matches.
+            diff["contents"] = [
+                ", ".join(f"{packed(p['name'])} × {p['quantity']}" for p in rows)
+                for rows in (previous["packageParts"], parts)
+            ]
         if not diff:
             conflict("Данные модели не изменились.")
         if "numbered" in diff and c.one(
@@ -305,6 +371,16 @@ def edit_model(c, b, mid=None):
             *fields.values(),
         ).lastrowid
         model_log(c, mid, "Добавлена модель")
+    if changed:
+        if parts:
+            c.sql(
+                """INSERT INTO model_contents(model_id,parts) VALUES(?,?)
+                ON CONFLICT(model_id) DO UPDATE SET parts=excluded.parts""",
+                mid,
+                packed(parts),
+            )
+        else:
+            c.sql("DELETE FROM model_contents WHERE model_id=?", mid)
     return {"number": mid, "version": old["version"] + 1 if old else 1}
 
 
@@ -542,6 +618,8 @@ def inventory(c, mid=None):
     items = []
     for row in rows:
         item = base_model(row)
+        for label in sample_counts(item):
+            del item["specs"][label]
         active = active_blocks(current, row)
         available = stock_intervals(row, events, c.now, c.now + 1, active)[0]["available"]
         units = all_units[row["id"]]

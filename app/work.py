@@ -2,7 +2,7 @@
 
 import json
 
-from . import access, schedule, stock
+from . import access, schedule, stock, work_retention
 from . import booking_core as core
 from . import work_cases as cases
 from . import work_equipment as equipment
@@ -420,10 +420,7 @@ def detail(c, row):
         if r["kind"] == "incomplete":
             line["complete"] = bool(r["completed"])
         result["issues"].append(line)
-    attached = {
-        p["id"]
-        for p in c.all("SELECT id FROM work_photos WHERE booking_id=? AND attached IS NOT NULL", num)
-    }
+    attached = work_retention.visible(c, num)
     for event in c.all(
         """SELECT e.*,r.state,u.profile,u.first_name FROM work_events e
                          LEFT JOIN work_reviews r USING(booking_id,version)

@@ -37,9 +37,13 @@ export type CartSnapshot = {
   version: number
   data: Cart | null
   updated: string | null
-  expires?: string
+  expires?: string | null
   ownReview?: string[]
 }
+export type PackagePart = { name: string; quantity: number }
+export const packageText = (parts: PackagePart[], count = 1) =>
+  parts.map(({ name, quantity }) => name + '\u00a0×\u00a0' + quantity * count).join(', ')
+
 export type Model = {
   id: number
   name: string
@@ -51,6 +55,7 @@ export type Model = {
   description?: string
   photo: string
   contents?: string
+  packageParts?: PackagePart[]
   specs?: Record<string, string>
   mount?: string
   battery?: string
@@ -221,6 +226,7 @@ export type GearDay = {
 export type IntakePause = Pick<Policy, 'reason' | 'until'>
 export type Plan = {
   now: string
+  opensAt?: string
   pauses?: Partial<Record<Kind, IntakePause>>
   error: string
   fields: Record<string, string>

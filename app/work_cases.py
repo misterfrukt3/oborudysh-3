@@ -2,7 +2,7 @@
 
 import json
 
-from . import access, stock
+from . import access, stock, work_retention
 from . import booking_core as core
 from . import work_media as media
 from .common import bad, conflict, hidden, iso, packed, require_version
@@ -445,7 +445,8 @@ def queue(c, number=None):
         related = c.one("SELECT * FROM work_cases WHERE id=?", p["related"])
         if related:
             photos += case_photos(c, related, include_submission=False)
-    details["photos"] = [{"id": i[0], "booking": i[1]} for i in photos]
+    visible = {n: work_retention.visible(c, n) for n in {item[1] for item in photos}}
+    details["photos"] = [{"id": i[0], "booking": i[1]} for i in photos if i[0] in visible[i[1]]]
     for item in c.all(
         """SELECT d.*, u.profile, u.first_name FROM work_decisions d
            JOIN users u ON u.id=d.actor WHERE d.case_id=? ORDER BY d.id""",

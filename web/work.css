@@ -709,7 +709,8 @@
   border-radius: 50%;
   pointer-events: none;
 }
-.wk > .stack:has(> .wk-assembly) {
+.wk > .stack:has(> .wk-assembly),
+.wk > [data-step='work-settings'] {
   padding: clamp(8px, 2vw, 20px) min(var(--page-x), 22px) calc(26px + var(--safe-bottom));
 }
 /* Движение только на том элементе, который появился или изменил состояние. */

@@ -126,7 +126,7 @@ export function Log({ items }: { items: Audit[] }) {
   )
 }
 
-type Card = Person & { canDelete?: boolean }
+type Card = Person & { canDelete?: boolean; hasTelegramPhoto?: boolean; loadingPhoto?: boolean }
 type Mode = { name: string; restriction?: Restriction; token?: string }
 function Manage({ person: u, mode, close }: { person: Card; mode: Mode; close: () => void }) {
   const { b, send, busy } = useApp()
@@ -154,13 +154,15 @@ function Manage({ person: u, mode, close }: { person: Card; mode: Mode; close: (
       (action === 'rights' && staff === 'none') ||
       (action === 'restrict' && sel.includes('account')))
   const partial = u.staff === 'senior' && action === 'rights' && staff === 'admin'
+  const urgent = selection.urgent && (release || partial)
+  const waitingForPhoto = action === 'rights' && u.loadingPhoto && !urgent
   const changed =
     version !== u.version ||
     (deleting && !u.canDelete) ||
     (action === 'manual' && mode.token !== u.sync?.manualToken) ||
     ((release || partial || personal) &&
       stamp !== u.impact.version &&
-      !(selection.urgent && !selection.cancel.length))
+      !(urgent && !selection.cancel.length))
   const title = mode.restriction && action === 'restrict' ? 'Изменить ограничение' : actions[action]
   const showError = (e: Errors) => {
     setErrors(e)
@@ -176,7 +178,7 @@ function Manage({ person: u, mode, close }: { person: Card; mode: Mode; close: (
         : Date.parse(b.now) + Number(term) * 3600000
   const submit = () => {
     const errors: Errors = {}
-    if (busy || changed) return
+    if (busy || changed || waitingForPhoto) return
     if (reviewing && level) {
       setErrors({})
       void send(
@@ -211,7 +213,7 @@ function Manage({ person: u, mode, close }: { person: Card; mode: Mode; close: (
         ? {
             plan: {
               version: stamp,
-              urgent: selection.urgent && (release || partial),
+              urgent,
               targets: release
                 ? selection.targets
                 : partial
@@ -272,12 +274,14 @@ function Manage({ person: u, mode, close }: { person: Card; mode: Mode; close: (
         )}
         {action === 'rights' && (
           <>
+            {waitingForPhoto && <small role="status">Загружаем фото участника…</small>}
             <label className="field">
               Полномочия
               <select
                 value={staff}
                 onChange={(e) => {
                   setStaff(e.target.value as Staff)
+                  if (selection.urgent) setSelection({ ...selection, urgent: false })
                 }}
               >
                 {Object.entries(staffName).map(([v, n]) => (
@@ -468,7 +472,7 @@ function Manage({ person: u, mode, close }: { person: Card; mode: Mode; close: (
               Удалить навсегда
             </Button>
           ) : (
-            <Submit disabled={changed}>
+            <Submit disabled={changed || waitingForPhoto}>
               {reviewing
                 ? 'Показать последствия'
                 : action === 'level'
@@ -540,9 +544,22 @@ function ExactMatch({
 
 function Details({ id }: { id: number }) {
   const { b, go } = useApp()
-  const { data: u, error, retry } = useLoad<Card>('/people/' + id, b.revision)
+  const { data: card, error, retry } = useLoad<Card>('/people/' + id, b.revision)
+  const portrait = useLoad<{ image: string | null }>(
+    b.rights.admin && card?.hasTelegramPhoto ? '/people/' + id + '/photo/' + card.version : null,
+    0,
+  )
   const [mode, setMode] = useState<Mode>()
-  if (!u) return <Loading error={error} retry={retry} />
+  if (!card) return <Loading error={error} retry={retry} />
+  // Only the open card and its confirmation dialog share this temporary image.
+  const image = portrait.data?.image
+  const sample =
+    card.photo === '/art/avatar-a.svg' || card.photo === '/art/avatar-b.svg' ? card.photo : null
+  const u = {
+    ...card,
+    photo: image?.startsWith('data:image/jpeg;base64,') ? image : sample,
+    loadingPhoto: !!card.hasTelegramPhoto && !portrait.data && !portrait.error,
+  }
   const previewSelf = b.phoneRole?.startsWith('me-') && b.me.id === u.id
   const responsibilities =
     previewSelf && u.impact?.check ? { ...u, impact: { ...u.impact, check: null } } : u
@@ -923,7 +940,7 @@ export default function People() {
                   aria-current={id === u.id}
                   onClick={() => go('people/' + u.id, !!id)}
                 >
-                  <Avatar data={u.profile} fallback={u.firstName} photo={u.photo} />
+                  <Avatar data={u.profile} fallback={u.firstName} />
                   <div>
                     <b>{fullName(u.profile) || '@' + u.username}</b>
                     <small>{directoryLabel(u)}</small>

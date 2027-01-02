@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from time import time
 
-from app import stock_units, store, talk_media, work_media
+from app import stock_registry, stock_units, store, talk_media, work_media, work_retention
 from app.common import Problem, fixture, packed
 
 
@@ -151,12 +151,21 @@ def _photos(db, version, offset):
         # After expiry the event keeps the ID but the upload time is gone. Allow for
         # seven days in staging and for the pilot's simulated clock moving forward.
         latest = db.execute("SELECT max(at) FROM work_events").fetchone()[0] or 0
+        now = max(int(time()) + offset, latest)
         retention = work_media.YEAR - 7 * 86400
-        cutoff = max(int(time()) + offset, latest) - retention
+        cutoff = now - retention
+        expired = ""
+        if version >= 31:
+            work_retention.validate_expirations(db, now)
+            expired = """AND NOT EXISTS (
+                 SELECT 1 FROM work_expired_photos w
+                 WHERE w.photo=f.value AND f.type='integer'
+                   AND w.booking_id=e.booking_id AND w.version=e.version
+              )"""
         # An unresolved case (including the linked one) protects the booking's pictures.
         # A later reopening cannot bring back a picture already eligible for deletion.
         if db.execute(
-            """
+            f"""
             SELECT 1 FROM work_photos p JOIN work_events e
               ON e.booking_id=p.booking_id AND e.version=p.attached
             WHERE e.actor<>p.owner OR 1<>(
@@ -176,6 +185,7 @@ def _photos(db, version, offset):
                json_each(e.detail,'$.photos') f
             WHERE NOT EXISTS (SELECT 1 FROM work_photos p WHERE f.type='integer' AND p.id=f.value
                     AND p.booking_id=e.booking_id AND p.attached=e.version)
+              {expired}
               AND (b.closed_at IS NULL OR e.at>? OR EXISTS (
                 SELECT 1 FROM work_cases own JOIN work_cases pending
                   ON pending.id IN (own.id, own.related)
@@ -203,6 +213,16 @@ def _photos(db, version, offset):
     """).fetchone()
     ):
         raise ValueError("Фото обмена не соответствует сданному экземпляру.")
+    if version >= 32:
+        for picture, fingerprint in db.execute(
+            "SELECT picture,fingerprint FROM studio_photos WHERE picture IS NOT NULL"
+        ):
+            try:
+                talk_media.check_picture(picture, fingerprint)
+            except Problem as exc:
+                raise ValueError("Повреждено фото студии или его контрольная сумма.") from exc
+            stats["studios"] = stats.get("studios", 0) + 1
+            stats["bytes"] += len(picture)
     if version >= 28:
         from app.help_content import validate_photos
 
@@ -403,6 +423,8 @@ def _fingerprint(db, table, *, columns="*", where="", project=None):
         columns = _WORK_PHOTO_FIELDS
         if db.execute("PRAGMA user_version").fetchone()[0] >= 26:
             columns += ",exchange_holding"
+    elif table == "studio_photos":
+        columns = "room,version,fingerprint"
     elif table == "broadcast_media":
         columns = "id,owner,added,expires,batch,fingerprint"
     elif table == "talk_media":
@@ -442,6 +464,20 @@ def check_numbers(db, version):
         raise ValueError("Номер брони не соответствует реестру ресурса.")
 
 
+def check_contents(db, version):
+    """Apply the same per-unit limits when checking local and Telegram snapshots."""
+    if version >= 33:
+        for (raw,) in db.execute("SELECT parts FROM model_contents"):
+            try:
+                parts = json.loads(raw)
+                normalized = stock_registry.package_parts(parts)
+                if not normalized or normalized != parts:
+                    raise ValueError("Повреждён состав комплекта.")
+                stock_registry.package_text(normalized)
+            except (Problem, TypeError, json.JSONDecodeError) as exc:
+                raise ValueError("Повреждён состав комплекта.") from exc
+
+
 def check(db, *, snapshot=False):
     """Call inside a single read transaction. Sessions never enter a report."""
     tables, scripts = _local_schema(db)
@@ -454,6 +490,7 @@ def check(db, *, snapshot=False):
     version = len(scripts)
     check_numbers(db, version)
     photos = _photos(db, version, _training_offset(db, version))
+    check_contents(db, version)
     stock = {}
     if "units" in tables:
         stock = dict(
@@ -664,5 +701,30 @@ def compare(before, after, db):
         changed.append("report_scores")
     if v < 18 <= new and after["tables"]["desk_form_versions"]["rows"]:
         changed.append("desk_form_versions")
+    if v < 31 <= new and (
+        after["tables"]["work_expired_photos"]["rows"]
+        or not db.execute("SELECT 1 FROM work_retention WHERE id=1 AND months=12").fetchone()
+    ):
+        changed.append("work_retention")
+    if v < 32 <= new and after["tables"]["studio_photos"]["rows"]:
+        changed.append("studio_photos")
+    if v < 33 <= new:
+        # The only automatic conversion is the unmodified training contents
+        # and a matching synthetic serial number. Its model name may have changed.
+        example = db.execute(
+            """SELECT 1 FROM models m WHERE m.id=8 AND m.removed IS NULL
+               AND m.contents='Две световые трубки и одна длинная сумка'
+               AND EXISTS (SELECT 1 FROM units u WHERE u.model_id=m.id
+                            AND u.serial IN ('DEMO-08-01','DEMO-08-02'))"""
+        ).fetchone()
+        expected_parts = [
+            {"name": "Световая трубка", "quantity": 2},
+            {"name": "Длинная сумка", "quantity": 1},
+        ]
+        actual_parts = {
+            mid: json.loads(raw) for mid, raw in db.execute("SELECT model_id,parts FROM model_contents")
+        }
+        if actual_parts != ({8: expected_parts} if example else {}):
+            changed.append("model_contents")
     if changed:
         raise ValueError("Сверка не пройдена. Изменены данные в " + ", ".join(changed) + ".")

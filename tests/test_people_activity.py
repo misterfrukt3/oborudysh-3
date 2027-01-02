@@ -89,7 +89,10 @@ def test_open_cases_are_independent_of_active_bookings_and_anonymous_chats(run):
         result = directory(c)
         assert flags(result[uid]) == (False, False, False, True)
         assert flags(result[c.uid]) == (False, False, False, False)
-        assert set(result[uid]) == set(service.read(c, f"people/{uid}")) | set(FIELDS)
+        card = service.read(c, f"people/{uid}")
+        assert card["hasTelegramPhoto"] is False
+        assert "hasTelegramPhoto" not in result[uid]
+        assert set(result[uid]) == (set(card) - {"hasTelegramPhoto"}) | set(FIELDS)
         for marker in ("Скрытое обращение", "Конфиденциальное мероприятие", "Описание инцидента"):
             assert marker not in packed(result)
         c.sql("UPDATE work_cases SET resolved=? WHERE id=?", c.now, case)

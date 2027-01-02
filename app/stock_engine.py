@@ -58,10 +58,12 @@ def models(c, model_id=None, *, selected=None, summary=False):
           count(h.id) AS issued FROM units u
           LEFT JOIN holdings h ON h.unit_id=u.id AND h.received IS NULL
           WHERE u.removed IS NULL {unit_filter} GROUP BY u.model_id)
-          SELECT {fields}, a.name AS category, a.level AS category_level, a.visible, a.icon,
+          SELECT {fields}, mc.parts AS package_parts,
+          a.name AS category, a.level AS category_level, a.visible, a.icon,
           coalesce(n.ready,0) AS ready, coalesce(n.accounted,0) AS accounted, coalesce(n.issued,0) AS issued
           FROM models m JOIN stock_categories a ON a.id=m.category_id
           LEFT JOIN counts n ON n.model_id=m.id
+          LEFT JOIN model_contents mc ON mc.model_id=m.id
           WHERE m.removed IS NULL {model_filter}
           ORDER BY a.position,a.id,m.id""",
         *((ids, ids) if ids else ()),
@@ -137,6 +139,7 @@ def base_model(model):
         "categoryId": model["category_id"],
         "categoryLevel": model["category_level"],
         "guideUrl": model["guide_url"],
+        "packageParts": json.loads(model["package_parts"]) if model["package_parts"] else [],
         "tags": tags,
         "specs": specs,
         "search": search,
@@ -316,6 +319,7 @@ def _summary(model):
             k: model[k] for k in ("id", "name", "full", "category", "kind", "level", "mount", "battery")
         },
         "photo": "/art/equipment-" + icon + ".svg",
+        **({"packageParts": json.loads(model["package_parts"])} if model["package_parts"] else {}),
         "total": min(model["rental_limit"], model["ready"]),
         "lensIncluded": bool(model["lens_included"]),
         "batteryIncluded": bool(model["battery_included"]),
@@ -467,6 +471,28 @@ def _accessories(c, entries):
     }
 
 
+def _replacement_pool(c, entries, items):
+    """Only expand a short basket, never expose alternatives for a hidden model."""
+    short = [
+        m["id"] for m in entries if items.get(str(m["id"]), 0) > (m["available"] if m["allowed"] else 0)
+    ]
+    if not short:
+        return set()
+    return {
+        r[0]
+        for r in c.sql(
+            """SELECT DISTINCT dst.id
+                 FROM models src JOIN models dst
+                   ON dst.category_id=src.category_id AND dst.kind=src.kind
+                WHERE src.id IN (SELECT value FROM json_each(?))
+                  AND dst.removed IS NULL AND dst.published=1 AND dst.archived IS NULL
+                  AND (src.kind!='lens' OR (src.mount!='' AND dst.mount=src.mount))
+                  AND (src.kind!='battery' OR (src.battery!='' AND dst.battery=src.battery))""",
+            json.dumps(short),
+        )
+    }
+
+
 def _page_compatibility(entries, items, ids):
     """Hints contain counts only. Avoid conclusions about a partly hidden selection."""
     if not items.keys() <= {str(item["id"]) for item in entries}:
@@ -515,9 +541,16 @@ def public_catalog(
         if hints:
             result["catalog"]["compatibility"] = hints
     if view == "cart":
-        extra = _accessories(c, models) - selected
+        accessories = _accessories(c, models)
+        replacements = _replacement_pool(c, models, items) if model_id is None else set()
+        extra = (accessories | replacements) - selected
         if extra:
-            models.extend(catalog(c, start, end, **options, selected=extra, summary=True, current=True))
+            # Use the same user, period, edits and stock policy as the basket itself.
+            models.extend(
+                m
+                for m in catalog(c, start, end, **options, selected=extra, summary=True, current=True)
+                if m["id"] in accessories or (m["allowed"] and m["available"] > 0)
+            )
     for model in models:
         if model["id"] == model_id:
             detail = c.one(

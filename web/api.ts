@@ -89,6 +89,9 @@ export const network = () =>
   new ApiError(0, 'NETWORK', 'Связь прервалась. Проверь подключение и повтори попытку.')
 export const asError = (e: unknown) => (e instanceof ApiError ? e : network())
 
+// A missing portrait or room photo must not mark the entire app offline.
+const optionalPhoto = new RegExp(`^${prefix}/(?:people/[0-9]+|rental/studios/(?:626|628))/photo/[0-9]+$`)
+
 async function request<T>(
   url: string,
   method = 'GET',
@@ -105,7 +108,8 @@ async function request<T>(
   if (auth.training && !personal) headers['X-Training-Session'] = auth.training
   if (auth.token) headers.Authorization = 'Bearer ' + auth.token
   const ctl = new AbortController()
-  const timer = setTimeout(() => ctl.abort(), 12000)
+  // The server allows four seconds for a Telegram portrait.
+  const timer = setTimeout(() => ctl.abort(), method === 'GET' && optionalPhoto.test(url) ? 5000 : 12000)
   try {
     const res = await fetch(url, {
       headers,
@@ -181,8 +185,9 @@ export function preview<T>(body: object) {
   return query<T>(prefix + '/planning', 'POST', body)
 }
 export function read<T>(path: string): Promise<T> {
-  if (path.startsWith('/operations/')) return request<T>(prefix + path)
-  return query<T>(prefix + path)
+  const url = prefix + path
+  if (path.startsWith('/operations/') || optionalPhoto.test(url)) return request<T>(url)
+  return query<T>(url)
 }
 
 // All windows on the origin share the HttpOnly cookie. Only one document may

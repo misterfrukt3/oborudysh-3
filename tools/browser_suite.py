@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 from contextlib import AsyncExitStack
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -101,6 +102,10 @@ async def run(name):
         env = os.environ.copy()
         if name in {
             "kits-ui",
+            "model-contents-ui",
+            "cart-alternatives-ui",
+            "studio-early-ui",
+            "pilot-photos",
             "kit-refresh-ui",
             "own-ui",
             "clock-ui",
@@ -117,6 +122,7 @@ async def run(name):
             "settings-ui",
             "layout-ui",
             "work-settings-ui",
+            "work-retention-ui",
             "work-exchange-ui",
             "photos-policy-ui",
             "help-ui",
@@ -143,11 +149,17 @@ async def run(name):
         }:
             from app.schedule import parse_day
 
-            for engine in ("chromium", "webkit"):
+            # These scenarios mutate shared state (new models, privileges or a shorter
+            # retention period). Each colour scheme starts on a separate database.
+            themed = {"pilot-photos", "work-retention-ui", "model-contents-ui"}
+            schemes = ("light", "dark") if name in themed else ("",)
+            for engine, scheme in product(("chromium", "webkit"), schemes):
+                env["TEST_SCHEME"] = scheme
                 now = parse_day("2027-01-25" if name == "dates-ui" else "2027-01-18") + 9 * 3600
                 control = None
                 if name in {
                     "time-rollover-ui",
+                    "studio-early-ui",
                     "notice-links-ui",
                     "draft-review-ui",
                     "recipient-history-ui",
@@ -165,7 +177,7 @@ async def run(name):
                     return int(marker.stat().st_mtime) if marker else fixed
 
                 local = create_app(
-                    directory / f"{engine}.sqlite",
+                    directory / f"{engine}{scheme}.sqlite",
                     demo=True,
                     background=False,
                     clock=clock,
@@ -302,6 +314,10 @@ if __name__ == "__main__":
             "phone-offline-ui",
             "guide",
             "kits-ui",
+            "model-contents-ui",
+            "cart-alternatives-ui",
+            "studio-early-ui",
+            "pilot-photos",
             "kit-refresh-ui",
             "own-ui",
             "clock-ui",
@@ -318,6 +334,7 @@ if __name__ == "__main__":
             "settings-ui",
             "layout-ui",
             "work-settings-ui",
+            "work-retention-ui",
             "work-exchange-ui",
             "photos-policy-ui",
             "help-ui",

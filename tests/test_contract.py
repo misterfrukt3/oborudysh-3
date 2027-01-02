@@ -45,7 +45,7 @@ def test_openapi_bytes_routes_and_components():
     assert contract.OUTPUT.read_bytes() == contract.render().encode("utf-8")
     assert SPEC["openapi"] == "3.1.0"
     assert SPEC["servers"] == [{"url": "/api/v3"}]
-    assert SPEC["info"]["x-storage-schema"] == len(backup.migrations()) == 30
+    assert SPEC["info"]["x-storage-schema"] == len(backup.migrations()) == 33
     assert SPEC["info"]["version"] == BUILD
     check_references(SPEC)
     assert len({re.sub(r"{\w+}", "{}", p) for p in PATHS}) == len(PATHS)
@@ -111,7 +111,7 @@ def test_openapi_bytes_routes_and_components():
         )
     } == {
         "stock": 16,
-        "rental": 16,
+        "rental": 18,
         "planning": 1,
         "work": 8,
         "tasks": 11,
@@ -289,6 +289,42 @@ async def test_real_responses_from_all_modules(pilot):
     await member.get("/talk/" + str(q["number"]) + "/unread")
     await member.get("/reports/checks", 403)
     await member.get("/rental/booking/9999", 404)
+
+
+async def test_pilot_21_photo_permissions_work_term_parts_and_cart(pilot):
+    from test_rental import order
+    from test_talk_media import picture, uri
+
+    senior, member = await pilot.actor("senior"), await pilot.actor("member")
+    room = "/rental/studios/626/photo"
+    before = await senior.get("/rental/config")
+    assert before["photos"]["626"] == {"version": 0, "available": False}
+    await senior.cmd(room, {"version": 0, "image": uri(picture())}, method="PUT")
+    assert (await member.get(room + "/1"))["image"].startswith("data:image/jpeg;base64,")
+    await senior.cmd(room, {"version": 1, "image": None}, method="PUT")
+    await member.get(room + "/1", 404)
+    await member.get(f"/people/{senior.uid}/photo/1", 404)
+    cfg = await senior.get("/work/settings")
+    assert cfg["retentionMonths"] == 12
+    await senior.cmd(
+        "/work/settings", {**cfg, "retentionMonths": 5, "confirmShortening": True}, method="PUT"
+    )
+    model = (await senior.get("/stock/models/8"))["model"]
+    assert model["packageParts"][0]["quantity"] == 2
+    when = order("626", day="2027-09-13")
+    studio = await member.cmd("/rental/bookings", when)
+    cart = {"start": when["start"], "end": when["end"], "items": {"8": 2}}
+    result = await member.cmd("/planning", {"kind": "equipment", "view": "cart", **cart})
+    assert result["code"] == "TOO_EARLY" and result["opensAt"]
+    await member.cmd(
+        "/rental/draft",
+        {
+            "version": 0,
+            "data": {**cart, "linked": studio["number"]},
+            "studioVersion": studio["version"],
+        },
+        method="PUT",
+    )
 
 
 async def test_authentication_headers_and_idempotency_exceptions(pilot):

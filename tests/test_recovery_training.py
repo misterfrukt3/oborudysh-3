@@ -5,9 +5,9 @@ from contextlib import closing
 from secrets import token_hex
 
 import pytest
-from test_recovery_migrations import IMAGE
+from test_recovery_migrations import IMAGE, old_pilot
 
-from app import auth, service, store, work_media
+from app import auth, service, store, work_media, work_retention
 from app.common import Problem
 from tools import backup, recovery
 
@@ -151,6 +151,41 @@ def test_retention_uses_training_clock_for_closed_events_only(expired_booking):
         backup.copy("pilot", "missing")
 
 
+def test_training_advance_expires_at_exact_moscow_anniversary(expired_booking):
+    pilot = expired_booking
+    at = NOW - 350 * DAY
+    deadline = work_retention.deadline(at, 12)
+    with closing(store.connect(pilot.path)) as db:
+        db.execute("UPDATE training SET offset_sec=?", (deadline - NOW - 3600,))
+    pilot.run(work_media.tick)
+    assert pilot.run(lambda c: c.one("SELECT 1 FROM work_photos"))
+    post(pilot, login(pilot), "advance", {"version": 2, "target": "hour"}, token_hex(16))
+    assert pilot.run(lambda c: (c.wall, c.now)) == (NOW, deadline)
+    assert pilot.run(lambda c: tuple(c.one("SELECT started,removed FROM work_expired_photos"))) == (
+        at,
+        deadline,
+    )
+    backup.copy("pilot", "expired")
+    assert backup.verify("expired")["report"]["photos"]["attached"] == 0
+
+
+def test_extended_retention_does_not_hide_loss_after_first_year(expired_booking):
+    pilot = expired_booking
+
+    def extend(c):
+        c.signed_in(1)
+        work_media.configure(c, {**work_media.config(c), "retentionMonths": 36})
+
+    pilot.run(extend)
+    pilot.run(work_media.tick)
+    backup.copy("pilot", "long")
+    assert backup.verify("long")["report"]["photos"]["attached"] == 1
+    with closing(store.connect(pilot.path)) as db:
+        assert db.execute("DELETE FROM work_photos").rowcount == 1
+    with pytest.raises(ValueError, match="Фото"):
+        backup.copy("pilot", "lost")
+
+
 @pytest.mark.parametrize("linked", [False, True])
 def test_unresolved_case_protects_old_photos_until_a_decision(expired_booking, linked):
     pilot = expired_booking
@@ -187,5 +222,39 @@ def test_unresolved_case_protects_old_photos_until_a_decision(expired_booking, l
                     FROM work_cases WHERE resolved IS NULL""",
             (NOW + 16 * DAY,),
         )
-    backup.copy("pilot", "late")
-    assert backup.verify("late")["report"]["tables"]["work_events"]["rows"] == 1
+    # Повторный разбор не маскирует потерю уже после перехода на 031.
+    with pytest.raises(ValueError, match="Фото"):
+        backup.copy("pilot", "late")
+
+
+@pytest.mark.parametrize("version", [6, 30])
+def test_legacy_gap_still_needs_old_term_and_late_reopen(tmp_path, monkeypatch, version):
+    monkeypatch.setattr(recovery, "time", lambda: NOW)
+    path = old_pilot(tmp_path, monkeypatch, version)
+    at = NOW - 366 * DAY
+    with closing(store.connect(path)) as db:
+        db.execute("UPDATE bookings SET closed_at=?", (at,))
+        db.execute("UPDATE work_events SET at=?", (at,))
+        db.execute("DELETE FROM work_photos")
+        db.execute(
+            """INSERT INTO work_cases(booking_id,version,reported,reporter,kind,description)
+               VALUES(1,1,?,3,'studio','Старый случай')""",
+            (at,),
+        )
+    with pytest.raises(ValueError, match="Фото"):
+        backup.copy("pilot", "missing")
+    with closing(store.connect(path)) as db:
+        db.execute(
+            """INSERT INTO work_decisions(case_id,actor,at,verdict,reason)
+               VALUES(1,3,?,'reopen','Разбор после истечения срока')""",
+            (NOW,),
+        )
+    saved = backup._save("pilot", kind="before")
+    upgraded = backup.copy(saved["name"], "upgraded", restore=True, migrate=True)
+    report = backup.inspect_instance("upgraded", against=saved["name"])
+    assert report["tables"]["work_legacy_gaps"]["rows"] == 1
+    assert report["tables"]["work_expired_photos"]["rows"] == 0
+    with closing(store.connect(upgraded)) as db:
+        db.execute("DELETE FROM work_decisions")
+    with pytest.raises(ValueError, match="Фото"):
+        backup.inspect_instance("upgraded")

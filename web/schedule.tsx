@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Clock, Plus, Trash2 } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Clock, ImagePlus, Plus, Trash2 } from 'lucide-react'
 import { Button, Loading, Modal, Notice, PageTitle, useApp, useLoad } from './ui'
 import { TextField } from './fields'
 import {
@@ -15,6 +15,8 @@ import {
 } from './bookingTypes'
 import { Choices } from './forms'
 import { When } from './planning'
+import { StudioPhoto, photoPath, type PhotoInfo, type StudioPhotos } from './studioPhoto'
+import { prepare } from './talk-photos'
 const labels = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
 
 function Numeric({ value, change, title }: { value: number; change: (n: number) => void; title: string }) {
@@ -125,6 +127,118 @@ function RoomInfo({ s, patch }: { s: RoomPolicy; patch: (p: Partial<RoomPolicy>)
     </>
   )
 }
+function RoomPhotoEditor({ room, info, reload }: { room: Room; info: PhotoInfo; reload: () => void }) {
+  const { send, busy } = useApp()
+  const picker = useRef<HTMLInputElement>(null)
+  const selectedAt = useRef<number | null>(null)
+  const [reading, setReading] = useState(false)
+  const [saved, record] = useState<PhotoInfo>()
+  const [draft, stage] = useState<{ version: number; image: string | null }>()
+  const [error, warn] = useState('')
+  const current = saved && saved.version > info.version ? saved : info
+  const stale = draft && draft.version !== current.version
+  const choose = async (input: HTMLInputElement) => {
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    const version = selectedAt.current ?? current.version
+    selectedAt.current = null
+    setReading(true)
+    warn('')
+    try {
+      stage({ version, image: await prepare(file) })
+    } catch (e) {
+      warn(e instanceof Error ? e.message : 'Не удалось прочитать фото.')
+    } finally {
+      setReading(false)
+    }
+  }
+  const close = () => {
+    if (busy) return
+    stage(undefined)
+    warn('')
+  }
+  const publish = async () => {
+    if (!draft || stale || busy) return
+    warn('')
+    const result = await send(photoPath(room), draft, {
+      method: 'PUT',
+      message: draft.image ? 'Фото студии ' + room + ' опубликовано' : 'Фото студии ' + room + ' удалено',
+      onError: (e) => {
+        warn(e.message)
+        if (e.status === 409) reload()
+      },
+    })
+    if (result?.version) {
+      record({ version: result.version, available: !!draft.image })
+      stage(undefined)
+      reload()
+    }
+  }
+  return (
+    <section className="panel stack">
+      <h2>Фото студии {room}</h2>
+      <StudioPhoto room={room} info={current} />
+      <small>Фото в карточке студии меняется отдельно от графика. Выбери снимок до 32 МБ.</small>
+      <input
+        ref={picker}
+        type="file"
+        hidden
+        aria-label={'Файл фотографии студии ' + room}
+        accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif"
+        onChange={(e) => void choose(e.currentTarget)}
+      />
+      {error && !draft && <Notice tone="error">{error}</Notice>}
+      <Button
+        kind="secondary"
+        disabled={busy || reading}
+        onClick={() => {
+          selectedAt.current = current.version
+          picker.current?.click()
+        }}
+      >
+        <ImagePlus size={18} />
+        {reading ? 'Готовим фото…' : current.available ? 'Заменить фото' : 'Добавить фото'}
+      </Button>
+      {current.available && (
+        <Button
+          kind="plain"
+          disabled={busy || reading}
+          onClick={() => {
+            warn('')
+            stage({ version: current.version, image: null })
+          }}
+        >
+          <Trash2 size={17} />
+          Удалить фото
+        </Button>
+      )}
+      {draft && (
+        <Modal
+          title={draft.image ? 'Фото студии ' + room : 'Удалить фото студии ' + room + '?'}
+          close={close}
+        >
+          {draft.image ? (
+            <img className="studio-photo-full" src={draft.image} alt={'Новое фото студии ' + room} />
+          ) : (
+            <p>План студии останется в карточке. Снимки сдачи сохранятся.</p>
+          )}
+          {stale ? (
+            <Notice tone="error">Коллега уже изменил фото. Закрой окно и проверь новый снимок.</Notice>
+          ) : (
+            error && <Notice tone="error">{error}</Notice>
+          )}
+          <Button disabled={busy || stale} onClick={() => void publish()}>
+            {draft.image ? 'Опубликовать фото' : 'Удалить фото'}
+          </Button>
+          <Button kind="secondary" disabled={busy} onClick={close}>
+            Отмена
+          </Button>
+        </Modal>
+      )}
+    </section>
+  )
+}
 function Blocks({ room, s, reload }: { room: Room; s: Schedule; reload: () => void }) {
   const { send, busy } = useApp()
   const [a, start] = useState(''),
@@ -182,7 +296,15 @@ function Blocks({ room, s, reload }: { room: Room; s: Schedule; reload: () => vo
   )
 }
 
-function Edit({ initial, s, reload }: { initial: Schedule; s: Schedule; reload: () => void }) {
+function Edit({
+  initial,
+  s,
+  reload,
+}: {
+  initial: Schedule
+  s: Schedule & StudioPhotos
+  reload: () => void
+}) {
   const { send, busy, b, route } = useApp()
   const requested = route.split('/')[1]
   const [cfg, save] = useState(initial.data)
@@ -272,6 +394,9 @@ function Edit({ initial, s, reload }: { initial: Schedule; s: Schedule; reload: 
           )}
         </div>
         <div className="stack">
+          {k !== 'equipment' && s.photos?.[k] && (
+            <RoomPhotoEditor room={k} info={s.photos[k]} reload={reload} />
+          )}
           <div className="panel stack" inert={busy}>
             <h2>Часы по Москве</h2>
             <p>
@@ -383,7 +508,7 @@ function Edit({ initial, s, reload }: { initial: Schedule; s: Schedule; reload: 
 
 export default function RentalSettings() {
   const { b, route } = useApp()
-  const { data, error, retry } = useLoad<Schedule>('/rental/config', b.revision)
+  const { data, error, retry } = useLoad<Schedule & StudioPhotos>('/rental/config', b.revision)
   return (
     <div className="wide stack">
       <PageTitle title="График и студии" back />

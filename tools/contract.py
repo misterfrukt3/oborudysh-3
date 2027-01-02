@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 33
 PILOT_VERSION = json.loads((OUTPUT.parents[1] / "package.json").read_text())["version"]
 T = {"type": "string"}
 INT = {"type": "integer"}
@@ -39,6 +39,14 @@ COUNTS = {
     "description": "Идентификаторы моделей в строковых ключах, количества в значениях.",
 }
 KIND = {**T, "enum": ["equipment", "626", "628"]}
+JPEG_URI = {**T, "pattern": "^data:image/jpeg;base64,"}
+RETENTION = {
+    **INT,
+    "minimum": 1,
+    "maximum": 120,
+    "default": 12,
+    "description": "Срок хранения фото каждой сдачи в календарных месяцах по Москве. Нерешённые случаи защищены.",
+}
 
 
 def ref(name):
@@ -169,6 +177,10 @@ schemas = {
         profileVersion=INT,
         impact=ref("Impact"),
         canDelete=B,
+        hasTelegramPhoto={
+            **B,
+            "description": "Только в карточке подтверждённого участника для администратора.",
+        },
         sync={"anyOf": [ref("ReviewMatches"), {"type": "null"}]},
         verified=B,
         username=T,
@@ -177,6 +189,7 @@ schemas = {
         mediaTech=B,
         profile={"anyOf": [ref("Data"), {"type": "null"}]},
     ),
+    "ParticipantPhoto": object_("image", image={"anyOf": [JPEG_URI, {"type": "null"}]}),
     "Rights": object_(
         "member admin senior special", member=B, admin=B, senior=B, special=B, active=B, register=B
     ),
@@ -553,7 +566,23 @@ schemas.update(
             file={**T, "contentEncoding": "base64", "description": "Книга XLSX в JSON."},
             count=INT,
         ),
-        "Registry": object_(categories=ROWS, blocks=ROWS, models=ROWS),
+        "ModelParts": {
+            "type": "array",
+            "maxItems": 20,
+            "items": object_(
+                "name quantity",
+                name={**T, "minLength": 1, "maxLength": 120},
+                quantity={**INT, "minimum": 1, "maximum": 999999},
+            ),
+            "description": "Состав одной неделимой единицы. Суммарная запись до 500 знаков UTF-16. Пустой массив снимает состав, пропуск сохраняет прежний.",
+        },
+        "RegistryModel": object_("id name", id=INT, name=T, packageParts=ref("ModelParts")),
+        "Registry": object_(categories=ROWS, blocks=ROWS, models=array("RegistryModel")),
+        "ModelDetail": object_("model units", model=ref("RegistryModel"), units=ROWS),
+        "ModelCreate": object_("data", data=object_(packageParts=ref("ModelParts"))),
+        "ModelUpdate": object_(
+            "version data", version=INT, data=object_(packageParts=ref("ModelParts"))
+        ),
         "Passport": object_("unit team", unit=OBJ, team=ROWS, token=T),
         "ModelAction": object_(
             "action version",
@@ -592,7 +621,16 @@ schemas.update(
             expires=NSTR,
             ownReview=OWN_REVIEW,
         ),
-        "CartUpdate": object_("version data", version=INT, data={"type": ["object", "null"]}),
+        "CartUpdate": object_(
+            "version data",
+            version=INT,
+            data={"type": ["object", "null"]},
+            studioVersion={
+                **INT,
+                "minimum": 1,
+                "description": "При копировании из открытой брони студии передай её текущую версию вместе с data.linked.",
+            },
+        ),
         "BookingBrief": object_(
             "number displayNo version kind status title start end",
             number={**INT, "description": "Постоянный идентификатор брони в маршрутах и командах"},
@@ -676,6 +714,28 @@ schemas.update(
             teamUnavailable=B,
             index=INT,
         ),
+        "RoomPhotoState": object_("version available", version={**INT, "minimum": 0}, available=B),
+        "RentalRules": object_(
+            "data photos",
+            data=OBJ,
+            blocked=OBJ,
+            blocks=ROWS,
+            active=ROWS,
+            version=INT,
+            photos=object_("626 628", **{room: ref("RoomPhotoState") for room in ("626", "628")}),
+        ),
+        "StudioPhoto": object_("image", image=JPEG_URI),
+        "StudioPhotoUpdate": object_(
+            "version image",
+            version={**INT, "minimum": 0},
+            image={
+                "anyOf": [
+                    {**T, "pattern": "^data:image/(jpeg|png);base64,", "maxLength": 1900000},
+                    {"type": "null"},
+                ],
+                "description": "Фото помещения. null удаляет опубликованное фото только этой студии.",
+            },
+        ),
         "StudioBlock": object_(
             room=enum("626", "628"), start=INSTANT, end=INSTANT, reason=T, remove=INT
         ),
@@ -699,6 +759,7 @@ schemas.update(
             photo=T,
             category=T,
             total=INT,
+            packageParts=ref("ModelParts"),
             available=INT,
             availableNow={
                 **INT,
@@ -761,6 +822,8 @@ schemas.update(
                     now=INSTANT,
                     warnings={"type": "array"},
                     error=T,
+                    code=T,
+                    opensAt={**INSTANT, "description": "Точный момент открытия подачи при TOO_EARLY."},
                     fields=OBJ,
                     pauses={
                         **OBJ,
@@ -875,7 +938,21 @@ schemas.update(
             feature=NSTR,
             outcome=enum("accept", "note", "problem"),
         ),
-        "WorkSettings": object_("version maximum places", version=INT, maximum=INT, places=ROWS),
+        "WorkSettings": object_(
+            "version maximum places retentionMonths",
+            version=INT,
+            maximum=INT,
+            places=ROWS,
+            retentionMonths=RETENTION,
+        ),
+        "WorkSettingsUpdate": object_(
+            "version maximum places",
+            version=INT,
+            maximum=INT,
+            places=ROWS,
+            retentionMonths=RETENTION,
+            confirmShortening={**B, "description": "Значение true обязательно при сокращении срока."},
+        ),
         "StagePhoto": object_(
             "version purpose",
             version=INT,
@@ -1169,6 +1246,8 @@ PARAM_TYPES = {
     "direction": enum("before", "after", "at"),
     "scenario": {**T, "pattern": "^(manual|other|wrong|profile|application-[1-9][0-9]*)$"},
     "room": enum("private", "group", "channel"),
+    "studio": enum("626", "628"),
+    "version": {**INT, "minimum": 1},
     "source": enum("group", "channel", "hidden"),
     "target": {
         **T,
@@ -1351,6 +1430,13 @@ post(
 )
 get("people", "Список пользователей", ADMIN, "People")
 get("people/{id}", "Рабочая карточка пользователя", ADMIN, "Person", "Старший видит impact и историю.")
+get(
+    "people/{id}/photo/{version}",
+    "Фотография участника из Telegram",
+    ADMIN,
+    "ParticipantPhoto",
+    "Используй версию открытой карточки. Если загрузка недоступна, image равно null. Исходная ссылка не возвращается.",
+)
 post(
     "people/{id}/actions",
     "Изменить права, ограничения или профиль",
@@ -1392,11 +1478,11 @@ post(
 
 # Registry and scheduling
 get("stock", "Категории, модели и ограничения выдачи", ADMIN, "Registry")
-get("stock/models/{model}", "Карточка модели и экземпляры", ADMIN)
+get("stock/models/{model}", "Карточка модели и экземпляры", ADMIN, "ModelDetail")
 get("stock/units/{unit}", "Паспорт экземпляра и влияние ремонта", ADMIN, "Passport")
 get("stock/export", "Выгрузить реестр в XLSX", SENIOR, "File")
-post("stock/models", "Создать модель", SENIOR, "NewRecord")
-put("stock/models/{model}", "Обновить модель", SENIOR)
+post("stock/models", "Создать модель", SENIOR, "ModelCreate")
+put("stock/models/{model}", "Обновить модель", SENIOR, "ModelUpdate")
 post("stock/models/{model}", "Архивировать, восстановить или удалить модель", SENIOR, "ModelAction")
 post(
     "stock/models/{model}/units",
@@ -1468,11 +1554,18 @@ post(
     "Kit",
     "Для изменения нужны id и version. При создании не передавай version.",
 )
-get("rental/config", "Настройки расписания, ограничения и активные брони", SENIOR)
+get("rental/config", "Настройки расписания, ограничения и активные брони", SENIOR, "RentalRules")
 put("rental/config", "Изменить параметры расписания", SENIOR)
 post("rental/blocks", "Добавить или убрать исключение в расписании студии", SENIOR, "StudioBlock")
 get("rental/refusals", "Причины отказа", ADMIN)
-get("rental/policy", "Правила и ограничения доступности", MEMBER)
+get("rental/policy", "Правила и ограничения доступности", MEMBER, "RentalRules")
+get("rental/studios/{studio}/photo/{version}", "Фотография студии", MEMBER, "StudioPhoto")
+put(
+    "rental/studios/{studio}/photo",
+    "Обновить или удалить фотографию студии",
+    SENIOR,
+    "StudioPhotoUpdate",
+)
 get("rental/day/{date}", "Окна обеих студий на московскую дату", MEMBER)
 get("rental/mine", "Список моих броней", MEMBER, "BookingList")
 post(
@@ -1480,7 +1573,7 @@ post(
     "Рассчитать доступность или запросить список своих броней",
     MEMBER,
     "PlanningQuery",
-    "Для техники view выбирает catalog, cart или kits. Параметры page, q и category доступны только в catalog без model. Для личного списка передай view=mine с фильтрами и курсором. В расчёте проверяй поля error и fields даже при HTTP 200. Резерв не создаётся.",
+    "Для техники view выбирает catalog, cart или kits. При нехватке в cart models включает доступные замены. Параметры page, q и category доступны только в catalog без model. Для личного списка передай view=mine с фильтрами и курсором. В расчёте проверяй поля error и fields даже при HTTP 200. Резерв не создаётся.",
     "PlanningResult",
 )
 post(
@@ -1501,7 +1594,7 @@ post(
 
 # Transfers, the team dashboard and messages
 get("work/settings", "Правила и места самостоятельной сдачи", SENIOR, "WorkSettings")
-put("work/settings", "Изменить правила сдачи", SENIOR, "WorkSettings")
+put("work/settings", "Изменить правила сдачи", SENIOR, "WorkSettingsUpdate")
 get("work/problems", "Очередь проблем", ADMIN, "Collection")
 get(
     "work/problems/{number}",

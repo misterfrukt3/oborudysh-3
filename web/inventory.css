@@ -222,6 +222,26 @@
 .inv-toggle input {
   flex: none;
 }
+.inv-parts {
+  gap: 9px;
+}
+.inv-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px 44px;
+  gap: 6px;
+  align-items: end;
+}
+.inv-part input[type='text'] {
+  min-width: 0;
+  padding-inline: 8px;
+}
+.inv-part input[inputmode='numeric'] {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.inv-part .error {
+  grid-column: 1 / -1;
+}
 .inv-fold:not(.panel) {
   border-radius: 16px;
   background: var(--field);

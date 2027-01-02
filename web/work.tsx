@@ -2,7 +2,7 @@ import { modelPhoto } from './modelPhoto'
 import { useState } from 'react'
 import { day, kinds, time } from './bookingTypes'
 import { ArrowRight, ChevronRight, MessageCircle, Settings2, ShieldCheck } from 'lucide-react'
-import { Button, Loading, Notice, PageTitle, Tag, date, useApp, useLoad } from './ui'
+import { Button, Loading, Modal, Notice, PageTitle, Tag, date, useApp, useLoad } from './ui'
 import {
   Compatibility,
   Note,
@@ -156,7 +156,13 @@ function Events({ card }: { card: Card }) {
             {x.summary && <p>{x.summary}</p>}
             {x.note && <p>{x.note}</p>}
             <Photos booking={card.number} ids={x.photos} />
-            {x.photosExpired && <small>Срок хранения фотографий истёк.</small>}
+            {x.photosExpired && (
+              <small>
+                {x.photos.length
+                  ? 'Срок хранения части фотографий истёк.'
+                  : 'Срок хранения фотографий истёк.'}
+              </small>
+            )}
             <small>{x.tag}</small>
           </div>
         ))}
@@ -677,9 +683,11 @@ function Problem({ item: x, retry }: { item: CaseDetail; retry: () => void }) {
 function Settings({ initial, retry }: { initial: Config; retry: () => void }) {
   const { send, busy } = useApp()
   const [edit, setEdit] = useState<{ base: Config; value: Config }>()
+  const [confirming, confirm] = useState(false)
   const changed =
     !!edit &&
     (edit.base.maximum !== edit.value.maximum ||
+      edit.base.retentionMonths !== edit.value.retentionMonths ||
       edit.base.places.length !== edit.value.places.length ||
       edit.value.places.some(
         ({ place, instruction }, i) =>
@@ -690,9 +698,25 @@ function Settings({ initial, retry }: { initial: Config; retry: () => void }) {
   const current = changed || edit?.base.version === initial.version ? edit : undefined
   const base = current?.base ?? initial
   const value = current?.value ?? initial
-  const { maximum: limit, places } = value
+  const { maximum: limit, places, retentionMonths } = value
   const stale = base.version !== initial.version
-  const update = (patch: Partial<Config>) => setEdit({ base, value: { ...value, ...patch } })
+  const validTerm = Number.isInteger(retentionMonths) && retentionMonths >= 1 && retentionMonths <= 120
+  const shortening = retentionMonths < base.retentionMonths
+  const disabled = busy || stale || !changed || !validTerm || places.some((p) => !p.place.trim())
+  const save = async (confirmed = false) => {
+    if (disabled) return
+    if (shortening && !confirmed) {
+      confirm(true)
+      return
+    }
+    const body = shortening ? { ...value, confirmShortening: true } : value
+    confirm(false)
+    if (await send('/work/settings', body, { message: 'Условия сохранены', method: 'PUT' })) retry()
+  }
+  const update = (patch: Partial<Config>) => {
+    confirm(false)
+    setEdit({ base, value: { ...value, ...patch } })
+  }
   const setPlaces = (next: Config['places']) => update({ places: next })
   const changePlace = (i: number, patch: Partial<Config['places'][number]>) =>
     setPlaces(places.map((p, j) => (i === j ? { ...p, ...patch } : p)))
@@ -704,13 +728,20 @@ function Settings({ initial, retry }: { initial: Config; retry: () => void }) {
           <strong>Условия уже изменились</strong>
           <p>Твои правки остались в форме. Сравни их с действующими условиями перед повторным вводом.</p>
           <p>Снимков за одну сдачу сейчас · {initial.maximum}</p>
+          <p>Срок хранения фото сейчас · {initial.retentionMonths} мес.</p>
           {initial.places.map((p) => (
             <div className="subcard stack tight" key={p.place}>
               <b>{p.place}</b>
               {p.instruction && <p>{p.instruction}</p>}
             </div>
           ))}
-          <Button kind="secondary" onClick={() => setEdit(undefined)}>
+          <Button
+            kind="secondary"
+            onClick={() => {
+              confirm(false)
+              setEdit(undefined)
+            }}
+          >
             Отбросить мои правки
           </Button>
         </Notice>
@@ -729,6 +760,29 @@ function Settings({ initial, retry }: { initial: Config; retry: () => void }) {
           Например, при личном приёме двух повреждённых вещей нужны общий снимок и два крупных плана.
         </small>
       </div>
+      <section className="panel stack tight">
+        <label className="field">
+          Хранить фото сдачи, мес.
+          <input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={120}
+            step={1}
+            value={retentionMonths || ''}
+            aria-invalid={!validTerm}
+            aria-describedby="work-term-hint"
+            onChange={(e) => update({ retentionMonths: Number(e.target.value) })}
+          />
+        </label>
+        <small id="work-term-hint">От 1 до 120 месяцев. По умолчанию — 12.</small>
+        <p>Для техники и студий 626 и 628 срок идёт с момента сдачи. У каждой части возврата свой срок.</p>
+        <small>
+          Пока сотрудник не проверил сдачу или открыта проблема, снимки остаются доступны. После истечения
+          срока в приложении останется запись о сдаче. Копии в закрытом канале Telegram сохраняются
+          независимо от этого срока.
+        </small>
+      </section>
       <h2>Места и инструкции</h2>
       {places.map((p, i) => (
         <div className="panel stack tight" key={i}>
@@ -761,14 +815,29 @@ function Settings({ initial, retry }: { initial: Config; retry: () => void }) {
       >
         Ещё место
       </Button>
-      <Button
-        disabled={busy || stale || !changed || places.some((p) => !p.place.trim())}
-        onClick={async () => {
-          if (await send('/work/settings', value, { message: 'Условия сохранены', method: 'PUT' })) retry()
-        }}
-      >
+      <Button disabled={disabled} onClick={() => void save()}>
         Сохранить
       </Button>
+      {confirming && shortening && !stale && (
+        <Modal title="Сократить срок хранения?" close={() => confirm(false)}>
+          <div className="stack">
+            <p>
+              Срок изменится с {base.retentionMonths} до {retentionMonths} мес. для новых и прошлых сдач.
+              Старые фото с истёкшим сроком сразу станут недоступны. После очистки их нельзя восстановить
+              увеличением срока.
+            </p>
+            <small>
+              Снимки непроверенных сдач и открытых проблем сохранятся. В Telegram ничего не изменится.
+            </small>
+            <Button kind="secondary" onClick={() => confirm(false)}>
+              Отмена
+            </Button>
+            <Button kind="danger" disabled={disabled} onClick={() => void save(true)}>
+              Сократить до {retentionMonths} мес.
+            </Button>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }

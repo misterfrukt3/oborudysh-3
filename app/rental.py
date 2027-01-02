@@ -2,7 +2,7 @@
 
 import json
 
-from . import access, stock, stock_engine, tasks
+from . import access, stock, stock_engine, studio_photos, tasks
 from . import rental_actions as actions
 from . import rental_cart as cart
 from . import rental_views as views
@@ -13,6 +13,8 @@ from .work_cases import blocked_needs
 
 
 def gate(parts, b):
+    if parts[:1] == ["studios"]:
+        return "senior"
     if parts in (["config"], ["blocks"]) or (parts == ["kits"] and b.get("shared") is True):
         return "senior"
     if parts[:1] == ["booking"] and isinstance(b.get("action"), str) and b["action"] in actions.STAFF:
@@ -24,7 +26,11 @@ def config(c, manage=False):
     settings = sc.settings(c)
     data = {k: v for k, v in settings.items() if manage or k in sc.KINDS}
     if not manage:
-        return {"data": data, "blocked": {k: sorted(blocked_needs(c, k)) for k in sc.ROOMS}}
+        return {
+            "data": data,
+            "blocked": {k: sorted(blocked_needs(c, k)) for k in sc.ROOMS},
+            "photos": studio_photos.overview(c),
+        }
     access.allow(c, "senior")
     blocks = [
         {
@@ -52,7 +58,13 @@ def config(c, manage=False):
             "SELECT * FROM bookings WHERE closed_at IS NULL AND ends>=? ORDER BY starts", c.now
         )
     ]
-    return {"data": data, "version": c.schedule_version, "blocks": blocks, "active": active}
+    return {
+        "data": data,
+        "version": c.schedule_version,
+        "blocks": blocks,
+        "active": active,
+        "photos": studio_photos.overview(c),
+    }
 
 
 def home(c):
@@ -84,6 +96,8 @@ def read(c, parts):
             return {"data": {"refusals": sc.settings(c)["refusals"]}}
         case ["policy"]:
             return config(c)
+        case ["studios", room, "photo", version]:
+            return studio_photos.read(c, room, key(version))
         case ["mine"]:
             return views.mine(c)
         case ["booking", n]:
@@ -106,6 +120,8 @@ def command(c, method, parts, b):
             return actions.act(c, n, b)
         case "PUT", ["config"]:
             return sc.save(c, b)
+        case "PUT", ["studios", room, "photo"]:
+            return studio_photos.publish(c, room, b)
         case "POST", ["blocks"]:
             return sc.blocks(c, b)
     hidden()
@@ -403,6 +419,8 @@ def preview(c, b):
             )
         except Problem as ex:
             data.update(error=ex.message, fields=ex.fields or {}, code=ex.code)
+            if ex.code == "TOO_EARLY":
+                data["opensAt"] = iso(sc.opens_at(c, kind, start))
     if kind == "equipment":
         options = {"responsible": resp, "exclude": exclude, "user": user}
         model_id = key(b["model"]) if b.get("model") is not None else None

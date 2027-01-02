@@ -77,6 +77,8 @@ def read(c: Context, path):
             return people.people(c)
         case ["people", uid]:
             return people.detail(c, number(uid))
+        case ["people", uid, "photo", version]:
+            return people.photo(c, number(uid), number(version))
         case ["settings"]:
             return settings.read(c)
         case ["help", "photos", n]:

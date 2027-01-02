@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Eye, Search, Plus } from 'lucide-react'
 import { Button, Modal, Notice, Tag, useApp } from './ui'
 import { TextField } from './fields'
+import { useModelContents } from './inventoryContents'
 import type { Category, Model, Close, ModelData } from './inventoryCommon'
 import {
   Actions,
@@ -168,11 +169,11 @@ export function EditModel({
   const [level, setLevel] = useState(m?.level || 'СО/ССФ'),
     [kind, setKind] = useState(m?.kind || 'other')
   const [desc, setDesc] = useState(m?.description || ''),
-    [contents, setContents] = useState(m?.contents || ''),
     [limit, setLimit] = useState(String(m?.limit || 1))
   const tags = useInventoryList(m?.tags, 'Поисковые теги', 60, 2)
   const [numbered, setNumbered] = useState(m?.numbered ?? true),
     [published, setPublished] = useState(edit && !!m?.published)
+  const contents = useModelContents(m, published)
   const [picture, setPicture] = useState(m?.photo || ''),
     [guide, setGuide] = useState(m?.guide || ''),
     [link, setLink] = useState(m?.guideUrl || '')
@@ -191,7 +192,7 @@ export function EditModel({
         className="inv-stack"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (tags.error) return
+          if (tags.error || contents.error) return
           const data = {
             categoryId: category,
             name,
@@ -201,7 +202,7 @@ export function EditModel({
             kind,
             numbered,
             description: desc,
-            contents,
+            ...contents.data,
             photo,
             tags: tags.values,
             specs,
@@ -252,14 +253,7 @@ export function EditModel({
           onChange={setDesc}
           required={published}
         />
-        <TextField
-          label="Что входит в одну единицу"
-          value={contents}
-          limit={500}
-          rows={3}
-          onChange={setContents}
-          required={published}
-        />
+        {contents.input}
         <Picture value={picture} label="Фото модели" onChange={setPicture} />
         {!picture && <small>До загрузки своего снимка используется иллюстрация категории.</small>}
         {tags.input}
@@ -314,7 +308,7 @@ export function EditModel({
             <img className="inv-shot" alt={name} src={modelPhoto({ name, photo })} />
             <h3>{name || 'Без названия'}</h3>
             <p>{desc}</p>
-            <small>{contents}</small>
+            <small>{contents.preview}</small>
             <div>
               <Tag>{levels[level]}</Tag>
             </div>
@@ -331,7 +325,7 @@ export function EditModel({
         <Actions
           label={published ? 'Сохранить модель' : 'Сохранить черновик'}
           error={error}
-          disabled={!!tags.error}
+          disabled={!!tags.error || contents.error}
         />
       </form>
     </Modal>

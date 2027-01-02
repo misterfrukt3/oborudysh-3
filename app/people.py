@@ -2,8 +2,8 @@
 
 import json
 
-from . import handoff, people_delete, people_impact
-from .access import allow, restrictions, rights, starts, summary
+from . import handoff, participant_photo, people_delete, people_impact
+from .access import allow, restrictions, rights, starts, summary, telegram_photo
 from .booking_core import assigned
 from .common import (
     bad,
@@ -57,6 +57,7 @@ def item(c, u, senior, *, listing=None):
         data["pending"] = True
     if listing is not None:
         # A list row includes the same staff metadata, obtained in one batch.
+        data["photo"] = None
         data.update(listing)
         return data
     if u["staff"] != "none":
@@ -162,13 +163,34 @@ def people(c):
     return {"items": list(directory.values())}
 
 
-def detail(c, uid):
+def _readable(c, uid):
     allow(c, "admin", conceal=True)
     u = c.user(uid)
     senior = rights(c)["senior"]
     if not u or (u["archived"] and not senior):
         hidden()
+    return u, senior
+
+
+def _portrait(c, u):
+    if u["verified"] and c.preview_user is None:
+        return telegram_photo(c, u)
+    return None
+
+
+def photo(c, uid, version):
+    u, _ = _readable(c, uid)
+    url = _portrait(c, u)
+    if not url or version != u["version"]:
+        hidden()
+    return participant_photo.Remote(url)
+
+
+def detail(c, uid):
+    u, senior = _readable(c, uid)
     data = item(c, u, senior)
+    if u["verified"]:
+        data["hasTelegramPhoto"] = bool(_portrait(c, u))
     if not senior:
         return data
     actor = c.user(u["actor"]) if u["actor"] else None

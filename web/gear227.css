@@ -489,6 +489,15 @@
 .gear227 :is(.gear-basket, .side-cart) .gear-line:has(> .round) {
   grid-template-columns: minmax(0, 1fr) 132px 44px;
 }
+.gear227 .gear-basket .gear-line > .gear-replacement {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-top: 6px;
+}
+.gear227 .gear-basket .gear-replacement select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
 .gear227 :is(.gear-basket, .side-cart) .gear-line:last-child {
   border-bottom: 0;
 }

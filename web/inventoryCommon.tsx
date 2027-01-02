@@ -3,6 +3,7 @@ import { offerAudience } from './talk-shared'
 import type { ReactNode } from 'react'
 import { ChevronRight, Paperclip } from 'lucide-react'
 import { Button, date, display, Notice, Tag, useApp } from './ui'
+import type { PackagePart } from './bookingTypes'
 
 export type Category = {
   id: number
@@ -26,6 +27,7 @@ export type Model = {
   description: string
   photo: string
   contents: string
+  packageParts: PackagePart[]
   tags: string[]
   search: string
   specs: Record<string, string>
@@ -421,6 +423,7 @@ const fields: Record<string, string> = {
   state: 'Состояние',
   cost: 'Стоимость',
   contents: 'Комплект',
+  packageParts: 'Неделимый комплект',
   purchased: 'Покупка',
   warranty: 'Гарантия',
   missing: 'Отсутствует',

@@ -10,9 +10,9 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
-from aiohttp import web
+from aiohttp import ClientSession, web
 
-from . import auth, channel_routes, jobs, safety, service, talk_channel
+from . import auth, channel_routes, jobs, participant_photo, safety, service, talk_channel
 from .access import expire
 from .common import ROOT, Problem, bad, hidden, packed
 from .phone import HEADER as ROLE_HEADER
@@ -23,6 +23,7 @@ from .telegram import Gateway
 STORE = web.AppKey("store", Store)
 SECRET = web.AppKey("test_signature_key", str)
 GATEWAY = web.AppKey("telegram", Gateway)
+PORTRAITS = web.AppKey("participant_photos", ClientSession)
 PHONE = web.AppKey("phone_roles", PhoneRoles)
 REVIEWER = web.AppKey("reviewer", bool)
 PREFIX = "/api/v3/"
@@ -138,6 +139,8 @@ async def api(req):
         req = req.clone(client_max_size=2 * 1024 * 1024)
     if method == "PUT" and path == "settings":
         req = req.clone(client_max_size=4 * 1024 * 1024)
+    if method == "PUT" and path in ("rental/studios/626/photo", "rental/studios/628/photo"):
+        req = req.clone(client_max_size=2 * 1024 * 1024)
     body = await parse_body(req) if method in ("POST", "PUT") else {}
     phone = req.app.get(PHONE)
     handles = req.headers.getall(ROLE_HEADER, [])
@@ -219,14 +222,21 @@ async def api(req):
     if phone and phone.owner and method == "GET" and path in ("bootstrap", "changes"):
         personal = await phone.check(store, params)
     return await dispatch_api(
-        store, params, reviewer=req.app[REVIEWER], personal=personal, gateway=req.app.get(GATEWAY)
+        store,
+        params,
+        reviewer=req.app[REVIEWER],
+        personal=personal,
+        gateway=req.app.get(GATEWAY),
+        portraits=req.app.get(PORTRAITS),
     )
 
 
-async def dispatch_api(store, params, *, reviewer, personal=False, gateway=None):
+async def dispatch_api(store, params, *, reviewer, personal=False, gateway=None, portraits=None):
     method, path = params[3:5]
 
-    def respond(data):
+    async def respond(data):
+        if isinstance(data, participant_photo.Remote):
+            data = await participant_photo.retrieve(store, params, portraits, data)
         if personal:
             data["phoneRole"] = "self"
         return web.json_response(data, dumps=packed)
@@ -237,7 +247,7 @@ async def dispatch_api(store, params, *, reviewer, personal=False, gateway=None)
     if (method == "GET" and prefix in READ_PATHS) or preview:
         try:
             data = await store.snapshot(read_snapshot, rental, params)
-            return respond(data)
+            return await respond(data)
         except DueEvents:
             pass
     # Expiry must persist even when the subsequent command is rejected.
@@ -254,7 +264,7 @@ async def dispatch_api(store, params, *, reviewer, personal=False, gateway=None)
         data = await talk_channel.retrieve(store, params, gateway.bot, gateway.talk_channel, data)
     if method != "GET" and not preview and store.demo and not reviewer:
         await store.call(jobs.deliver)
-    return respond(data)
+    return await respond(data)
 
 
 # Only explicitly reviewed queries can bypass the writer. Chat read receipts, updates and
@@ -435,6 +445,8 @@ def create_app(
     app.router.add_get(r"/{group:assets|art}/{name:[^/]+}", assets)
 
     async def life(a):
+        if gateway:
+            a[PORTRAITS] = participant_photo.client()
         task = asyncio.create_task(worker(a[STORE])) if background else None
         try:
             yield
@@ -445,6 +457,8 @@ def create_app(
                     await task
             if phone:
                 await phone.shutdown()
+            if gateway:
+                await a[PORTRAITS].close()
             a[STORE].close()
 
     app.cleanup_ctx.append(life)

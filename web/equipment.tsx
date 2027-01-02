@@ -1,3 +1,4 @@
+import { useCartReplacement } from './gearReplacement'
 import { modelPhoto } from './modelPhoto'
 import { useBasketMotion } from './rentalMotion227'
 import { motionAllowed } from './motion227'
@@ -44,6 +45,7 @@ import { GearPeriod, ModelHours, periodProblem, validGearPeriod, useGearCalendar
 import { useCart } from './cart'
 import { cameraMarks, retainedMarks } from './own'
 import {
+  DraftWindow,
   EventFields,
   firstCell,
   MonthGrid,
@@ -231,7 +233,15 @@ function GearForm({
     data?.days?.[day(d.start)]?.issue.length === 0 ||
     data?.days?.[day(d.end)]?.receive.length === 0 ||
     (!query.pending && data?.code === 'SCHEDULE')
-  const showDates = cartEditing || !validTime || bad || (!!data?.error && !pause)
+  const early =
+    !original &&
+    !pause &&
+    validTime &&
+    !query.changedRange &&
+    !query.error &&
+    data?.code === 'TOO_EARLY' &&
+    !!data.opensAt
+  const showDates = cartEditing || !validTime || bad || (!!data?.error && !pause && !early)
   const patch = (v: Partial<Cart>) => {
     state.change(
       v.items && !v.own && d.own?.length
@@ -409,6 +419,19 @@ function GearForm({
   // A background check of exactly the same basket must not swallow a tap.
   // The write validates availability again inside the booking transaction.
   const checkingSelection = !!rejectedPlan || (query.pending && !query.rechecking)
+  const replacingBlocked =
+    page !== 'gear-cart' || !!stale || state.state === 'conflict' || !!query.error || checkingSelection
+  const replacement = useCartReplacement(
+    d,
+    original?.number,
+    replacingBlocked,
+    models,
+    (items) => {
+      if (removed && items[removed.id]) undo(undefined)
+      patch({ items })
+    },
+    query.retry,
+  )
   const commit = async () => {
     if (guard.current || busy || locked || state.state === 'conflict' || pause) return
     if (stale) {
@@ -488,7 +511,15 @@ function GearForm({
         : 'Проверяем количество…'
       : undefined
   const inCart = (
-    <CartList d={d} models={models} change={add} open={open} shortage={shortage} stockHint={stockHint} />
+    <CartList
+      d={d}
+      models={models}
+      change={add}
+      open={open}
+      shortage={shortage}
+      stockHint={stockHint}
+      replacement={replacingBlocked ? undefined : replacement}
+    />
   )
   const status = (
     <small className="cart-status">
@@ -506,6 +537,16 @@ function GearForm({
                 ? 'Изменён ' + date(server.updated)
                 : 'Без резерва до отправки'}
     </small>
+  )
+  const earlyDraft = early && data && (
+    <DraftWindow
+      plan={data}
+      expires={
+        server.version === state.version.current && (state.state === 'ready' || state.state === 'saved')
+          ? server.expires
+          : undefined
+      }
+    />
   )
   const cartCta = (
     <button
@@ -656,6 +697,7 @@ function GearForm({
     >
       {!shop && heading}
       {!shop && <PauseNotice pause={pause} />}
+      {page === 'kits' && d.linked && !kitRange ? earlyDraft : null}
       <div className="stack" inert={locked || busy}>
         {message}
         {removed && !d.items[removed.id] && (
@@ -687,6 +729,7 @@ function GearForm({
                 <div className="gear-navigation catalog-controls">
                   {heading}
                   <PauseNotice pause={pause} />
+                  {!timeFirst && d.linked ? earlyDraft : null}
                   <div className="gear-tools" data-options={timeFirst || options}>
                     <div
                       className="tabs-order"
@@ -947,6 +990,7 @@ function GearForm({
                 </Tag>
               </div>
               {amount ? inCart : <p>В корзине пока пусто. Выбери технику или начни с набора.</p>}
+              {replacement.checking && <small role="status">Проверяем замену на весь срок…</small>}
               <div className="gear-basket-actions">
                 <Button kind="secondary" onClick={() => navigate('catalog')}>
                   Подобрать технику
@@ -957,7 +1001,7 @@ function GearForm({
                   </Button>
                 )}
                 {amount > 0 && (
-                  <Button kind="plain" onClick={() => saveKit(true)}>
+                  <Button kind="plain" disabled={replacement.checking} onClick={() => saveKit(true)}>
                     <Layers3 size={18} />
                     Сохранить как набор
                   </Button>
@@ -998,7 +1042,7 @@ function GearForm({
                       editCart(true)
                     }}
                   />
-                  {!pause && <PlanNotices plan={data} />}
+                  {!pause && !early && <PlanNotices plan={data} />}
                 </>
               )}
               {(d.start || d.end) && (
@@ -1014,26 +1058,50 @@ function GearForm({
                   Убрать срок
                 </Button>
               )}
+              {earlyDraft}
               {responsibility}
               {bad && !checkingSelection && (
                 <Notice tone="error">Часть техники недоступна. Остальные позиции сохранены.</Notice>
               )}
               {status}
-              <Button
-                disabled={
-                  !!pause ||
-                  !amount ||
-                  !validTime ||
-                  bad ||
-                  !!data?.error ||
-                  !!query.error ||
-                  checkingSelection
-                }
-                onClick={() => next(page)}
-                arrow
-              >
-                Перейти к оформлению
-              </Button>
+              {early && d.linked ? (
+                <Button
+                  disabled={state.state === 'conflict' || locked || replacement.checking}
+                  onClick={async () => {
+                    if (guard.current) return
+                    guard.current = true
+                    lock(true)
+                    try {
+                      if (await state.flush()) navigate('booking/' + d.linked, true)
+                    } finally {
+                      lock(false)
+                      guard.current = false
+                    }
+                  }}
+                >
+                  {replacement.checking
+                    ? 'Проверяем замену…'
+                    : state.state === 'ready' || state.state === 'saved'
+                      ? 'Вернуться к брони студии'
+                      : 'Сохранить и вернуться к студии'}
+                </Button>
+              ) : (
+                <Button
+                  disabled={
+                    !!pause ||
+                    !amount ||
+                    !validTime ||
+                    bad ||
+                    !!data?.error ||
+                    !!query.error ||
+                    checkingSelection
+                  }
+                  onClick={() => next(page)}
+                  arrow
+                >
+                  Перейти к оформлению
+                </Button>
+              )}
             </div>
           </div>
         ) : page === 'gear-time' ? (

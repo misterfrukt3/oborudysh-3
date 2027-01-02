@@ -538,6 +538,40 @@ export function PeriodInputs({
   )
 }
 
+export function DraftWindow({
+  plan,
+  expires,
+  choosing = false,
+}: {
+  plan: Pick<Plan, 'now' | 'opensAt'>
+  expires?: string | null
+  choosing?: boolean
+}) {
+  if (!plan.opensAt) return null
+  const expiresAt = expires ? Date.parse(expires) : Date.parse(plan.now) + 10 * 86400000
+  return (
+    <Notice>
+      <div className="stack tight" data-draft-window="">
+        <b>Подать заявку на технику можно с {date(plan.opensAt, true)}</b>
+        {choosing ? (
+          <span>
+            На аккаунте один черновик. Он хранится 10 дней с последней правки. Бронь студии останется в
+            силе. Пока заявка не отправлена, технику могут занять.
+          </span>
+        ) : (
+          <span>
+            {expires ? 'Черновик доступен до ' + date(expires, true) + '. ' : ''}
+            Состав хранится 10 дней с последней правки без резерва.
+          </span>
+        )}
+        {expiresAt <= Date.parse(plan.opensAt) && (
+          <strong>Черновик истечёт до открытия подачи. Сохрани состав как личный набор.</strong>
+        )}
+      </div>
+    </Notice>
+  )
+}
+
 export function PlanNotices({
   plan,
   error,

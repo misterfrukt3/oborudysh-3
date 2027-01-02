@@ -149,8 +149,20 @@ def allow(c: Context, gate: str, *, conceal=False):
         deny()
 
 
+def telegram_photo(c: Context, u):
+    """Only Telegram's signed profile field, with an unambiguous userpic path."""
+    url = u["photo"] or ""
+    match = re.fullmatch(r"https://t\.me/i/userpic/([A-Za-z0-9_./-]{1,512})", url)
+    if not c.demo and match and all(part not in ("", ".", "..") for part in match[1].split("/")):
+        return url
+    return None
+
+
 def summary(c: Context, u, *, own=False):
     profile = json.loads(u["profile"]) if u["profile"] else None
+    photo = telegram_photo(c, u) if own else None
+    if u["photo"] in ("/art/avatar-a.svg", "/art/avatar-b.svg"):
+        photo = u["photo"]
     data = {
         "id": u["id"],
         "username": u["username"],
@@ -166,16 +178,7 @@ def summary(c: Context, u, *, own=False):
         "source": u["source"],
         "registeredAt": iso(u["verified"]),
         "archived": bool(u["archived"]),
-        "photo": u["photo"]
-        if (
-            u["photo"] in ("/art/avatar-a.svg", "/art/avatar-b.svg")
-            or (
-                own
-                and not c.demo
-                and re.fullmatch(r"https://t\.me/i/userpic/[A-Za-z0-9_./-]{1,512}", u["photo"] or "")
-            )
-        )
-        else None,
+        "photo": photo,
     }
     if own:
         data.update({"start": u["start_page"], "restrictions": restrictions(c, u["id"])})

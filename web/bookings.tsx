@@ -48,7 +48,7 @@ import {
   titleSlot,
 } from './bookingTypes'
 import { BookingList, SummaryCard, visitText } from './bookingHome'
-import { When, initialCart, usePlanning } from './planning'
+import { DraftWindow, When, initialCart, retrieve, usePlanning } from './planning'
 import { SaveKit } from './gearParts'
 import { type Assignment, AssignmentPreview, assignmentSlot, useQuery } from './tasksCommon'
 
@@ -651,12 +651,33 @@ function ComposeCopy({ r, close, path }: { r: Booking; close: () => void; path: 
   }, [d?.version, target])
   const changed = source !== r.version || (target !== undefined && target !== d?.version)
   const repeat = r.kind === 'equipment'
+  const preview = usePlanning(
+    repeat
+      ? null
+      : {
+          kind: 'equipment',
+          view: 'cart',
+          start: r.start,
+          end: r.end,
+          items: {},
+        },
+  )
+  const early =
+    !preview.changedRange && !preview.error && preview.data?.code === 'TOO_EARLY' ? preview.data : undefined
+  const otherEvent = existing && !repeat && existing.linked !== r.number
+  const localDraft = retrieve<{ preview?: boolean }>('gear-draft-' + b.me.id)
+  const unsaved = localDraft && !localDraft.preview
   const write = async (keep: boolean) => {
-    if (!d || changed) return
+    if (!d || changed || unsaved || busy) return
     const cart = repeat
       ? { ...initialCart(), items: r.items }
       : {
-          ...(keep && existing ? existing : initialCart()),
+          ...initialCart(),
+          ...(keep && existing
+            ? otherEvent
+              ? { items: existing.items, own: existing.own || [], kit: existing.kit }
+              : existing
+            : {}),
           title: r.title,
           org: r.org,
           start: r.start,
@@ -665,7 +686,7 @@ function ComposeCopy({ r, close, path }: { r: Booking; close: () => void; path: 
         }
     const ok = await send(
       '/rental/draft',
-      { version: d.version, data: cart },
+      { version: d.version, data: cart, ...(!repeat ? { studioVersion: source } : {}) },
       { method: 'PUT', onError: (e) => warn(e.message) },
     )
     if (ok) {
@@ -677,6 +698,21 @@ function ComposeCopy({ r, close, path }: { r: Booking; close: () => void; path: 
     <Modal title={repeat ? 'Повторить состав?' : 'Подготовить корзину?'} close={() => !busy && close()}>
       {!d ? (
         <Loading error={error} retry={retry} />
+      ) : unsaved ? (
+        <>
+          <Notice>В этой вкладке остались несохранённые изменения. Сначала проверь корзину.</Notice>
+          <Button
+            onClick={() => {
+              close()
+              go('gear-cart')
+            }}
+          >
+            Открыть корзину
+          </Button>
+          <Button kind="plain" onClick={close}>
+            Не менять
+          </Button>
+        </>
       ) : changed ? (
         <>
           <Notice tone="error">Заявка или корзина изменилась. Проверь данные и открой выбор заново.</Notice>
@@ -684,13 +720,32 @@ function ComposeCopy({ r, close, path }: { r: Booking; close: () => void; path: 
             Не менять
           </Button>
         </>
+      ) : !repeat && (!preview.data || preview.error || preview.changedRange) ? (
+        <>
+          <Loading error={preview.error} retry={preview.retry} />
+          <Button kind="plain" onClick={close}>
+            Не менять
+          </Button>
+        </>
       ) : (
         <>
-          {existing && <Notice>Уже есть черновик. Выбери, что с ним сделать.</Notice>}
+          {early && <DraftWindow plan={early} choosing />}
+          {existing && (
+            <Notice>
+              Уже есть черновик{existing.title && ' «' + existing.title + '»'}. Выбери, что с ним сделать.
+              {otherEvent &&
+                ' Можно оставить модели, количество и отметки «Есть своё». Данные прежней съёмки будут заменены.'}
+              {otherEvent &&
+                (existing.note || existing.purpose || existing.responsible) &&
+                ' Комментарий, цель и отметка ответственного за медиа сбросятся.'}
+            </Notice>
+          )}
           <p>
             {repeat
               ? 'Скопируем только модели и количество. Условия и номера останутся в прежней заявке.'
-              : 'Перенесём название, организацию и время студии. Оборудование резервируется отдельно при отправке.'}
+              : early
+                ? 'Перенесём из студии название, организацию и время. Изменения состава сохраняются автоматически.'
+                : 'Перенесём название, организацию и время студии. Оборудование резервируется отдельно при отправке.'}
           </p>
           {!repeat && existing && (
             <Button disabled={busy} onClick={() => void write(true)}>
@@ -702,7 +757,7 @@ function ComposeCopy({ r, close, path }: { r: Booking; close: () => void; path: 
             kind={existing ? 'secondary' : 'primary'}
             onClick={() => void write(false)}
           >
-            {existing ? 'Заменить черновик' : 'Продолжить'}
+            {existing ? 'Заменить черновик' : early ? 'Собрать черновик на 10 дней' : 'Продолжить'}
           </Button>
           <Button disabled={busy} kind="plain" onClick={close}>
             Не менять

@@ -1,0 +1,47 @@
+.studio-photo {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--field);
+  overflow: hidden;
+}
+.studio-photo-pending,
+.studio-photo > img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 280px;
+  object-fit: cover;
+}
+.studio-photo-pending {
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  background: var(--field);
+}
+.studio-photo > span {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--accent);
+}
+.studio-photo-full {
+  display: block;
+  width: 100%;
+  max-height: 60dvh;
+  object-fit: contain;
+  border-radius: 14px;
+}
+dialog:has(.studio-photo-full) {
+  width: min(940px, 94vw);
+}

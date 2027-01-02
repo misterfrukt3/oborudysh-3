@@ -79,12 +79,22 @@ def draft(c):
 
 def save(c, b):
     allow(c, "member")
-    only(b, "version", "data")
+    only(b, "version", "data", "studioVersion")
     old = draft(c)
     require_version(b, old["version"])
     if "data" not in b:
         bad()
     data = b["data"]
+    if "studioVersion" in b:
+        # Only a copy from a live studio card pins its version. Later edits of
+        # the equipment draft are independent of changes to the studio.
+        if not isinstance(data, dict) or not data.get("linked") or type(b["studioVersion"]) is not int:
+            bad()
+        studio = booking(c, data["linked"])
+        if studio["user_id"] != c.uid or studio["kind"] not in ("626", "628"):
+            hidden()
+        if studio["closed_at"] or studio["version"] != b["studioVersion"]:
+            conflict("Бронь студии изменилась. Корзина осталась прежней. Открой карточку заново.")
     if data is not None:
         only(data, *COMMON, *GEAR)
         check_gear(c, data, is_draft=True)

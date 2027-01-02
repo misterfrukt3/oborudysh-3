@@ -471,6 +471,10 @@ def free(windows_, spans):
             yield cursor, end
 
 
+def opens_at(c, kind, start):
+    return start - settings(c)[kind]["days"] * DAY
+
+
 def check(
     c,
     kind,
@@ -496,7 +500,7 @@ def check(
     if start < c.now and not unchanged:
         field_errors({"start": "Начало уже в прошлом. Выбери другое время."})
     warnings = []
-    opens = start - rule["days"] * DAY
+    opens = opens_at(c, kind, start)
     if opens > c.now and not p["admin"] and not unchanged:
         msg = f"Подача откроется {fmt(opens)}."
         raise Problem(422, "TOO_EARLY", msg, {"start": msg})
